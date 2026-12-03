@@ -2453,6 +2453,7 @@ function App() {
         const handlePopState = (event) => {
             if (isAuthOpen) {
                 setIsAuthOpen(false);
+                if (activeTab === 'auth') setActiveTab('store');
                 return;
             }
             if (selectedBookForDrm) {
@@ -2532,11 +2533,29 @@ function App() {
     );
 
     const openAuthModal = (mode = 'login') => {
-        setAuthError('');
-        setAuthSuccessMsg('');
-        setAuthMode(mode);
-        window.history.pushState({ modal: 'auth' }, '');
-        setIsAuthOpen(true);
+        try {
+            if (typeof setAuthError === 'function') setAuthError('');
+            if (typeof setAuthSuccessMsg === 'function') setAuthSuccessMsg('');
+            if (typeof setAuthMode === 'function') setAuthMode(mode);
+            if (typeof setIsAuthOpen === 'function') setIsAuthOpen(false);
+            if (typeof setIsPlanModalOpen === 'function') setIsPlanModalOpen(false);
+            if (typeof setReadingBook === 'function') setReadingBook(null);
+            if (typeof setActiveTab === 'function') setActiveTab('auth');
+            if (typeof changeNavState === 'function') changeNavState({ activeTab: 'auth' });
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        } catch (err) {
+            console.error('openAuthModal error:', err);
+        }
+    };
+    const openStandalonePage = (tabName, book = null) => {
+        setIsAuthOpen(false);
+        if (typeof setIsPlanModalOpen === 'function') setIsPlanModalOpen(false);
+        if (typeof setReadingBook === 'function') setReadingBook(null);
+        if (tabName === 'book-plans' && typeof setSelectedPlanBook === 'function') {
+            setSelectedPlanBook(book || null);
+        }
+        changeNavState({ activeTab: tabName });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
     const handleSelectAllMasterRows = (e, items) => {
@@ -3351,7 +3370,9 @@ function App() {
                     setAuthSuccessMsg('Registration successful! Please sign in now.');
                     setAuthMode('login');
                     setPasswordInput('');
-                    changeNavState({ activeTab: 'store' });
+                    setFullNameInput('');
+                    setIsAuthOpen(false);
+                    changeNavState({ activeTab: 'auth' });
                 } else {
                     const rolesLower = Array.isArray(data.roles) ? data.roles.map(r => r.toLowerCase()) : [];
                     const assignedRole = rolesLower.includes('admin')
@@ -3371,6 +3392,7 @@ function App() {
                     });
                     checkUserPlanHistory();
                     setIsAuthOpen(false);
+                    changeNavState({ activeTab: assignedRole.toLowerCase() === 'vendor' ? 'vendor-profile' : 'store' });
                     setEmailInput('');
                     setPasswordInput('');
 
@@ -4478,6 +4500,54 @@ function App() {
                         />
                     ) : <div className="p-6 text-center font-bold">Loading Plans Component...</div>
                 )}
+                {activeTab === 'auth' && (
+                    window.AuthPortalPage ? (
+                        <window.AuthPortalPage
+                            authMode={authMode}
+                            setAuthMode={setAuthMode}
+                            emailInput={emailInput}
+                            setEmailInput={setEmailInput}
+                            passwordInput={passwordInput}
+                            setPasswordInput={setPasswordInput}
+                            fullNameInput={fullNameInput}
+                            setFullNameInput={setFullNameInput}
+                            selectedRoleInput={selectedRoleInput}
+                            setSelectedRoleInput={setSelectedRoleInput}
+                            forgotEmailInput={forgotEmailInput}
+                            setForgotEmailInput={setForgotEmailInput}
+                            newPasswordInput={newPasswordInput}
+                            setNewPasswordInput={setNewPasswordInput}
+                            confirmPasswordInput={confirmPasswordInput}
+                            setConfirmPasswordInput={setConfirmPasswordInput}
+                            authError={authError}
+                            setAuthError={setAuthError}
+                            authSuccessMsg={authSuccessMsg}
+                            setAuthSuccessMsg={setAuthSuccessMsg}
+                            authLoading={authLoading}
+                            handleAuthSubmit={handleAuthSubmit}
+                            handleForgotPasswordSubmit={handleForgotPasswordSubmit}
+                            onBackToStore={() => openStandalonePage('store')}
+                        />
+                    ) : <div className="p-8 text-center font-bold">Loading...</div>
+                )}
+
+                {activeTab === 'my-library' && (
+                    <div className="min-h-[calc(100vh-115px)] bg-[#F8FAF9] py-8 px-4 sm:px-8">
+                        {/* Apna User Library component / JSX yahan rakhein */}
+                    </div>
+                )}
+
+                {activeTab === 'user-profile' && (
+                    <div className="min-h-[calc(100vh-115px)] bg-[#F8FAF9] py-8 px-4 sm:px-8">
+                        {/* Apna User Profile component / JSX yahan rakhein */}
+                    </div>
+                )}
+
+                {activeTab === 'book-plans' && (
+                    <div className="min-h-[calc(100vh-115px)] bg-[#F8FAF9] py-8 px-4 sm:px-8">
+                        {/* Selected book (selectedPlanBook) ke plans ka JSX yahan rakhein */}
+                    </div>
+                )}
 
                 {activeTab === 'store' && (
                     <main className="w-full overflow-x-hidden">
@@ -4499,9 +4569,7 @@ function App() {
 
                         {/* Baaki store sections (Categories, Catalog, About, Plans, Services, etc.) */}
                         {/* ... */}
-                    </main>
-                )}
-            </div>
+                    
 
                         {/* CATEGORIES HIGHLIGHT SECTION */}
                         <section id="categories" className="py-12 sm:py-16 bg-white border-b border-slate-200">
@@ -5241,6 +5309,9 @@ function App() {
                                 </div>
                             </div>
                         </section>
+                    </main>
+                )}
+            </div>
 
                         {/* FOOTER */}
                         <footer className="bg-navyDark text-slate-300 py-12 border-t border-white/10">
@@ -5448,173 +5519,7 @@ function App() {
                 </div>
             )}
 
-            {/* AUTHENTICATION MODAL (SIGN IN / REGISTER / FORGOT) */}
-            {isAuthOpen && (
-                <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-                    <div className="bg-white rounded-lg w-full max-w-md p-6 shadow-2xl relative space-y-4 border-t-4 border-[#e31b23]">
-                        <button onClick={() => setIsAuthOpen(false)} className="absolute top-3 right-3 text-gray-400 hover:text-slate-800 cursor-pointer">
-                            <i className="fa-solid fa-xmark text-lg"></i>
-                        </button>
-
-                        <div className="text-center space-y-1">
-                            <h3 className="text-lg font-bold text-[#0d233a]">
-                                {authMode === 'login' ? 'Sign in to B. Jain Portal' : authMode === 'register' ? 'Register B. Jain Account' : 'Reset Account Password'}
-                            </h3>
-                            <p className="text-xs text-slate-500">
-                                {authMode === 'login' ? 'Enter your credentials to access your account' : authMode === 'register' ? 'Fill details below to create your account' : 'Enter registered email & new password to reset'}
-                            </p>
-                        </div>
-
-                        {authSuccessMsg && (
-                            <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 p-2.5 rounded text-xs text-center font-bold">
-                                {authSuccessMsg}
-                            </div>
-                        )}
-                        {authError && (
-                            <div className="bg-red-50 border border-red-200 text-red-600 p-2.5 rounded text-xs text-center font-bold">
-                                {authError}
-                            </div>
-                        )}
-
-                        {authMode === 'forgot' ? (
-                            <form onSubmit={handleForgotPasswordSubmit} className="space-y-3 text-xs">
-                                <div>
-                                    <label className="font-bold text-slate-700 block mb-1">Registered Email Address *</label>
-                                    <input
-                                        type="email"
-                                        required
-                                        value={forgotEmailInput}
-                                        onChange={e => setForgotEmailInput(e.target.value)}
-                                        placeholder="admin@booksystem.com"
-                                        className="w-full border border-gray-300 rounded px-3 py-2 outline-none focus:border-[#0d233a]"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="font-bold text-slate-700 block mb-1">New Password *</label>
-                                    <input
-                                        type="password"
-                                        required
-                                        value={newPasswordInput}
-                                        onChange={e => setNewPasswordInput(e.target.value)}
-                                        placeholder="••••••••"
-                                        className="w-full border border-gray-300 rounded px-3 py-2 outline-none focus:border-[#0d233a]"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="font-bold text-slate-700 block mb-1">Confirm New Password *</label>
-                                    <input
-                                        type="password"
-                                        required
-                                        value={confirmPasswordInput}
-                                        onChange={e => setConfirmPasswordInput(e.target.value)}
-                                        placeholder="••••••••"
-                                        className="w-full border border-gray-300 rounded px-3 py-2 outline-none focus:border-[#0d233a]"
-                                    />
-                                </div>
-                                <button
-                                    type="submit"
-                                    disabled={authLoading}
-                                    className="w-full bg-[#e31b23] hover:bg-red-700 text-white font-bold py-2.5 rounded text-xs shadow transition cursor-pointer">
-                                    {authLoading ? 'Updating Password...' : 'Reset Password'}
-                                </button>
-                            </form>
-                        ) : (
-                            <form onSubmit={handleAuthSubmit} className="space-y-3 text-xs">
-                                {authMode === 'register' && (
-                                    <div>
-                                        <label className="font-bold text-slate-700 block mb-1">Full Name *</label>
-                                        <input
-                                            type="text"
-                                            required
-                                            value={fullNameInput}
-                                            onChange={e => setFullNameInput(e.target.value)}
-                                            placeholder="e.g. Dr. Samuel Hahnemann"
-                                            className="w-full border border-gray-300 rounded px-3 py-2 outline-none focus:border-[#0d233a]"
-                                        />
-                                    </div>
-                                )}
-                                <div>
-                                    <label className="font-bold text-slate-700 block mb-1">Email Address *</label>
-                                    <input
-                                        type="email"
-                                        required
-                                        value={emailInput}
-                                        onChange={e => setEmailInput(e.target.value)}
-                                        placeholder="admin@booksystem.com"
-                                        className="w-full border border-gray-300 rounded px-3 py-2 outline-none focus:border-[#0d233a]"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="font-bold text-slate-700 block mb-1">Password *</label>
-                                    <input
-                                        type="password"
-                                        required
-                                        value={passwordInput}
-                                        onChange={e => setPasswordInput(e.target.value)}
-                                        placeholder="••••••••"
-                                        className="w-full border border-gray-300 rounded px-3 py-2 outline-none focus:border-[#0d233a]"
-                                    />
-                                </div>
-                                {authMode === 'register' && (
-                                    <div>
-                                        <label className="font-bold text-slate-700 block mb-1">Select Account Role *</label>
-                                        <select
-                                            value={selectedRoleInput}
-                                            onChange={e => setSelectedRoleInput(e.target.value)}
-                                            className="w-full border border-gray-300 rounded px-3 py-2 font-bold text-[#0d233a] bg-gray-50 outline-none">
-                                            <option value="Author">Author</option>
-                                            <option value="Publisher">Publisher</option>
-                                            <option value="Reader">Reader</option>
-                                        </select>
-                                    </div>
-                                )}
-                                <button
-                                    type="submit"
-                                    disabled={authLoading}
-                                    className="w-full bg-[#0d233a] hover:bg-[#163554] text-white font-bold py-2.5 rounded text-xs shadow transition cursor-pointer">
-                                    {authLoading ? 'Verifying...' : authMode === 'login' ? 'Sign In' : 'Create Account'}
-                                </button>
-                            </form>
-                        )}
-
-                        <div className="pt-3 border-t text-center text-xs text-slate-600 space-y-2">
-                            {authMode === 'login' && (
-                                <>
-                                    <div>
-                                        Don't have an account?{' '}
-                                        <button
-                                            type="button"
-                                            onClick={() => { setAuthMode('register'); setAuthError(''); setAuthSuccessMsg(''); }}
-                                            className="text-[#e31b23] font-bold hover:underline ms-1 cursor-pointer">
-                                            Register Here
-                                        </button>
-                                    </div>
-                                    <div>
-                                        <button
-                                            type="button"
-                                            onClick={() => { setAuthMode('forgot'); setAuthError(''); setAuthSuccessMsg(''); }}
-                                            className="text-slate-600 hover:text-[#0d233a] font-bold hover:underline cursor-pointer">
-                                            <i className="fa-solid fa-key me-1 text-amber-600"></i> Forgot Password?
-                                        </button>
-                                    </div>
-                                </>
-                            )}
-
-                            {(authMode === 'register' || authMode === 'forgot') && (
-                                <div>
-                                    Already have an account?{' '}
-                                    <button
-                                        type="button"
-                                        onClick={() => { setAuthMode('login'); setAuthError(''); setAuthSuccessMsg(''); }}
-                                        className="text-[#0d233a] font-bold hover:underline ms-1 cursor-pointer">
-                                        Sign In Here
-                                    </button>
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                </div>
-            )}
+            
 
             {deleteConfirmModal.show && (
                 <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-[70] flex items-center justify-center p-4">
