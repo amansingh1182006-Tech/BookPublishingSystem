@@ -1,16 +1,12 @@
-﻿
-
-function PlanMaster({ booksList = [], triggerToast }) {
+﻿function PlanMaster({ booksList = [], triggerToast }) {
     const [plansList, setPlansList] = React.useState([]);
     const [availableBooks, setAvailableBooks] = React.useState([]);
     const [royaltyRulesMap, setRoyaltyRulesMap] = React.useState({});
     const [loading, setLoading] = React.useState(false);
 
-    
     const [viewMode, setViewMode] = React.useState('list');
     const [editingPlan, setEditingPlan] = React.useState(null);
 
-    
     const [planNameInput, setPlanNameInput] = React.useState('Basic Plan');
     const [description, setDescription] = React.useState('');
     const [priceIncludingTax, setPriceIncludingTax] = React.useState(199);
@@ -24,8 +20,8 @@ function PlanMaster({ booksList = [], triggerToast }) {
     const [selectedPlanBookIds, setSelectedPlanBookIds] = React.useState([]);
     const [bookSearchQuery, setBookSearchQuery] = React.useState('');
     const [isActive, setIsActive] = React.useState(true);
+    const [isAutoAssignedDefault, setIsAutoAssignedDefault] = React.useState(false);
 
-    
     const [features, setFeatures] = React.useState([
         { featureName: 'Standard E-Book Reading Mode', limitation: 'Available on Web & Mobile', isEnabled: true },
         { featureName: 'Offline Book Downloads', limitation: 'Up to 2 Devices', isEnabled: true }
@@ -48,7 +44,7 @@ function PlanMaster({ booksList = [], triggerToast }) {
             const res = await fetch('/api/plan/get-all');
             if (res.ok) {
                 const data = await res.json();
-                setPlansList(data);
+                setPlansList(Array.isArray(data) ? data : []);
             }
         } catch (e) {
             console.error("Fetch plans error:", e);
@@ -59,16 +55,17 @@ function PlanMaster({ booksList = [], triggerToast }) {
 
     const fetchBooksAndRoyaltyRules = async () => {
         try {
+            let mergedBooks = [];
             if (booksList && booksList.length > 0) {
-                setAvailableBooks(booksList);
+                mergedBooks = [...booksList];
             } else {
                 const resBooks = await fetch('/api/author/book/my-books');
                 if (resBooks.ok) {
                     const bData = await resBooks.json();
-                    setAvailableBooks(Array.isArray(bData) ? bData : []);
+                    mergedBooks = Array.isArray(bData) ? bData : [];
                 }
             }
-            // Active Journals ko bhi Subscription Plan ke Select Books list mein merge karein
+
             const resJournals = await fetch('/api/journal/all');
             if (resJournals.ok) {
                 const jData = await resJournals.json();
@@ -84,8 +81,10 @@ function PlanMaster({ booksList = [], triggerToast }) {
                         image: j.coverImagePath || '/images/default-cover.png',
                         itemType: 'Journal'
                     }));
-                setAvailableBooks(prev => [...prev, ...mappedJournals]);
+                mergedBooks = [...mergedBooks, ...mappedJournals];
             }
+
+            setAvailableBooks(mergedBooks);
 
             const resVendors = await fetch('/api/vendor/get-all');
             if (resVendors.ok) {
@@ -133,17 +132,19 @@ function PlanMaster({ booksList = [], triggerToast }) {
             setEditingPlan(plan);
             setPlanNameInput(plan.planName || plan.PlanName || '');
             setDescription(plan.description || plan.Description || '');
-            setPriceIncludingTax(plan.priceIncludingTax || plan.PriceIncludingTax || 0);
-            setTaxPercentage(plan.taxPercentage || plan.TaxPercentage || 18.0);
+            setPriceIncludingTax(plan.priceIncludingTax ?? plan.PriceIncludingTax ?? 0);
+            setTaxPercentage(plan.taxPercentage ?? plan.TaxPercentage ?? 18.0);
             setBillingPeriodInput(plan.billingPeriod || plan.BillingPeriod || 'Monthly');
             setValidityInDays(plan.validityInDays || plan.ValidityInDays || 30);
             setTargetUser(plan.targetUser || plan.TargetUser || 'Reader');
             setBasicBookLimit(plan.basicBookLimit ?? plan.BasicBookLimit ?? 5);
             setRoyaltyBookLimit(plan.royaltyBookLimit ?? plan.RoyaltyBookLimit ?? 1);
             setIsActive(plan.isActive ?? plan.IsActive ?? true);
+            setIsAutoAssignedDefault(Boolean(plan.isAutoAssignedDefault ?? plan.IsAutoAssignedDefault ?? false));
 
             const rawBookIds = plan.bookIds || plan.BookIds ||
-                (plan.includedBooks || plan.IncludedBooks || plan.planBooks || plan.PlanBooks || []).map(pb => pb.bookId || pb.BookId || pb.id) || [];
+                (plan.includedBooks || plan.IncludedBooks || plan.planBooks || plan.PlanBooks || [])
+                    .map(pb => pb.bookId || pb.BookId || pb.id) || [];
             setSelectedPlanBookIds(rawBookIds.map(id => String(id)));
 
             const fetchedFeatures = plan.features || plan.Features || [];
@@ -169,6 +170,7 @@ function PlanMaster({ booksList = [], triggerToast }) {
             setRoyaltyBookLimit(1);
             setSelectedPlanBookIds([]);
             setIsActive(true);
+            setIsAutoAssignedDefault(false);
             setFeatures([
                 { featureName: 'Standard E-Book Reading Mode', limitation: 'Available on Web & Mobile', isEnabled: true },
                 { featureName: 'Offline Book Downloads', limitation: 'Up to 2 Devices', isEnabled: true }
@@ -229,6 +231,7 @@ function PlanMaster({ booksList = [], triggerToast }) {
             return;
         }
 
+        const priceNum = parseFloat(priceIncludingTax) || 0;
         let calculatedValidityDays = parseInt(validityInDays, 10) || 30;
         const periodLower = billingPeriodInput.trim().toLowerCase();
         if (periodLower.includes('month')) calculatedValidityDays = 30;
@@ -241,7 +244,7 @@ function PlanMaster({ booksList = [], triggerToast }) {
             id: editingPlan ? (editingPlan.id || editingPlan.Id) : null,
             planName: planNameInput.trim(),
             description: description ? description.trim() : "",
-            priceIncludingTax: parseFloat(priceIncludingTax) || 0,
+            priceIncludingTax: priceNum,
             taxPercentage: parseFloat(taxPercentage) || 0,
             billingPeriod: billingPeriodInput.trim(),
             validityInDays: calculatedValidityDays,
@@ -250,6 +253,7 @@ function PlanMaster({ booksList = [], triggerToast }) {
             royaltyBookLimit: parseInt(royaltyBookLimit, 10) || 0,
             bookIds: selectedPlanBookIds,
             isActive: isActive,
+            isAutoAssignedDefault: priceNum <= 0 ? isAutoAssignedDefault : false,
             features: features.map(f => ({
                 featureName: f.featureName,
                 limitation: f.limitation || "Included",
@@ -281,9 +285,12 @@ function PlanMaster({ booksList = [], triggerToast }) {
         if (confirm(`Are you sure you want to delete "${planName}"?`)) {
             try {
                 const res = await fetch(`/api/plan/delete/${planId}`, { method: 'DELETE' });
-                if (res.ok) {
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && data.success !== false) {
                     if (triggerToast) triggerToast("Plan Deleted!");
                     fetchPlans();
+                } else {
+                    alert(data.message || "Could not delete plan.");
                 }
             } catch (err) {
                 alert("Delete error: " + err.message);
@@ -291,7 +298,6 @@ function PlanMaster({ booksList = [], triggerToast }) {
         }
     };
 
-    
     if (viewMode === 'form') {
         const planPriceNum = parseFloat(priceIncludingTax) || 0;
         const pool30 = planPriceNum * 0.30;
@@ -358,7 +364,6 @@ function PlanMaster({ booksList = [], triggerToast }) {
                 </div>
 
                 <form onSubmit={handleSavePlan} className="space-y-6 text-xs">
-                    {/* SECTION 1 */}
                     <div className="bg-slate-50 p-5 rounded-lg border border-slate-200 space-y-4">
                         <h4 className="font-bold text-slate-800 text-sm border-b pb-2 flex items-center gap-2">
                             <i className="fa-solid fa-pen text-indigo-600"></i> 1. Manual Plan Name, Billing Cycle & Pricing Configuration
@@ -373,10 +378,11 @@ function PlanMaster({ booksList = [], triggerToast }) {
                                     list="plan-name-suggestions"
                                     value={planNameInput}
                                     onChange={e => setPlanNameInput(e.target.value)}
-                                    placeholder="e.g. Basic Plan, Advance, Gold, VIP"
+                                    placeholder="e.g. Free Starter Plan, Basic Plan"
                                     className="w-full border border-gray-300 rounded px-3 py-2.5 font-bold text-indigo-900 bg-white outline-none focus:border-indigo-600"
                                 />
                                 <datalist id="plan-name-suggestions">
+                                    <option value="Free Starter Plan" />
                                     <option value="Basic Plan" />
                                     <option value="Advance Plan" />
                                     <option value="Premium Plan" />
@@ -425,15 +431,20 @@ function PlanMaster({ booksList = [], triggerToast }) {
                                     step="0.01"
                                     required
                                     value={priceIncludingTax}
-                                    onChange={e => setPriceIncludingTax(e.target.value)}
-                                    placeholder="1999"
+                                    onChange={e => {
+                                        const val = e.target.value;
+                                        setPriceIncludingTax(val);
+                                        if ((parseFloat(val) || 0) > 0) {
+                                            setIsAutoAssignedDefault(false);
+                                        }
+                                    }}
+                                    placeholder="0 for Free Plan"
                                     className="w-full border border-gray-300 rounded px-3 py-2.5 font-extrabold text-emerald-700 text-sm bg-white outline-none focus:border-emerald-600"
                                 />
                             </div>
                         </div>
                     </div>
 
-                    {/* SECTION 2 */}
                     <div className="bg-amber-50/60 p-5 rounded-lg border border-amber-200 space-y-4">
                         <h4 className="font-bold text-amber-900 text-sm border-b border-amber-200 pb-2 flex items-center gap-2">
                             <i className="fa-solid fa-book text-amber-600"></i> 2. Book Access & Royalty Limits
@@ -472,7 +483,6 @@ function PlanMaster({ booksList = [], triggerToast }) {
                         </div>
                     </div>
 
-                    {/* SECTION 3: SELECT BOOKS WITH COVER IMAGE & ROYALTY % BADGE */}
                     <div className="bg-blue-50/50 p-5 rounded-lg border border-blue-200 space-y-4">
                         <div className="flex flex-wrap justify-between items-center border-b border-blue-200 pb-2 gap-2">
                             <div>
@@ -622,7 +632,6 @@ function PlanMaster({ booksList = [], triggerToast }) {
                         )}
                     </div>
 
-                    {/* SECTION 4 */}
                     <div className="bg-indigo-50/40 p-5 rounded-lg border border-indigo-200 space-y-4">
                         <div className="flex justify-between items-center border-b border-indigo-200 pb-2">
                             <h4 className="font-bold text-indigo-900 text-sm flex items-center gap-2">
@@ -690,16 +699,27 @@ function PlanMaster({ booksList = [], triggerToast }) {
                         )}
                     </div>
 
-                    {/* BOTTOM SAVE & CANCEL ACTION BAR */}
-                    <div className="flex justify-between items-center pt-4 border-t">
-                        <label className="flex items-center gap-2 font-bold text-slate-800 cursor-pointer">
-                            <input
-                                type="checkbox"
-                                checked={isActive}
-                                onChange={e => setIsActive(e.target.checked)}
-                                className="w-5 h-5 accent-emerald-600"
-                            /> Active Plan
-                        </label>
+                    <div className="flex flex-wrap justify-between items-center pt-4 border-t gap-4">
+                        <div className="flex flex-wrap items-center gap-6">
+                            <label className="flex items-center gap-2 font-bold text-slate-800 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={isActive}
+                                    onChange={e => setIsActive(e.target.checked)}
+                                    className="w-5 h-5 accent-emerald-600"
+                                /> Active Plan
+                            </label>
+
+                            <label className={`flex items-center gap-2 font-bold cursor-pointer ${planPriceNum <= 0 ? 'text-emerald-800' : 'text-slate-400 cursor-not-allowed'}`}>
+                                <input
+                                    type="checkbox"
+                                    disabled={planPriceNum > 0}
+                                    checked={planPriceNum <= 0 && isAutoAssignedDefault}
+                                    onChange={e => setIsAutoAssignedDefault(e.target.checked)}
+                                    className="w-5 h-5 accent-emerald-600"
+                                /> Auto-Assign Free Plan on Register / Login (₹0 Only)
+                            </label>
+                        </div>
 
                         <div className="flex gap-3">
                             <button
@@ -720,7 +740,6 @@ function PlanMaster({ booksList = [], triggerToast }) {
         );
     }
 
-    
     return (
         <div className="w-full space-y-6">
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center bg-white p-4 rounded-lg shadow border border-slate-200 gap-3">
@@ -746,6 +765,8 @@ function PlanMaster({ booksList = [], triggerToast }) {
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                     {plansList.map(plan => {
                         const pName = plan.planName || plan.PlanName;
+                        const pPrice = plan.priceIncludingTax ?? plan.PriceIncludingTax ?? 0;
+                        const pAutoFree = Boolean(plan.isAutoAssignedDefault ?? plan.IsAutoAssignedDefault ?? false) && pPrice <= 0;
                         const pFeatures = plan.features || plan.Features || [];
                         const includedBooks = plan.includedBooks || plan.IncludedBooks || [];
                         const mappedCount = includedBooks.length || (plan.bookIds || plan.BookIds || []).length;
@@ -759,17 +780,24 @@ function PlanMaster({ booksList = [], triggerToast }) {
                                     </div>
                                 )}
                                 <div className="p-6 space-y-4">
-                                    <div className="flex justify-between items-start">
+                                    <div className="flex justify-between items-start gap-2">
                                         <div>
-                                            <span className="text-xs font-bold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100">
-                                                {plan.targetUser || plan.TargetUser || 'Reader'} Tier
-                                            </span>
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <span className="text-xs font-bold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100">
+                                                    {plan.targetUser || plan.TargetUser || 'Reader'} Tier
+                                                </span>
+                                                {pAutoFree && (
+                                                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300">
+                                                        Auto Free on Login
+                                                    </span>
+                                                )}
+                                            </div>
                                             <h3 className="text-xl font-extrabold text-slate-900 mt-1">{pName}</h3>
                                         </div>
                                     </div>
 
                                     <div className="flex items-baseline gap-1 border-b pb-3">
-                                        <span className="text-3xl font-black text-slate-900">₹{plan.priceIncludingTax || plan.PriceIncludingTax}</span>
+                                        <span className="text-3xl font-black text-slate-900">₹{pPrice}</span>
                                         <span className="text-xs font-bold text-slate-500">/ {plan.billingPeriod || plan.BillingPeriod || 'Monthly'}</span>
                                     </div>
 
@@ -792,7 +820,6 @@ function PlanMaster({ booksList = [], triggerToast }) {
                                         </div>
                                     </div>
 
-                                    {/* INCLUDED BOOKS LIST WITH COVER IMAGE & ROYALTY BADGE */}
                                     <div className="space-y-2 text-xs">
                                         <span className="font-bold text-slate-700 flex items-center justify-between">
                                             <span>Included Books ({includedBooks.length}):</span>

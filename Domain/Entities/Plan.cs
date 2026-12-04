@@ -32,6 +32,7 @@ namespace BookPublishingSystem.Domain.Entities
         public int BasicBookLimit { get; set; } = 0;   
         public int RoyaltyBookLimit { get; set; } = 0; 
         public int MaxBookLimit { get; set; } = -1;
+        public bool IsAutoAssignedDefault { get; set; } = false;
 
         public bool IsActive { get; set; } = true;
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
@@ -58,5 +59,6 @@ namespace BookPublishingSystem.Domain.Entities
 
         [ForeignKey("PlanId")]
         public virtual Plan? Plan { get; set; }
+       
     }
 }

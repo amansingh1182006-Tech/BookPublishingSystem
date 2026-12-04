@@ -102,80 +102,137 @@ namespace Web.Areas.Reader.Controllers
         {
             return View();
         }
-
         [HttpGet("profile-status")]
         public async Task<IActionResult> GetProfileStatus([FromQuery] string? userId = null)
         {
-            ApplicationUser? user = null;
-            bool isAdminViewing = !string.IsNullOrWhiteSpace(userId) && User.IsInRole("Admin");
+            ApplicationUser? currentUser = await _userManager.GetUserAsync(User);
+            if (currentUser == null) return Unauthorized(new { message = "User session invalid." });
 
-            if (isAdminViewing)
-                user = await _userManager.FindByIdAsync(userId!);
-            else
-                user = await _userManager.GetUserAsync(User);
+            ApplicationUser? user = currentUser;
+            bool isAdminViewing = false;
 
-            if (user == null) return Unauthorized(new { message = "User session invalid." });
+            if (!string.IsNullOrWhiteSpace(userId))
+            {
+                var userRoles = await _userManager.GetRolesAsync(currentUser);
+                bool isAdmin = User.IsInRole("Admin") ||
+                               userRoles.Any(r => string.Equals(r, "Admin", StringComparison.OrdinalIgnoreCase));
+
+                if (isAdmin && !string.Equals(userId.Trim(), currentUser.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    var target = await _userManager.FindByIdAsync(userId.Trim());
+                    if (target == null) return NotFound(new { message = "Target user not found." });
+                    user = target;
+                    isAdminViewing = true;
+                }
+            }
 
             var customer = await _dbContext.Customers
                 .Where(c => c.UserId == user.Id)
-                .OrderBy(c => c.TransactionId == "INIT-PROFILE" ? 0 : 1)
+                .OrderBy(c => c.TransactionId == "INIT-PROFILE" || c.TransactionId == "REGISTER-INIT" ? 0 : 1)
                 .FirstOrDefaultAsync();
 
-            bool isProfileComplete = customer != null
-                && !string.IsNullOrWhiteSpace(customer.MobileNo)
-                && customer.MobileNo != "N/A"
-                && !string.IsNullOrWhiteSpace(customer.Address1)
-                && customer.Address1 != "Pending Profile Update";
-
-            if (!isProfileComplete)
+            var parsedInterests = new List<string>();
+            if (!string.IsNullOrWhiteSpace(user.AreasOfInterest))
             {
-                return Ok(new
+                try
                 {
-                    hasProfile = false,
-                    isAdminViewing = isAdminViewing,
-                    email = user.Email,
-                    fullName = user.FullName ?? string.Empty,
-                    profile = customer != null ? new CustomerDto
-                    {
-                        Id = customer.Id,
-                        CustId = customer.CustId,
-                        CustName = customer.CustName,
-                        MobileNo = customer.MobileNo == "N/A" ? "" : customer.MobileNo,
-                        EmailId = customer.EmailId,
-                        Address1 = customer.Address1 == "Pending Profile Update" ? "" : customer.Address1,
-                        Address2 = customer.Address2,
-                        Country = customer.Country,
-                        State = customer.State == "N/A" ? "" : customer.State,
-                        PostalCode = customer.PostalCode == "000000" ? "" : customer.PostalCode,
-                        Landmark = customer.Landmark,
-                        UserId = customer.UserId
-                    } : null
-                });
+                    parsedInterests = System.Text.Json.JsonSerializer.Deserialize<List<string>>(user.AreasOfInterest) ?? new List<string>();
+                }
+                catch
+                {
+                    parsedInterests = user.AreasOfInterest
+                        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .ToList();
+                }
+            }
+
+            var resolvedMobile = !string.IsNullOrWhiteSpace(user.MobileNumber)
+                ? user.MobileNumber
+                : (!string.IsNullOrWhiteSpace(user.PhoneNumber)
+                    ? user.PhoneNumber
+                    : ((customer?.MobileNo == "N/A" ? "" : customer?.MobileNo) ?? string.Empty));
+
+            var resolvedFullName = !string.IsNullOrWhiteSpace(user.FullName)
+                ? user.FullName
+                : (customer?.CustName ?? string.Empty);
+
+            var resolvedCategory = !string.IsNullOrWhiteSpace(user.UserCategory)
+                ? user.UserCategory
+                : (!string.IsNullOrWhiteSpace(customer?.Landmark) ? customer!.Landmark : "Homeopathy Student");
+
+            bool hasSubmittedInitialProfile =
+                user.ProfileCompletedAt.HasValue ||
+                !string.IsNullOrWhiteSpace(user.Qualification) ||
+                !string.IsNullOrWhiteSpace(user.InstitutionName) ||
+                parsedInterests.Count > 0 ||
+                !string.IsNullOrWhiteSpace(resolvedMobile);
+
+            var allCatalogBooks = await _dbContext.Books
+                .Include(b => b.AuthorMaster)
+                .OrderBy(b => b.ItemName)
+                .Select(b => new
+                {
+                    id = b.Id,
+                    bookId = b.Id,
+                    itemName = b.ItemName,
+                    authorName = b.AuthorMaster != null ? b.AuthorMaster.AuthorName : "B. Jain Author",
+                    categoryCode = b.CategoryCode ?? "HOMEO",
+                    coverImage = b.CoverImagePath ?? "/images/default-cover.png",
+                    pages = b.NoOfPages,
+                    price = b.Price,
+                    isFree = b.Price <= 0
+                })
+                .ToListAsync();
+
+            var freeBooks = allCatalogBooks.Where(b => b.isFree).Take(6).ToList();
+            if (!freeBooks.Any())
+            {
+                freeBooks = allCatalogBooks.Take(2).ToList();
             }
 
             return Ok(new
             {
-                hasProfile = true,
+                hasProfile = hasSubmittedInitialProfile,
+                requiresProfileForm = !hasSubmittedInitialProfile,
                 isAdminViewing = isAdminViewing,
-                profile = new CustomerDto
+                userId = user.Id,
+                email = user.Email ?? string.Empty,
+                fullName = resolvedFullName,
+                mobileNumber = resolvedMobile,
+                mobileNo = resolvedMobile,
+                userCategory = resolvedCategory,
+                qualification = user.Qualification ?? string.Empty,
+                institutionName = user.InstitutionName ?? string.Empty,
+                areasOfInterest = parsedInterests,
+                freeBooks = freeBooks,
+                homeLibraryBooks = allCatalogBooks,
+                profile = new
                 {
-                    Id = customer!.Id,
-                    CustId = customer.CustId,
-                    CustName = customer.CustName,
-                    MobileNo = customer.MobileNo,
-                    EmailId = customer.EmailId,
-                    Address1 = customer.Address1,
-                    Address2 = customer.Address2,
-                    Country = customer.Country,
-                    State = customer.State,
-                    PostalCode = customer.PostalCode,
-                    Landmark = customer.Landmark,
-                    UserId = customer.UserId
+                    id = customer?.Id,
+                    custId = customer?.CustId ?? string.Empty,
+                    custName = resolvedFullName,
+                    fullName = resolvedFullName,
+                    mobileNo = resolvedMobile,
+                    mobileNumber = resolvedMobile,
+                    emailId = user.Email ?? customer?.EmailId ?? string.Empty,
+                    userCategory = resolvedCategory,
+                    qualification = user.Qualification ?? string.Empty,
+                    institutionName = user.InstitutionName ?? string.Empty,
+                    areasOfInterest = parsedInterests,
+                    address1 = (customer?.Address1 == "Pending Profile Update" || customer?.Address1 == "Optional Profile Pending")
+                        ? ""
+                        : (customer?.Address1 ?? string.Empty),
+                    address2 = customer?.Address2 ?? string.Empty,
+                    country = user.Country ?? customer?.Country ?? "India",
+                    state = customer?.State == "N/A" ? "" : (customer?.State ?? string.Empty),
+                    postalCode = customer?.PostalCode == "000000" ? "" : (customer?.PostalCode ?? string.Empty),
+                    landmark = customer?.Landmark ?? resolvedCategory,
+                    userId = user.Id
                 }
             });
         }
 
-       
+
         [HttpGet("Profile")]
         public IActionResult Profile()
         {
@@ -369,68 +426,178 @@ namespace Web.Areas.Reader.Controllers
             return Ok(new { bundles = bundlesResult, singleBooks });
         }
 
-        // POST: /Reader/upsert-profile
         [HttpPost("upsert-profile")]
+        [HttpPost("/api/reader/upsert-profile")]
         public async Task<IActionResult> UpsertProfile([FromBody] UpsertCustomerProfileDto dto)
         {
-            var user = await _userManager.GetUserAsync(User);
-            if (user == null) return Unauthorized(new { message = "User session invalid." });
+            var currentUser = await _userManager.GetUserAsync(User);
+            if (currentUser == null) return Unauthorized(new { message = "User session invalid." });
+            if (dto == null) return BadRequest(new { message = "Invalid profile data." });
+
+            string? requestedUserId = GetDtoString(dto, "UserId", "userId");
+            string? requestedEmail = GetDtoString(dto, "EmailId", "emailId", "Email", "email");
+
+            ApplicationUser? user = currentUser;
+            var userRoles = await _userManager.GetRolesAsync(currentUser);
+            bool isAdmin = User.IsInRole("Admin") ||
+                           userRoles.Any(r => string.Equals(r, "Admin", StringComparison.OrdinalIgnoreCase));
+
+            if (isAdmin)
+            {
+                if (!string.IsNullOrWhiteSpace(requestedUserId) &&
+                    !string.Equals(requestedUserId, currentUser.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    var targetById = await _userManager.FindByIdAsync(requestedUserId);
+                    if (targetById != null) user = targetById;
+                }
+                else if (!string.IsNullOrWhiteSpace(requestedEmail) &&
+                         !string.Equals(requestedEmail, currentUser.Email, StringComparison.OrdinalIgnoreCase))
+                {
+                    var targetByEmail = await _userManager.FindByEmailAsync(requestedEmail);
+                    if (targetByEmail != null) user = targetByEmail;
+                }
+            }
+
+            string cleanName = string.IsNullOrWhiteSpace(dto.CustName)
+                ? (user.FullName ?? user.Email ?? "Reader")
+                : dto.CustName.Trim();
+
+            string cleanCountry = string.IsNullOrWhiteSpace(dto.Country)
+                ? (user.Country ?? "India")
+                : dto.Country.Trim();
+
+            string? rawMobileFromDto = !string.IsNullOrWhiteSpace(dto.MobileNo)
+                ? dto.MobileNo
+                : GetDtoString(dto, "MobileNumber", "mobileNumber", "PhoneNumber", "phoneNumber");
+
+            string? cleanMobile = string.IsNullOrWhiteSpace(rawMobileFromDto)
+                ? null
+                : rawMobileFromDto.Trim();
+
+            string? qualification = GetDtoString(dto, "Qualification", "qualification");
+            string? institutionName = GetDtoString(
+                dto,
+                "InstitutionName",
+                "institutionName",
+                "CollegeName",
+                "collegeName",
+                "UniversityName",
+                "universityName"
+            );
+            string? userCategory = GetDtoString(dto, "UserCategory", "userCategory", "Category", "category");
+            List<string>? areasOfInterest = GetDtoStringList(dto, "AreasOfInterest", "areasOfInterest");
+
+            user.FullName = cleanName;
+            user.Country = cleanCountry;
+            if (cleanMobile != null)
+            {
+                user.MobileNumber = cleanMobile;
+                user.PhoneNumber = cleanMobile;
+            }
+            if (!string.IsNullOrWhiteSpace(userCategory))
+            {
+                user.UserCategory = userCategory;
+            }
+            if (qualification != null)
+            {
+                user.Qualification = qualification;
+            }
+            if (institutionName != null)
+            {
+                user.InstitutionName = institutionName;
+            }
+            if (areasOfInterest != null)
+            {
+                user.AreasOfInterest = areasOfInterest.Count > 0
+                    ? System.Text.Json.JsonSerializer.Serialize(areasOfInterest)
+                    : null;
+            }
+            user.ProfileCompletedAt = DateTime.UtcNow;
+
+            var userUpdateRes = await _userManager.UpdateAsync(user);
+            if (!userUpdateRes.Succeeded)
+            {
+                var errs = string.Join(", ", userUpdateRes.Errors.Select(e => e.Description));
+                return BadRequest(new { success = false, message = errs });
+            }
 
             var customer = await _dbContext.Customers
                 .Where(c => c.UserId == user.Id)
-                .OrderBy(c => c.TransactionId == "INIT-PROFILE" ? 0 : 1)
+                .OrderBy(c => c.TransactionId == "INIT-PROFILE" || c.TransactionId == "REGISTER-INIT" ? 0 : 1)
                 .FirstOrDefaultAsync();
 
             if (customer == null)
             {
-                var defaultBook = await _dbContext.Books.FirstOrDefaultAsync();
-                Guid assignedBookId = defaultBook != null ? defaultBook.Id : Guid.NewGuid();
-
-                customer = new Customer
+                var defaultBook = await _dbContext.Books.AsNoTracking().FirstOrDefaultAsync();
+                if (defaultBook != null)
                 {
-                    Id = Guid.NewGuid(),
-                    CustId = "CUST-" + DateTime.UtcNow.Ticks.ToString().Substring(10),
-                    CustName = dto.CustName,
-                    MobileNo = dto.MobileNo,
-                    EmailId = user.Email ?? (dto.MobileNo + "@customer.com"),
-                    Address1 = dto.Address1,
-                    Address2 = dto.Address2,
-                    Country = string.IsNullOrWhiteSpace(dto.Country) ? "India" : dto.Country,
-                    State = dto.State,
-                    PostalCode = dto.PostalCode,
-                    Landmark = dto.Landmark,
-                    UserId = user.Id,
-                    BookId = assignedBookId,
-                    PlanType = "ProfileOnly",
-                    AmountPaid = 0,
-                    TransactionId = "INIT-PROFILE",
-                    PurchasedAt = DateTime.UtcNow,
-                    CreatedAt = DateTime.UtcNow
-                };
-
-                _dbContext.Customers.Add(customer);
+                    customer = new Customer
+                    {
+                        Id = Guid.NewGuid(),
+                        CustId = "CUST-" + DateTime.UtcNow.Ticks.ToString().Substring(10),
+                        CustName = cleanName,
+                        MobileNo = cleanMobile ?? "N/A",
+                        EmailId = user.Email ?? "reader@bjainrx.com",
+                        Address1 = string.IsNullOrWhiteSpace(dto.Address1) ? "Optional Profile Pending" : dto.Address1.Trim(),
+                        Address2 = dto.Address2?.Trim() ?? string.Empty,
+                        Country = cleanCountry,
+                        State = string.IsNullOrWhiteSpace(dto.State) ? "N/A" : dto.State.Trim(),
+                        PostalCode = string.IsNullOrWhiteSpace(dto.PostalCode) ? "000000" : dto.PostalCode.Trim(),
+                        Landmark = !string.IsNullOrWhiteSpace(userCategory) ? userCategory! : (dto.Landmark?.Trim() ?? string.Empty),
+                        UserId = user.Id,
+                        BookId = defaultBook.Id,
+                        PlanType = "ProfileOnly",
+                        AmountPaid = 0,
+                        TransactionId = "INIT-PROFILE",
+                        PurchasedAt = DateTime.UtcNow,
+                        CreatedAt = DateTime.UtcNow
+                    };
+                    _dbContext.Customers.Add(customer);
+                    await _dbContext.SaveChangesAsync();
+                }
             }
             else
             {
-                customer.CustName = dto.CustName;
-                customer.MobileNo = dto.MobileNo;
-                customer.Address1 = dto.Address1;
-                customer.Address2 = dto.Address2;
-                customer.Country = dto.Country;
-                customer.State = dto.State;
-                customer.PostalCode = dto.PostalCode;
-                customer.Landmark = dto.Landmark;
+                customer.CustName = cleanName;
+                if (cleanMobile != null) customer.MobileNo = cleanMobile;
+                if (!string.IsNullOrWhiteSpace(dto.Address1)) customer.Address1 = dto.Address1.Trim();
+                if (dto.Address2 != null) customer.Address2 = dto.Address2.Trim();
+                customer.Country = cleanCountry;
+                if (!string.IsNullOrWhiteSpace(dto.State)) customer.State = dto.State.Trim();
+                if (!string.IsNullOrWhiteSpace(dto.PostalCode)) customer.PostalCode = dto.PostalCode.Trim();
+                if (!string.IsNullOrWhiteSpace(userCategory)) customer.Landmark = userCategory!;
+                else if (dto.Landmark != null) customer.Landmark = dto.Landmark.Trim();
 
                 _dbContext.Customers.Update(customer);
+                await _dbContext.SaveChangesAsync();
             }
 
-            await _dbContext.SaveChangesAsync();
+            var finalInterests = new List<string>();
+            if (!string.IsNullOrWhiteSpace(user.AreasOfInterest))
+            {
+                try
+                {
+                    finalInterests = System.Text.Json.JsonSerializer.Deserialize<List<string>>(user.AreasOfInterest) ?? new List<string>();
+                }
+                catch
+                {
+                    finalInterests = user.AreasOfInterest
+                        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .ToList();
+                }
+            }
 
             return Ok(new
             {
                 success = true,
-                message = "Customer profile saved successfully!",
-                profile = new CustomerDto
+                hasProfile = true,
+                requiresProfileForm = false,
+                userId = user.Id,
+                message = "Profile details saved successfully!",
+                qualification = user.Qualification ?? string.Empty,
+                institutionName = user.InstitutionName ?? string.Empty,
+                areasOfInterest = finalInterests,
+                profile = customer != null ? new CustomerDto
                 {
                     Id = customer.Id,
                     CustId = customer.CustId,
@@ -444,9 +611,11 @@ namespace Web.Areas.Reader.Controllers
                     PostalCode = customer.PostalCode,
                     Landmark = customer.Landmark,
                     UserId = customer.UserId
-                }
+                } : null
             });
         }
+
+
 
         // GET: /Reader/stream-book/{bookId}
         [HttpGet("stream-book/{bookId:guid}")]
@@ -694,5 +863,47 @@ namespace Web.Areas.Reader.Controllers
 
             return Ok(new { success = true, message = "Logged out and customer profile data cleared." });
         }
+
+        private static string? GetDtoString(object obj, params string[] names)
+        {
+            var props = obj.GetType().GetProperties();
+            foreach (var name in names)
+            {
+                var prop = props.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+                var val = prop?.GetValue(obj)?.ToString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(val))
+                    return val;
+            }
+            return null;
+        }
+
+        private static List<string>? GetDtoStringList(object obj, params string[] names)
+        {
+            var props = obj.GetType().GetProperties();
+            foreach (var name in names)
+            {
+                var prop = props.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+                var raw = prop?.GetValue(obj);
+                if (raw is IEnumerable<string> strList)
+                {
+                    return strList
+                        .Where(x => !string.IsNullOrWhiteSpace(x))
+                        .Select(x => x.Trim())
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                }
+                if (raw is IEnumerable<object> objList)
+                {
+                    return objList
+                        .Select(x => x?.ToString()?.Trim())
+                        .Where(x => !string.IsNullOrWhiteSpace(x))
+                        .Select(x => x!)
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                }
+            }
+            return null;
+        }
     }
+
 }

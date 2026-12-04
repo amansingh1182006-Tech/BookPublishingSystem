@@ -1,8 +1,10 @@
 ﻿using Application.Interfaces;
+using BookPublishingSystem.Domain.Constants;
 using BookPublishingSystem.Domain.Entities;
 using Domain.Entities;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using System.Reflection.Emit;
 
 namespace Infrastructure.Persistence
 {
@@ -39,6 +41,7 @@ namespace Infrastructure.Persistence
 
         public DbSet<Journal> Journals { get; set; }
         public DbSet<ContactMessage> ContactMessages { get; set; }
+        public DbSet<PlanBook> PlanBooks { get; set; }
 
         protected override void OnModelCreating(ModelBuilder builder)
         {
@@ -88,6 +91,11 @@ namespace Infrastructure.Persistence
                       .WithMany()
                       .HasForeignKey(c => c.BookId)
                       .OnDelete(DeleteBehavior.Restrict);
+            });
+            builder.Entity<PlanBook>(entity =>
+            {
+                entity.HasKey(e => e.Id);
+                entity.HasIndex(e => e.PlanId);
             });
 
             builder.Entity<UserReadingProgress>(entity =>

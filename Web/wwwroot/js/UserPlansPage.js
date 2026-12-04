@@ -17,6 +17,11 @@
         landmark: ''
     });
 
+    const getAuthHeaders = () => {
+        const token = localStorage.getItem('sessionToken');
+        return token ? { Authorization: `Bearer ${token}` } : {};
+    };
+
     React.useEffect(() => {
         fetch('/api/plan/get-all')
             .then(res => res.ok ? res.json() : [])
@@ -27,19 +32,19 @@
             .catch(err => console.error("Error loading plans:", err))
             .finally(() => setLoading(false));
 
-        fetch('/Reader/profile-status')
+        fetch('/api/plan/my-subscription-status', { headers: getAuthHeaders() })
             .then(res => res.ok ? res.json() : null)
             .then(data => {
                 if (data && data.profile) {
                     setProfile(prev => ({
                         ...prev,
                         custName: data.profile.custName || user?.fullName || '',
-                        mobileNo: data.profile.mobileNo || '',
-                        address1: data.profile.address1 || '',
+                        mobileNo: data.profile.mobileNo && data.profile.mobileNo !== 'N/A' ? data.profile.mobileNo : '',
+                        address1: data.profile.address1 && data.profile.address1 !== 'Pending Profile Update' ? data.profile.address1 : '',
                         address2: data.profile.address2 || '',
                         country: data.profile.country || 'India',
-                        state: data.profile.state || '',
-                        postalCode: data.profile.postalCode || '',
+                        state: data.profile.state && data.profile.state !== 'N/A' ? data.profile.state : '',
+                        postalCode: data.profile.postalCode && data.profile.postalCode !== '000000' ? data.profile.postalCode : '',
                         landmark: data.profile.landmark || ''
                     }));
                 }
@@ -55,7 +60,10 @@
         try {
             const res = await fetch('/api/plan/subscribe-direct', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...getAuthHeaders()
+                },
                 body: JSON.stringify({
                     planId: pId,
                     userEmail: user?.email || ''
@@ -67,7 +75,7 @@
                 setPurchasedPlanName(pName);
                 if (triggerToast) triggerToast(data.message || `${pName} Activated!`);
 
-                const statusRes = await fetch('/Reader/profile-status');
+                const statusRes = await fetch('/api/plan/my-subscription-status', { headers: getAuthHeaders() });
                 const statusData = statusRes.ok ? await statusRes.json() : null;
 
                 if (statusData && statusData.hasProfile) {
@@ -89,9 +97,12 @@
         e.preventDefault();
         setIsSavingProfile(true);
         try {
-            const res = await fetch('/Reader/upsert-profile', {
+            const res = await fetch('/api/reader/upsert-profile', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...getAuthHeaders()
+                },
                 body: JSON.stringify(profile)
             });
 
@@ -247,7 +258,7 @@
                     <p className="text-xs text-slate-300 mt-1">
                         {pendingBook
                             ? `"${pendingBook.itemName || pendingBook.ItemName}" padhne ke liye niche diye gaye plans me se koi ek plan select karein.`
-                            : 'Select any plan created by Admin to unlock Basic & Royalty publications immediately.'}
+                            : 'Free plan auto-assigned on login/register (if eligible); select any paid plan below to purchase & unlock.'}
                     </p>
                 </div>
             </div>
@@ -266,30 +277,43 @@
                         const pId = plan.id || plan.Id;
                         const pName = plan.planName || plan.PlanName;
                         const pDesc = plan.description || plan.Description || '';
-                        const pPrice = plan.priceIncludingTax || plan.PriceIncludingTax || 0;
+                        const pPrice = plan.priceIncludingTax ?? plan.PriceIncludingTax ?? 0;
+                        const isFreePlan = pPrice <= 0;
                         const pPeriod = plan.billingPeriod || plan.BillingPeriod || 'Monthly';
                         const pDays = plan.validityInDays || plan.ValidityInDays || 30;
                         const basicLimit = plan.basicBookLimit ?? plan.BasicBookLimit ?? 0;
                         const royaltyLimit = plan.royaltyBookLimit ?? plan.RoyaltyBookLimit ?? 0;
+                        const includedBooks = plan.includedBooks || plan.IncludedBooks || [];
                         const pFeatures = plan.features || plan.Features || [];
 
                         return (
                             <div key={pId} className="bg-white rounded-2xl shadow-md border border-slate-200 overflow-hidden flex flex-col justify-between hover:shadow-xl transition">
                                 <div className="p-6 space-y-4">
                                     <div>
-                                        <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-2.5 py-0.5 rounded">
-                                            {pDays} Days Validity • {pPeriod}
-                                        </span>
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-2.5 py-0.5 rounded">
+                                                {pDays} Days Validity • {pPeriod}
+                                            </span>
+                                            {isFreePlan && (
+                                                <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded">
+                                                    Free Starter
+                                                </span>
+                                            )}
+                                        </div>
                                         <h3 className="text-xl font-extrabold text-slate-900 mt-2">{pName}</h3>
                                         {pDesc && <p className="text-xs text-slate-500 mt-1">{pDesc}</p>}
                                     </div>
 
                                     <div className="flex items-baseline gap-1 border-b pb-4">
-                                        <span className="text-3xl font-black text-slate-900">₹{pPrice}</span>
-                                        <span className="text-xs font-bold text-slate-500">Incl. Tax</span>
+                                        <span className="text-3xl font-black text-slate-900">{isFreePlan ? 'FREE (₹0)' : `₹${pPrice}`}</span>
+                                        {!isFreePlan && <span className="text-xs font-bold text-slate-500">Incl. Tax</span>}
                                     </div>
 
                                     <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2 text-xs">
+                                        <div className="flex justify-between font-bold text-slate-700">
+                                            <span>Included Books:</span>
+                                            <span className="text-blue-700">{includedBooks.length} Books</span>
+                                        </div>
                                         <div className="flex justify-between font-bold text-slate-700">
                                             <span>Basic Books Limit:</span>
                                             <span className="text-emerald-700">{basicLimit < 0 ? 'Unlimited' : `${basicLimit} Books`}</span>
@@ -324,7 +348,9 @@
                                         onClick={() => handleSubscribeNow(plan)}
                                         className="w-full bg-[#e31b23] hover:bg-red-700 disabled:opacity-50 text-white font-extrabold py-3 rounded-xl text-xs shadow-md transition cursor-pointer flex items-center justify-center gap-2">
                                         <i className="fa-solid fa-bolt"></i>
-                                        {purchasingId === pId ? 'Activating Plan...' : `Subscribe Now • ₹${pPrice}`}
+                                        {purchasingId === pId
+                                            ? 'Activating Plan...'
+                                            : (isFreePlan ? 'Activate Free Plan' : `Subscribe Now • ₹${pPrice}`)}
                                     </button>
                                 </div>
                             </div>

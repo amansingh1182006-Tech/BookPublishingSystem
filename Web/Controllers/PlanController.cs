@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Application.DTOs;
 using Application.Interfaces;
 using BookPublishingSystem.Application.DTOs;
+using BookPublishingSystem.Domain.Constants;
 using BookPublishingSystem.Domain.Entities;
 using Domain.Entities;
 using Infrastructure.Persistence;
@@ -43,6 +44,7 @@ namespace Web.Controllers
                     CREATE INDEX IX_PurchasedPlanSnapshots_TxnId ON PurchasedPlanSnapshots(TransactionId);
                 END";
             await _dbContext.Database.ExecuteSqlRawAsync(sql);
+
             const string metaSql = @"
                 IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'PurchasedBookMetadataSnapshots')
                 BEGIN
@@ -60,14 +62,126 @@ namespace Web.Controllers
                     );
                 END";
             await _dbContext.Database.ExecuteSqlRawAsync(metaSql);
+
+            const string planBooksSql = @"
+                IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'PlanBooks')
+                BEGIN
+                    CREATE TABLE PlanBooks (
+                        Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
+                        PlanId UNIQUEIDENTIFIER NOT NULL,
+                        BookId UNIQUEIDENTIFIER NOT NULL,
+                        IsRoyaltyBook BIT NOT NULL DEFAULT 0
+                    );
+                    CREATE INDEX IX_PlanBooks_PlanId ON PlanBooks(PlanId);
+                END";
+            await _dbContext.Database.ExecuteSqlRawAsync(planBooksSql);
         }
 
-        // GET: api/plan/get-all
+        private static List<Guid> ExtractDtoBookIds(CreatePlanDto dto)
+        {
+            var ids = new List<Guid>();
+            var prop = dto.GetType().GetProperties()
+                .FirstOrDefault(p => string.Equals(p.Name, "BookIds", StringComparison.OrdinalIgnoreCase));
+
+            if (prop?.GetValue(dto) is System.Collections.IEnumerable enumerable and not string)
+            {
+                foreach (var item in enumerable)
+                {
+                    if (item == null) continue;
+                    if (item is Guid g && g != Guid.Empty)
+                    {
+                        ids.Add(g);
+                    }
+                    else if (Guid.TryParse(item.ToString(), out var parsed) && parsed != Guid.Empty)
+                    {
+                        ids.Add(parsed);
+                    }
+                }
+            }
+            return ids.Distinct().ToList();
+        }
+
+        private static bool ExtractDtoAutoAssign(CreatePlanDto dto)
+        {
+            var prop = dto.GetType().GetProperties()
+                .FirstOrDefault(p =>
+                    string.Equals(p.Name, "IsAutoAssignedDefault", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(p.Name, "AutoAssignOnLogin", StringComparison.OrdinalIgnoreCase));
+
+            if (prop?.GetValue(dto) is bool b) return b;
+            return false;
+        }
+
+        private static bool IsPlanAutoAssignEnabled(Plan plan)
+        {
+            if (plan.Id == StaticPlanDefaults.FreeStarterPlanId && plan.PriceIncludingTax <= 0)
+                return true;
+
+            return plan.IsAutoAssignedDefault && plan.PriceIncludingTax <= 0;
+        }
+
+        private static bool IsFreePlanRecord(Plan? matchedPlan, decimal amountPaid, string planName)
+        {
+            if (amountPaid <= 0m) return true;
+            if (matchedPlan != null && matchedPlan.PriceIncludingTax <= 0m) return true;
+            if (!string.IsNullOrWhiteSpace(planName) && planName.Contains("free", StringComparison.OrdinalIgnoreCase))
+                return true;
+            return false;
+        }
+
+        
+        public async Task AssignStaticFreePlanOnAuthAsync(ApplicationUser appUser)
+        {
+            if (appUser == null || string.IsNullOrWhiteSpace(appUser.Id)) return;
+
+            await EnsurePlanSnapshotTableAsync();
+
+            var hasActiveSub = await _dbContext.UserSubscriptions
+                .AnyAsync(s => s.UserId == appUser.Id && s.Status == "Active" && s.ExpiryDate >= DateTime.UtcNow);
+
+            if (hasActiveSub) return;
+
+            var plans = await _dbContext.Plans
+                .Where(p => p.IsActive && p.PriceIncludingTax <= 0)
+                .OrderByDescending(p => p.Id == StaticPlanDefaults.FreeStarterPlanId)
+                .ToListAsync();
+
+            var freePlan = plans.FirstOrDefault(IsPlanAutoAssignEnabled)
+                           ?? plans.FirstOrDefault(p => p.Id == StaticPlanDefaults.FreeStarterPlanId);
+
+            if (freePlan == null) return;
+
+            DateTime nowUtc = DateTime.UtcNow;
+            int validityDays = freePlan.ValidityInDays > 0 ? freePlan.ValidityInDays : StaticPlanDefaults.FreePlanValidityDays;
+            DateTime expiryUtc = nowUtc.AddDays(validityDays);
+            string txnId = $"FREE-AUTO-{nowUtc:yyyyMMddHHmmss}";
+
+            var sub = new UserSubscription
+            {
+                Id = Guid.NewGuid(),
+                UserId = appUser.Id,
+                PlanId = freePlan.Id,
+                AmountPaid = 0m,
+                TaxAmount = 0m,
+                StartDate = nowUtc,
+                ExpiryDate = expiryUtc,
+                Status = "Active",
+                TransactionId = txnId,
+                CreatedAt = nowUtc
+            };
+
+            _dbContext.UserSubscriptions.Add(sub);
+            await _dbContext.SaveChangesAsync();
+        }
+
+        
         [HttpGet("get-all")]
         public async Task<IActionResult> GetAllPlans()
         {
             try
             {
+                await EnsurePlanSnapshotTableAsync();
+
                 var plans = await _dbContext.Plans
                     .Include(p => p.Features)
                     .OrderBy(p => p.PriceIncludingTax)
@@ -87,39 +201,68 @@ namespace Web.Controllers
                     .OrderByDescending(b => b.CreatedAt)
                     .ToListAsync();
 
+                var booksById = publishedBooks.ToDictionary(b => b.Id);
                 var royaltyBooks = publishedBooks.Where(b => royaltySet.Contains(b.Id)).ToList();
                 var basicBooks = publishedBooks.Where(b => !royaltySet.Contains(b.Id)).ToList();
 
+                var allPlanBooks = await _dbContext.PlanBooks.ToListAsync();
+                var planBooksLookup = allPlanBooks
+                    .GroupBy(pb => pb.PlanId)
+                    .ToDictionary(g => g.Key, g => g.Select(x => x.BookId).Distinct().ToList());
+
                 var result = plans.Select(p =>
                 {
+                    planBooksLookup.TryGetValue(p.Id, out var savedBookIds);
+                    savedBookIds ??= new List<Guid>();
+
                     var previewBooks = new List<object>();
 
-                    if (p.RoyaltyBookLimit != 0)
+                    if (savedBookIds.Any())
                     {
-                        var pickedR = p.RoyaltyBookLimit < 0 ? royaltyBooks : royaltyBooks.Take(p.RoyaltyBookLimit);
-                        previewBooks.AddRange(pickedR.Select(b => new
+                        foreach (var bId in savedBookIds)
                         {
-                            bookId = b.Id,
-                            itemName = b.ItemName,
-                            authorName = b.AuthorMaster != null ? b.AuthorMaster.AuthorName : "B. Jain Author",
-                            coverImage = b.CoverImagePath ?? "/images/default-cover.png",
-                            price = b.Price,
-                            isRoyalty = true
-                        }));
+                            if (!booksById.TryGetValue(bId, out var b)) continue;
+                            bool isRoy = royaltySet.Contains(b.Id);
+                            previewBooks.Add(new
+                            {
+                                bookId = b.Id,
+                                itemName = b.ItemName,
+                                authorName = b.AuthorMaster != null ? b.AuthorMaster.AuthorName : "B. Jain Author",
+                                coverImage = b.CoverImagePath ?? "/images/default-cover.png",
+                                price = b.Price,
+                                isRoyalty = isRoy
+                            });
+                        }
                     }
-
-                    if (p.BasicBookLimit != 0)
+                    else
                     {
-                        var pickedB = p.BasicBookLimit < 0 ? basicBooks : basicBooks.Take(p.BasicBookLimit);
-                        previewBooks.AddRange(pickedB.Select(b => new
+                        if (p.RoyaltyBookLimit != 0)
                         {
-                            bookId = b.Id,
-                            itemName = b.ItemName,
-                            authorName = b.AuthorMaster != null ? b.AuthorMaster.AuthorName : "B. Jain Author",
-                            coverImage = b.CoverImagePath ?? "/images/default-cover.png",
-                            price = b.Price,
-                            isRoyalty = false
-                        }));
+                            var pickedR = p.RoyaltyBookLimit < 0 ? royaltyBooks : royaltyBooks.Take(p.RoyaltyBookLimit);
+                            previewBooks.AddRange(pickedR.Select(b => new
+                            {
+                                bookId = b.Id,
+                                itemName = b.ItemName,
+                                authorName = b.AuthorMaster != null ? b.AuthorMaster.AuthorName : "B. Jain Author",
+                                coverImage = b.CoverImagePath ?? "/images/default-cover.png",
+                                price = b.Price,
+                                isRoyalty = true
+                            }));
+                        }
+
+                        if (p.BasicBookLimit != 0)
+                        {
+                            var pickedB = p.BasicBookLimit < 0 ? basicBooks : basicBooks.Take(p.BasicBookLimit);
+                            previewBooks.AddRange(pickedB.Select(b => new
+                            {
+                                bookId = b.Id,
+                                itemName = b.ItemName,
+                                authorName = b.AuthorMaster != null ? b.AuthorMaster.AuthorName : "B. Jain Author",
+                                coverImage = b.CoverImagePath ?? "/images/default-cover.png",
+                                price = b.Price,
+                                isRoyalty = false
+                            }));
+                        }
                     }
 
                     return new
@@ -136,6 +279,8 @@ namespace Web.Controllers
                         p.RoyaltyBookLimit,
                         p.MaxBookLimit,
                         p.IsActive,
+                        isAutoAssignedDefault = IsPlanAutoAssignEnabled(p),
+                        bookIds = savedBookIds.Select(x => x.ToString()).ToList(),
                         p.Features,
                         includedBooks = previewBooks
                     };
@@ -149,7 +294,7 @@ namespace Web.Controllers
             }
         }
 
-        // POST: api/plan/save
+        
         [HttpPost("save")]
         public async Task<IActionResult> SavePlan([FromBody] CreatePlanDto dto)
         {
@@ -166,6 +311,8 @@ namespace Web.Controllers
 
             try
             {
+                await EnsurePlanSnapshotTableAsync();
+
                 bool isNewPlan = false;
                 Plan? plan = null;
 
@@ -198,23 +345,41 @@ namespace Web.Controllers
                 }
 
                 int validityDays = dto.ValidityInDays;
-                if (dto.BillingPeriod == "Monthly") validityDays = 30;
-                else if (dto.BillingPeriod == "Yearly") validityDays = 365;
-                else if (dto.BillingPeriod == "2 Years") validityDays = 730;
-                else if (dto.BillingPeriod == "3 Years") validityDays = 1095;
-                else if (dto.BillingPeriod == "5 Years") validityDays = 1825;
+                string periodTrim = (dto.BillingPeriod ?? "Monthly").Trim();
+                if (periodTrim.Equals("Monthly", StringComparison.OrdinalIgnoreCase)) validityDays = 30;
+                else if (periodTrim.Equals("Yearly", StringComparison.OrdinalIgnoreCase) || periodTrim.Equals("1 Year", StringComparison.OrdinalIgnoreCase)) validityDays = 365;
+                else if (periodTrim.Equals("2 Years", StringComparison.OrdinalIgnoreCase)) validityDays = 730;
+                else if (periodTrim.Equals("3 Years", StringComparison.OrdinalIgnoreCase)) validityDays = 1095;
+                else if (periodTrim.Equals("5 Years", StringComparison.OrdinalIgnoreCase)) validityDays = 1825;
+
+                bool requestedAutoAssign = ExtractDtoAutoAssign(dto);
+                bool finalAutoAssign = dto.PriceIncludingTax <= 0 &&
+                                       (requestedAutoAssign || plan.Id == StaticPlanDefaults.FreeStarterPlanId);
 
                 plan.PlanName = dto.PlanName.Trim();
                 plan.Description = dto.Description;
                 plan.PriceIncludingTax = dto.PriceIncludingTax;
                 plan.TaxPercentage = dto.TaxPercentage;
-                plan.BillingPeriod = string.IsNullOrWhiteSpace(dto.BillingPeriod) ? "Monthly" : dto.BillingPeriod;
+                plan.BillingPeriod = string.IsNullOrWhiteSpace(periodTrim) ? "Monthly" : periodTrim;
                 plan.ValidityInDays = validityDays > 0 ? validityDays : 30;
                 plan.TargetUser = dto.TargetUser;
                 plan.BasicBookLimit = dto.BasicBookLimit;
                 plan.RoyaltyBookLimit = dto.RoyaltyBookLimit;
                 plan.MaxBookLimit = dto.BasicBookLimit + dto.RoyaltyBookLimit;
                 plan.IsActive = dto.IsActive;
+                plan.IsAutoAssignedDefault = finalAutoAssign;
+
+                if (finalAutoAssign)
+                {
+                    var allOtherPlans = await _dbContext.Plans
+                        .Where(p => p.Id != plan.Id)
+                        .ToListAsync();
+
+                    foreach (var other in allOtherPlans)
+                    {
+                        other.IsAutoAssignedDefault = false;
+                    }
+                }
 
                 if (dto.Features != null && dto.Features.Any())
                 {
@@ -234,11 +399,43 @@ namespace Web.Controllers
                 }
 
                 await _dbContext.SaveChangesAsync();
+
+                var selectedBookIds = ExtractDtoBookIds(dto);
+                var royaltyBookIds = await _dbContext.VendorRoyaltyRules
+                    .Where(r => r.IsRoyaltyApplicable && (r.LiveStatus == null || r.LiveStatus == "" || r.LiveStatus == "Live" || r.LiveStatus == "Active"))
+                    .Select(r => r.BookId)
+                    .Distinct()
+                    .ToListAsync();
+                var royaltySet = new HashSet<Guid>(royaltyBookIds);
+
+                var existingPlanBooks = await _dbContext.PlanBooks
+                    .Where(pb => pb.PlanId == plan.Id)
+                    .ToListAsync();
+
+                if (existingPlanBooks.Any())
+                {
+                    _dbContext.PlanBooks.RemoveRange(existingPlanBooks);
+                }
+
+                foreach (var bId in selectedBookIds)
+                {
+                    _dbContext.PlanBooks.Add(new PlanBook
+                    {
+                        Id = Guid.NewGuid(),
+                        PlanId = plan.Id,
+                        BookId = bId,
+                        IsRoyaltyBook = royaltySet.Contains(bId)
+                    });
+                }
+
+                await _dbContext.SaveChangesAsync();
+
                 return Ok(new
                 {
                     success = true,
                     message = isNewPlan ? "Subscription Plan Created Successfully!" : "Subscription Plan Updated Successfully!",
-                    planId = plan.Id
+                    planId = plan.Id,
+                    savedBooksCount = selectedBookIds.Count
                 });
             }
             catch (Exception ex)
@@ -251,14 +448,25 @@ namespace Web.Controllers
             }
         }
 
-        // DELETE: api/plan/delete/{id}
+        
         [HttpDelete("delete/{id}")]
         public async Task<IActionResult> DeletePlan(Guid id)
         {
             try
             {
+                if (id == StaticPlanDefaults.FreeStarterPlanId)
+                {
+                    return BadRequest(new { success = false, message = "Static Free Starter Plan cannot be deleted. You can edit its books or toggle Active status." });
+                }
+
                 var plan = await _dbContext.Plans.FindAsync(id);
                 if (plan == null) return NotFound(new { success = false, message = "Plan not found." });
+
+                var planBooks = await _dbContext.PlanBooks.Where(pb => pb.PlanId == id).ToListAsync();
+                if (planBooks.Any())
+                {
+                    _dbContext.PlanBooks.RemoveRange(planBooks);
+                }
 
                 _dbContext.Plans.Remove(plan);
                 await _dbContext.SaveChangesAsync();
@@ -271,7 +479,7 @@ namespace Web.Controllers
             }
         }
 
-        // POST: api/plan/subscribe-direct
+        
         [HttpPost("subscribe-direct")]
         public async Task<IActionResult> SubscribePlanDirect([FromBody] DirectPlanPurchaseDto dto)
         {
@@ -286,6 +494,14 @@ namespace Web.Controllers
                 if (plan == null)
                     return NotFound(new { success = false, message = "Subscription Plan not found or inactive." });
 
+                await EnsurePlanSnapshotTableAsync();
+
+                var planSelectedIds = await _dbContext.PlanBooks
+                    .Where(pb => pb.PlanId == plan.Id)
+                    .Select(pb => pb.BookId)
+                    .Distinct()
+                    .ToListAsync();
+
                 var royaltyBookIds = await _dbContext.VendorRoyaltyRules
                     .Where(r => r.IsRoyaltyApplicable && (r.LiveStatus == null || r.LiveStatus == "" || r.LiveStatus == "Live" || r.LiveStatus == "Active"))
                     .Select(r => r.BookId)
@@ -298,6 +514,13 @@ namespace Web.Controllers
                 if (dto.SelectedBookIds != null && dto.SelectedBookIds.Any())
                 {
                     foreach (var bId in dto.SelectedBookIds.Distinct())
+                    {
+                        snapshotItems.Add((bId, royaltySet.Contains(bId)));
+                    }
+                }
+                else if (planSelectedIds.Any())
+                {
+                    foreach (var bId in planSelectedIds.Distinct())
                     {
                         snapshotItems.Add((bId, royaltySet.Contains(bId)));
                     }
@@ -426,30 +649,34 @@ namespace Web.Controllers
 
                         await _dbContext.SaveChangesAsync();
 
-                        await EnsurePlanSnapshotTableAsync();
-                        foreach (var item in snapshotItems.Distinct())
+                        
+                        if (!IsFreePlanRecord(plan, totalPaid, plan.PlanName))
                         {
-                            await _dbContext.Database.ExecuteSqlRawAsync(
-                                "INSERT INTO PurchasedPlanSnapshots (Id, TransactionId, UserId, PlanName, BookId, IsRoyaltyBook, LockedAt) VALUES ({0}, {1}, {2}, {3}, {4}, {5}, {6})",
-                                Guid.NewGuid(), orderRef, appUser.Id, plan.PlanName, item.BookId, item.IsRoyalty, nowUtc);
-                        }
-                        var planBooksMeta = await _dbContext.Books
-                            .Include(b => b.AuthorMaster)
-                            .Where(b => includedBookIds.Contains(b.Id))
-                            .ToDictionaryAsync(b => b.Id);
-
-                        foreach (var bId in includedBookIds)
-                        {
-                            if (planBooksMeta.TryGetValue(bId, out var bk))
+                            foreach (var item in snapshotItems.DistinctBy(x => x.BookId))
                             {
                                 await _dbContext.Database.ExecuteSqlRawAsync(
-                                    @"INSERT INTO PurchasedBookMetadataSnapshots 
-                                      (Id, TransactionId, BookId, ItemName, AuthorName, CoverImage, CategoryCode, NoOfPages, PriceAtPurchase, LockedAt) 
-                                      VALUES ({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9})",
-                                    Guid.NewGuid(), orderRef, bk.Id, bk.ItemName ?? "Book",
-                                    bk.AuthorMaster?.AuthorName ?? "B. Jain Author",
-                                    bk.CoverImagePath ?? "/images/default-cover.png",
-                                    bk.CategoryCode ?? "HOMEO", bk.NoOfPages, bk.Price, nowUtc);
+                                    "INSERT INTO PurchasedPlanSnapshots (Id, TransactionId, UserId, PlanName, BookId, IsRoyaltyBook, LockedAt) VALUES ({0}, {1}, {2}, {3}, {4}, {5}, {6})",
+                                    Guid.NewGuid(), orderRef, appUser.Id, plan.PlanName, item.BookId, item.IsRoyalty, nowUtc);
+                            }
+
+                            var planBooksMeta = await _dbContext.Books
+                                .Include(b => b.AuthorMaster)
+                                .Where(b => includedBookIds.Contains(b.Id))
+                                .ToDictionaryAsync(b => b.Id);
+
+                            foreach (var bId in includedBookIds)
+                            {
+                                if (planBooksMeta.TryGetValue(bId, out var bk))
+                                {
+                                    await _dbContext.Database.ExecuteSqlRawAsync(
+                                        @"INSERT INTO PurchasedBookMetadataSnapshots 
+                                          (Id, TransactionId, BookId, ItemName, AuthorName, CoverImage, CategoryCode, NoOfPages, PriceAtPurchase, LockedAt) 
+                                          VALUES ({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9})",
+                                        Guid.NewGuid(), orderRef, bk.Id, bk.ItemName ?? "Book",
+                                        bk.AuthorMaster?.AuthorName ?? "B. Jain Author",
+                                        bk.CoverImagePath ?? "/images/default-cover.png",
+                                        bk.CategoryCode ?? "HOMEO", bk.NoOfPages, bk.Price, nowUtc);
+                                }
                             }
                         }
                     }
@@ -474,7 +701,7 @@ namespace Web.Controllers
             }
         }
 
-        // GET: api/plan/my-subscription-status
+        
         [HttpGet("my-subscription-status")]
         public async Task<IActionResult> GetMySubscriptionStatus()
         {
@@ -496,8 +723,7 @@ namespace Web.Controllers
 
             bool hasActivePlan = activeSub != null || (customer != null
                 && !string.IsNullOrWhiteSpace(customer.PlanType)
-                && customer.PlanType != "ProfileOnly"
-                && customer.AmountPaid > 0);
+                && customer.PlanType != "ProfileOnly");
 
             bool hasProfile = customer != null
                 && !string.IsNullOrWhiteSpace(customer.MobileNo)
@@ -525,7 +751,7 @@ namespace Web.Controllers
             });
         }
 
-        // GET: api/plan/my-profile-membership
+        
         [HttpGet("my-profile-membership")]
         public async Task<IActionResult> GetMyProfileMembership([FromQuery] string? userId = null)
         {
@@ -638,8 +864,54 @@ namespace Web.Controllers
                         };
                     })
                     .ToList();
-                async Task<List<object>> ResolvePlanBooksWithSnapshotAsync(string txnId, string planName, Plan? matchedPlan)
+
+                async Task<List<object>> ResolvePlanBooksAsync(string txnId, string planName, Plan? matchedPlan, bool isFreePlan)
                 {
+                    
+                    if (isFreePlan)
+                    {
+                        var liveResult = new List<object>();
+                        var effectiveFreePlan = matchedPlan
+                            ?? allPlans.FirstOrDefault(p => p.Id == StaticPlanDefaults.FreeStarterPlanId || p.IsAutoAssignedDefault);
+
+                        if (effectiveFreePlan != null)
+                        {
+                            var liveSelectedIds = await _dbContext.PlanBooks
+                                .Where(pb => pb.PlanId == effectiveFreePlan.Id)
+                                .Select(pb => pb.BookId)
+                                .Distinct()
+                                .ToListAsync();
+
+                            if (liveSelectedIds.Any())
+                            {
+                                foreach (var bId in liveSelectedIds)
+                                {
+                                    if (!booksByIdMap.TryGetValue(bId, out var bEntity)) continue;
+                                    bool isRoy = royaltyBookIds.Contains(bId.ToString());
+                                    liveResult.Add(MapBookSafe(bEntity, isRoy));
+                                }
+                                return liveResult;
+                            }
+
+                            if (effectiveFreePlan.RoyaltyBookLimit != 0)
+                            {
+                                var rItems = allPublishedBooks.Where(x => x.IsRoyalty).ToList();
+                                var pickedR = effectiveFreePlan.RoyaltyBookLimit < 0 ? rItems : rItems.Take(effectiveFreePlan.RoyaltyBookLimit).ToList();
+                                liveResult.AddRange(pickedR.Select(x => x.Mapped));
+                            }
+
+                            if (effectiveFreePlan.BasicBookLimit != 0)
+                            {
+                                var bItems = allPublishedBooks.Where(x => !x.IsRoyalty).ToList();
+                                var pickedB = effectiveFreePlan.BasicBookLimit < 0 ? bItems : bItems.Take(effectiveFreePlan.BasicBookLimit).ToList();
+                                liveResult.AddRange(pickedB.Select(x => x.Mapped));
+                            }
+                        }
+
+                        return liveResult;
+                    }
+
+                    
                     var lockedBookIds = await _dbContext.Database
                         .SqlQueryRaw<Guid>("SELECT BookId AS Value FROM PurchasedPlanSnapshots WHERE TransactionId = {0}", txnId)
                         .ToListAsync();
@@ -676,25 +948,44 @@ namespace Web.Controllers
                             .ToList();
                     }
 
-                    var result = new List<object>();
+                    var paidResult = new List<object>();
                     var toFreeze = new List<(Book BookEntity, bool IsRoyalty)>();
 
                     if (matchedPlan != null)
                     {
-                        if (matchedPlan.RoyaltyBookLimit != 0)
-                        {
-                            var rItems = allPublishedBooks.Where(x => x.IsRoyalty).ToList();
-                            var pickedR = matchedPlan.RoyaltyBookLimit < 0 ? rItems : rItems.Take(matchedPlan.RoyaltyBookLimit).ToList();
-                            result.AddRange(pickedR.Select(x => x.Mapped));
-                            toFreeze.AddRange(pickedR.Select(x => (x.BookEntity, true)));
-                        }
+                        var adminSelectedIds = await _dbContext.PlanBooks
+                            .Where(pb => pb.PlanId == matchedPlan.Id)
+                            .Select(pb => pb.BookId)
+                            .Distinct()
+                            .ToListAsync();
 
-                        if (matchedPlan.BasicBookLimit != 0)
+                        if (adminSelectedIds.Any())
                         {
-                            var bItems = allPublishedBooks.Where(x => !x.IsRoyalty).ToList();
-                            var pickedB = matchedPlan.BasicBookLimit < 0 ? bItems : bItems.Take(matchedPlan.BasicBookLimit).ToList();
-                            result.AddRange(pickedB.Select(x => x.Mapped));
-                            toFreeze.AddRange(pickedB.Select(x => (x.BookEntity, false)));
+                            foreach (var bId in adminSelectedIds)
+                            {
+                                if (!booksByIdMap.TryGetValue(bId, out var bEntity)) continue;
+                                bool isRoy = royaltyBookIds.Contains(bId.ToString());
+                                paidResult.Add(MapBookSafe(bEntity, isRoy));
+                                toFreeze.Add((bEntity, isRoy));
+                            }
+                        }
+                        else
+                        {
+                            if (matchedPlan.RoyaltyBookLimit != 0)
+                            {
+                                var rItems = allPublishedBooks.Where(x => x.IsRoyalty).ToList();
+                                var pickedR = matchedPlan.RoyaltyBookLimit < 0 ? rItems : rItems.Take(matchedPlan.RoyaltyBookLimit).ToList();
+                                paidResult.AddRange(pickedR.Select(x => x.Mapped));
+                                toFreeze.AddRange(pickedR.Select(x => (x.BookEntity, true)));
+                            }
+
+                            if (matchedPlan.BasicBookLimit != 0)
+                            {
+                                var bItems = allPublishedBooks.Where(x => !x.IsRoyalty).ToList();
+                                var pickedB = matchedPlan.BasicBookLimit < 0 ? bItems : bItems.Take(matchedPlan.BasicBookLimit).ToList();
+                                paidResult.AddRange(pickedB.Select(x => x.Mapped));
+                                toFreeze.AddRange(pickedB.Select(x => (x.BookEntity, false)));
+                            }
                         }
                     }
 
@@ -718,12 +1009,13 @@ namespace Web.Controllers
                         }
                     }
 
-                    return result;
+                    return paidResult;
                 }
 
                 var activePlansList = new List<object>();
                 var purchasedBundlesList = new List<object>();
                 var addedTxnIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
                 var userSubs = await _dbContext.UserSubscriptions
                     .Where(s => s.UserId == appUser.Id)
                     .OrderByDescending(s => s.CreatedAt)
@@ -740,10 +1032,11 @@ namespace Web.Controllers
                     int validityDays = matchedPlan?.ValidityInDays ?? Math.Max(1, (int)(sub.ExpiryDate - sub.StartDate).TotalDays);
                     int remainingDays = Math.Max(0, (int)Math.Ceiling((sub.ExpiryDate - DateTime.UtcNow).TotalDays));
                     bool isCurrentlyActive = (sub.Status == "Active") && (DateTime.UtcNow <= sub.ExpiryDate);
+                    bool isFreePlan = IsFreePlanRecord(matchedPlan, sub.AmountPaid, pName);
 
                     addedTxnIds.Add(txnId);
 
-                    var planBooks = await ResolvePlanBooksWithSnapshotAsync(txnId, pName, matchedPlan);
+                    var planBooks = await ResolvePlanBooksAsync(txnId, pName, matchedPlan, isFreePlan);
 
                     activePlansList.Add(new
                     {
@@ -754,11 +1047,13 @@ namespace Web.Controllers
                         endDate = sub.ExpiryDate,
                         remainingDays = remainingDays,
                         isActive = isCurrentlyActive,
+                        isFreePlan = isFreePlan,
                         amountPaid = sub.AmountPaid,
                         transactionId = txnId,
                         books = planBooks
                     });
                 }
+
                 var customerRecords = await _dbContext.Customers
                     .Where(c => c.UserId == appUser.Id || (!string.IsNullOrEmpty(email) && c.EmailId.ToLower() == email.ToLower()))
                     .OrderByDescending(c => c.PurchasedAt)
@@ -791,7 +1086,6 @@ namespace Web.Controllers
                                                   ?? matchedBundle.GetType().GetProperty("Title")?.GetValue(matchedBundle))?.ToString()
                                                   ?? rec.PlanType.Split('|')[0].Replace("Bundle:", "").Trim();
 
-                   
                         List<object> bundleBooks;
                         var lockedBundleIds = new List<Guid>();
                         try
@@ -800,7 +1094,7 @@ namespace Web.Controllers
                                 .SqlQueryRaw<Guid>("SELECT BookId AS Value FROM PurchasedBundleSnapshots WHERE TransactionId = {0}", rec.TransactionId)
                                 .ToListAsync();
                         }
-                        catch { /* Ignore if table not yet initialized */ }
+                        catch { }
 
                         if (lockedBundleIds.Any())
                         {
@@ -828,6 +1122,7 @@ namespace Web.Controllers
                         });
                         continue;
                     }
+
                     if (userSubs.Any()) continue;
 
                     var matchedPlan = allPlans.FirstOrDefault(p =>
@@ -838,8 +1133,9 @@ namespace Web.Controllers
                     if (startDate == default) startDate = DateTime.UtcNow;
                     DateTime endDate = startDate.AddDays(validityDays);
                     string legacyTxn = !string.IsNullOrWhiteSpace(rec.TransactionId) ? rec.TransactionId : $"LEG-{rec.Id:N}";
+                    bool isFreePlan = IsFreePlanRecord(matchedPlan, rec.AmountPaid, rec.PlanType);
 
-                    var legacyPlanBooks = await ResolvePlanBooksWithSnapshotAsync(legacyTxn, rec.PlanType, matchedPlan);
+                    var legacyPlanBooks = await ResolvePlanBooksAsync(legacyTxn, rec.PlanType, matchedPlan, isFreePlan);
 
                     activePlansList.Add(new
                     {
@@ -850,6 +1146,7 @@ namespace Web.Controllers
                         endDate = endDate,
                         remainingDays = Math.Max(0, (int)Math.Ceiling((endDate - DateTime.UtcNow).TotalDays)),
                         isActive = DateTime.UtcNow <= endDate,
+                        isFreePlan = isFreePlan,
                         amountPaid = rec.AmountPaid,
                         transactionId = legacyTxn,
                         books = legacyPlanBooks
@@ -867,6 +1164,7 @@ namespace Web.Controllers
                 return BadRequest(new { success = false, message = ex.Message });
             }
         }
+
         private class PurchasedBookMetaRow
         {
             public string TransactionId { get; set; } = "";

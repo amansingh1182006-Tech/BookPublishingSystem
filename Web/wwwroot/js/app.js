@@ -1422,6 +1422,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
     );
 }
 window.SecurePdfViewerModal = SecurePdfViewerModal;
+const FALLBACK_BOOK_COVER = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='400' viewBox='0 0 300 400'><rect width='300' height='400' fill='%230B1325'/><rect x='18' y='18' width='264' height='364' rx='10' fill='none' stroke='%2300A884' stroke-opacity='0.45' stroke-width='2'/><text x='150' y='185' fill='%23ffffff' font-family='Arial,sans-serif' font-size='22' font-weight='bold' text-anchor='middle'>B.JainRx</text><text x='150' y='215' fill='%2334d399' font-family='Arial,sans-serif' font-size='13' text-anchor='middle'>Digital Homeopathy Library</text></svg>";
 
 // ============================================================================
 // 10 PROJECT-SPECIFIC BANNERS + FULL 3D BACKGROUND SCENE & SHOWCASE
@@ -2009,7 +2010,7 @@ function Hero3DBannerShowcase({
                                     <img
                                         src={featuredCover}
                                         alt={featuredTitle}
-                                        onError={(e) => { e.currentTarget.src = '/images/default-cover.png'; }}
+                                        onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = FALLBACK_BOOK_COVER; }}
                                         className="h-full w-auto max-w-[170px] object-contain rounded-r-md shadow-[0_22px_40px_rgba(0,0,0,0.85)] border border-white/20 bg-slate-800"
                                     />
                                     <div className="book-3d-pages"></div>
@@ -2080,6 +2081,7 @@ function App() {
 
     const [profileDropdown, setProfileDropdown] = useState(false);
     const [activeTab, setActiveTab] = useState('store');
+    const [forceProfileOnboarding, setForceProfileOnboarding] = useState(false);
 
     const [masterDropdownOpen, setMasterDropdownOpen] = useState(false);
     const [selectedMaster, setSelectedMaster] = useState('items');
@@ -3346,14 +3348,29 @@ function App() {
         setAuthSuccessMsg('');
         setAuthLoading(true);
 
+        const rawMobile =
+            (typeof mobileInput !== 'undefined' && mobileInput) ||
+            (typeof phoneInput !== 'undefined' && phoneInput) ||
+            (typeof registerMobile !== 'undefined' && registerMobile) ||
+            '';
+        const cleanMobile = String(rawMobile).trim();
+
         const endpoint = authMode === 'login' ? '/api/account/login' : '/api/account/register';
         const payload = authMode === 'login'
             ? { email: emailInput.trim(), password: passwordInput }
             : {
                 fullName: fullNameInput.trim(),
                 email: emailInput.trim(),
+                phoneNumber: cleanMobile || null,
+                mobileNumber: cleanMobile || null,
                 password: passwordInput,
                 confirmPassword: passwordInput,
+                country: 'India',
+                userCategory: selectedRoleInput === 'Author'
+                    ? 'Author / Publisher'
+                    : selectedRoleInput === 'Publisher'
+                        ? 'Author / Publisher'
+                        : 'Homeopathy Student',
                 selectedRole: selectedRoleInput === 'Author' ? 1 : selectedRoleInput === 'Publisher' ? 2 : 3
             };
 
@@ -3371,6 +3388,8 @@ function App() {
                     setAuthMode('login');
                     setPasswordInput('');
                     setFullNameInput('');
+                    if (typeof setMobileInput === 'function') setMobileInput('');
+                    if (typeof setPhoneInput === 'function') setPhoneInput('');
                     setIsAuthOpen(false);
                     changeNavState({ activeTab: 'auth' });
                 } else {
@@ -3380,25 +3399,56 @@ function App() {
                         : rolesLower.includes('vendor')
                             ? 'Vendor'
                             : (data.roles && data.roles.length > 0 ? data.roles[0] : 'Reader');
+
                     localStorage.setItem('isExplicitLogin', 'true');
                     if (data.sessionToken) {
                         localStorage.setItem('sessionToken', data.sessionToken);
                     }
-                    setUser({
+
+                    const resolvedMobile =
+                        data.mobileNumber ||
+                        data.phoneNumber ||
+                        data.MobileNumber ||
+                        data.PhoneNumber ||
+                        cleanMobile ||
+                        '';
+
+                    const loggedInUser = {
                         isLoggedIn: true,
                         fullName: data.fullName || emailInput.split('@')[0],
-                        email: emailInput,
+                        email: emailInput.trim(),
+                        mobileNumber: resolvedMobile,
+                        phoneNumber: resolvedMobile,
                         role: assignedRole
-                    });
-                    checkUserPlanHistory();
+                    };
+
+                    setUser(loggedInUser);
+                    if (typeof setCurrentUser === 'function') {
+                        setCurrentUser(loggedInUser);
+                    }
+
+                    const targetProfileTab = assignedRole.toLowerCase() === 'vendor'
+                        ? 'vendor-profile'
+                        : assignedRole.toLowerCase() === 'admin'
+                            ? 'admin'
+                            : 'reader-profile';
+
+                    setActiveTab(targetProfileTab);
+                    changeNavState({ activeTab: targetProfileTab });
+
+                    if (typeof checkUserPlanHistory === 'function') {
+                        checkUserPlanHistory();
+                    }
+
+                    if (typeof syncUserPlanAndProfileAfterAuth === 'function') {
+                        await syncUserPlanAndProfileAfterAuth(loggedInUser);
+                    } else if (typeof setForceProfileOnboarding === 'function') {
+                        setForceProfileOnboarding(true);
+                    }
+
                     setIsAuthOpen(false);
-                    changeNavState({ activeTab: assignedRole.toLowerCase() === 'vendor' ? 'vendor-profile' : 'store' });
                     setEmailInput('');
                     setPasswordInput('');
-
-                    if (assignedRole.toLowerCase() === 'vendor') {
-                        changeNavState({ activeTab: 'vendor-profile' });
-                    }
 
                     triggerToast(`Welcome back, ${data.fullName || 'User'}!`);
                 }
@@ -3409,6 +3459,53 @@ function App() {
             setAuthError('Connection error: ' + err.message);
         } finally {
             setAuthLoading(false);
+        }
+    };
+    const syncUserPlanAndProfileAfterAuth = async (loggedInUser) => {
+        const token = localStorage.getItem('sessionToken');
+        const headers = token ? { Authorization: `Bearer ${token}` } : {};
+
+        try {
+            const [subRes, memRes, profRes] = await Promise.all([
+                fetch('/api/plan/my-subscription-status', { headers }),
+                fetch('/api/plan/my-profile-membership', { headers }),
+                fetch('/api/reader/profile-status', { headers })
+            ]);
+
+            const subData = subRes.ok ? await subRes.json() : null;
+            const memData = memRes.ok ? await memRes.json() : null;
+            const profData = profRes.ok ? await profRes.json() : null;
+
+            if (memData && typeof setActiveMembership === 'function') {
+                setActiveMembership(memData);
+            }
+
+            if (subData && subData.planName && typeof setActivePlanName === 'function') {
+                setActivePlanName(subData.planName);
+            }
+
+            const alreadyCompleted = Boolean(
+                profData?.hasProfile ||
+                profData?.requiresProfileForm === false ||
+                subData?.hasProfile
+            );
+
+            if (typeof setForceProfileOnboarding === 'function') {
+                setForceProfileOnboarding(!alreadyCompleted);
+            }
+
+            if (typeof setCurrentUser === 'function' && loggedInUser) {
+                setCurrentUser((prev) => ({
+                    ...prev,
+                    ...loggedInUser,
+                    hasActivePlan: Boolean(subData?.hasActivePlan),
+                    activePlanName: subData?.planName || prev?.activePlanName || '',
+                    qualification: profData?.qualification ?? prev?.qualification ?? '',
+                    institutionName: profData?.institutionName ?? prev?.institutionName ?? ''
+                }));
+            }
+        } catch (err) {
+            console.error('Auth plan/profile sync error:', err);
         }
     };
 
@@ -4472,6 +4569,8 @@ function App() {
                     window.EmbeddedReaderProfile ? (
                         <window.EmbeddedReaderProfile
                             user={user}
+                            forceProfileOnboarding={forceProfileOnboarding}
+                            onOnboardingDone={() => setForceProfileOnboarding(false)}
                             triggerToast={triggerToast}
                             onOpenBook={(bookObj) => {
                                 saveReadingProgressToBackend(bookObj, bookObj.initialPage || 1);

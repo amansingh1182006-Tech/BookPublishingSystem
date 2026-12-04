@@ -18,10 +18,8 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Host.UseSerilog((context, configuration) =>
     configuration.ReadFrom.Configuration(context.Configuration));
 
-
 builder.Services.AddInfrastructureServices(builder.Configuration);
 builder.Services.AddApplicationServices();
-
 
 builder.Services.AddIdentity<ApplicationUser, ApplicationRole>(options =>
 {
@@ -35,11 +33,9 @@ builder.Services.AddIdentity<ApplicationUser, ApplicationRole>(options =>
 
 builder.Services.AddScoped<IUserClaimsPrincipalFactory<ApplicationUser>, CustomClaimsPrincipalFactory>();
 
-
 builder.Services.AddScoped<IStorageService, LocalSecureStorageService>();
 builder.Services.AddScoped<IChapterStreamService, DRMStreamService>();
 builder.Services.AddScoped<Application.Interfaces.IRoyaltyDistributionService, Infrastructure.Services.RoyaltyDistributionService>();
-
 
 builder.Services.AddAuthorizationBuilder()
     .AddPolicy("AdminOnly", policy => policy.RequireRole("Admin"))
@@ -53,26 +49,23 @@ builder.Services.AddAuthorizationBuilder()
 builder.Services.AddControllersWithViews()
     .AddJsonOptions(options =>
     {
-        
         options.JsonSerializerOptions.ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles;
     });
 
 builder.Services.Configure<FormOptions>(options =>
 {
     options.ValueCountLimit = int.MaxValue;
-    options.MultipartBodyLengthLimit = 524_288_000; 
+    options.MultipartBodyLengthLimit = 524_288_000;
 });
-
 
 builder.WebHost.ConfigureKestrel(serverOptions =>
 {
-    serverOptions.Limits.MaxRequestBodySize = 524_288_000; 
+    serverOptions.Limits.MaxRequestBodySize = 524_288_000;
     serverOptions.Limits.KeepAliveTimeout = TimeSpan.FromMinutes(10);
     serverOptions.Limits.RequestHeadersTimeout = TimeSpan.FromMinutes(10);
 });
 
 var app = builder.Build();
-
 
 using (var scope = app.Services.CreateScope())
 {
@@ -81,7 +74,6 @@ using (var scope = app.Services.CreateScope())
     {
         var context = services.GetRequiredService<ApplicationDbContext>();
 
-        
         await context.Database.EnsureCreatedAsync();
 
         var roleManager = services.GetRequiredService<RoleManager<ApplicationRole>>();
@@ -101,7 +93,6 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
-
 using (var scope = app.Services.CreateScope())
 {
     var services = scope.ServiceProvider;
@@ -109,14 +100,16 @@ using (var scope = app.Services.CreateScope())
     {
         var roleManager = services.GetRequiredService<RoleManager<ApplicationRole>>();
         var userManager = services.GetRequiredService<UserManager<ApplicationUser>>();
+        var dbContext = services.GetRequiredService<ApplicationDbContext>();
+
         await RoleAndUserSeeder.SeedRolesAndAdminAsync(roleManager, userManager);
+        await RoleAndUserSeeder.SeedFreeStarterPlanAsync(dbContext);
     }
     catch (Exception ex)
     {
         Console.WriteLine($"Seeding Error: {ex.Message}");
     }
 }
-
 
 app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseMiddleware<AntiScreenshotMiddleware>();
@@ -128,7 +121,6 @@ if (!app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
-
 
 app.UseDefaultFiles();
 
@@ -143,20 +135,17 @@ app.UseStaticFiles(new StaticFileOptions
     ContentTypeProvider = provider,
     OnPrepareResponse = ctx =>
     {
-        
         ctx.Context.Response.Headers.Append("Cache-Control", "no-cache, no-store");
         ctx.Context.Response.Headers.Append("Expires", "-1");
     }
 });
-
 
 app.UseRouting();
 app.UseAuthentication();
 app.UseMiddleware<SingleDeviceSessionMiddleware>();
 app.UseAuthorization();
 
-
-app.MapControllers(); 
+app.MapControllers();
 
 app.MapControllerRoute(
     name: "areas",
@@ -165,7 +154,6 @@ app.MapControllerRoute(
 app.MapControllerRoute(
     name: "default",
     pattern: "{controller=Home}/{action=Index}/{id?}");
-
 
 app.MapFallbackToFile("index.html");
 
