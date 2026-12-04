@@ -1,8 +1,15 @@
-﻿function PlanMaster({ booksList = [], triggerToast }) {
+﻿function PlanMaster({
+    booksList = [],
+    initialEditingPlan = null,
+    onClearEditingPlan = null,
+    onPlanSaved = null,
+    triggerToast
+}) {
     const [plansList, setPlansList] = React.useState([]);
     const [availableBooks, setAvailableBooks] = React.useState([]);
     const [royaltyRulesMap, setRoyaltyRulesMap] = React.useState({});
     const [loading, setLoading] = React.useState(false);
+    const [isSaving, setIsSaving] = React.useState(false);
 
     const [viewMode, setViewMode] = React.useState('list');
     const [editingPlan, setEditingPlan] = React.useState(null);
@@ -38,13 +45,46 @@
         "Multi-Device Sync"
     ];
 
+    const extractBookId = (item) => {
+        if (!item) return '';
+        if (typeof item === 'string') return item.trim().toLowerCase();
+        const raw = item.raw || item;
+        const val =
+            raw.id ??
+            raw.Id ??
+            raw.bookId ??
+            raw.BookId ??
+            item.id ??
+            item.Id ??
+            item.bookId ??
+            item.BookId;
+        return val ? String(val).trim().toLowerCase() : '';
+    };
+
+    const parseJsonSafely = async (res) => {
+        const text = await res.text();
+        if (!text || !text.trim()) return {};
+        try {
+            return JSON.parse(text);
+        } catch {
+            return { message: text };
+        }
+    };
+
     const fetchPlans = async () => {
         setLoading(true);
         try {
-            const res = await fetch('/api/plan/get-all');
+            const res = await fetch(`/api/plan/get-all?_t=${Date.now()}`, {
+                method: 'GET',
+                cache: 'no-store',
+                headers: {
+                    'Cache-Control': 'no-cache, no-store, must-revalidate',
+                    'Pragma': 'no-cache'
+                }
+            });
             if (res.ok) {
-                const data = await res.json();
-                setPlansList(Array.isArray(data) ? data : []);
+                const data = await parseJsonSafely(res);
+                setPlansList(Array.isArray(data) ? [...data] : []);
             }
         } catch (e) {
             console.error("Fetch plans error:", e);
@@ -59,16 +99,16 @@
             if (booksList && booksList.length > 0) {
                 mergedBooks = [...booksList];
             } else {
-                const resBooks = await fetch('/api/author/book/my-books');
+                const resBooks = await fetch('/api/author/book/my-books', { cache: 'no-store' });
                 if (resBooks.ok) {
-                    const bData = await resBooks.json();
+                    const bData = await parseJsonSafely(resBooks);
                     mergedBooks = Array.isArray(bData) ? bData : [];
                 }
             }
 
-            const resJournals = await fetch('/api/journal/all');
+            const resJournals = await fetch('/api/journal/all', { cache: 'no-store' });
             if (resJournals.ok) {
-                const jData = await resJournals.json();
+                const jData = await parseJsonSafely(resJournals);
                 const mappedJournals = (Array.isArray(jData) ? jData : [])
                     .filter(j => j.isActive !== false)
                     .map(j => ({
@@ -86,17 +126,18 @@
 
             setAvailableBooks(mergedBooks);
 
-            const resVendors = await fetch('/api/vendor/get-all');
+            const resVendors = await fetch('/api/vendor/get-all', { cache: 'no-store' });
             if (resVendors.ok) {
-                const vData = await resVendors.json();
+                const vData = await parseJsonSafely(resVendors);
                 const rulesObj = {};
-                (vData || []).forEach(v => {
+                (Array.isArray(vData) ? vData : []).forEach(v => {
                     const vName = v.name || v.Name || v.vendorName || v.VendorName || 'Vendor';
                     const rules = v.royaltyRules || v.RoyaltyRules || [];
                     rules.forEach(r => {
-                        const bId = String(r.bookId || r.BookId).toLowerCase();
+                        const bId = String(r.bookId || r.BookId || '').trim().toLowerCase();
+                        if (!bId) return;
                         const status = r.liveStatus || r.LiveStatus || 'Live';
-                        if (status === 'Live') {
+                        if (status === 'Live' || status === 'Active') {
                             rulesObj[bId] = {
                                 vendorName: vName,
                                 isRoyalty: r.isRoyaltyApplicable ?? r.IsRoyaltyApplicable ?? false,
@@ -120,13 +161,17 @@
     }, [booksList]);
 
     const togglePlanBookSelection = (bookId) => {
-        const strId = String(bookId);
-        setSelectedPlanBookIds(prev =>
-            prev.includes(strId) ? prev.filter(id => id !== strId) : [...prev, strId]
-        );
+        const cleanId = String(bookId || '').trim().toLowerCase();
+        if (!cleanId) return;
+        setSelectedPlanBookIds(prev => {
+            const exists = prev.some(id => String(id).trim().toLowerCase() === cleanId);
+            return exists
+                ? prev.filter(id => String(id).trim().toLowerCase() !== cleanId)
+                : [...prev, cleanId];
+        });
     };
 
-    const resetAndOpenForm = (plan = null) => {
+    const resetAndOpenForm = React.useCallback((plan = null) => {
         setBookSearchQuery('');
         if (plan) {
             setEditingPlan(plan);
@@ -142,15 +187,25 @@
             setIsActive(plan.isActive ?? plan.IsActive ?? true);
             setIsAutoAssignedDefault(Boolean(plan.isAutoAssignedDefault ?? plan.IsAutoAssignedDefault ?? false));
 
-            const rawBookIds = plan.bookIds || plan.BookIds ||
-                (plan.includedBooks || plan.IncludedBooks || plan.planBooks || plan.PlanBooks || [])
-                    .map(pb => pb.bookId || pb.BookId || pb.id) || [];
-            setSelectedPlanBookIds(rawBookIds.map(id => String(id)));
+            const rawBookSource =
+                plan.bookIds ||
+                plan.BookIds ||
+                plan.includedBooks ||
+                plan.IncludedBooks ||
+                plan.planBooks ||
+                plan.PlanBooks ||
+                [];
+
+            const normalizedIds = (Array.isArray(rawBookSource) ? rawBookSource : [])
+                .map(extractBookId)
+                .filter(Boolean);
+
+            setSelectedPlanBookIds([...new Set(normalizedIds)]);
 
             const fetchedFeatures = plan.features || plan.Features || [];
             if (fetchedFeatures.length > 0) {
                 setFeatures(fetchedFeatures.map(f => ({
-                    featureName: f.featureName || f.FeatureName,
+                    featureName: f.featureName || f.FeatureName || '',
                     limitation: f.limitation || f.Limitation || 'Included',
                     isEnabled: f.isEnabled ?? f.IsEnabled ?? true
                 })));
@@ -159,6 +214,7 @@
             }
         } else {
             setEditingPlan(null);
+            if (typeof onClearEditingPlan === 'function') onClearEditingPlan();
             setPlanNameInput('Basic Plan');
             setDescription('');
             setPriceIncludingTax(199);
@@ -177,7 +233,13 @@
             ]);
         }
         setViewMode('form');
-    };
+    }, [onClearEditingPlan]);
+
+    React.useEffect(() => {
+        if (initialEditingPlan) {
+            resetAndOpenForm(initialEditingPlan);
+        }
+    }, [initialEditingPlan, resetAndOpenForm]);
 
     React.useEffect(() => {
         fetchPlans();
@@ -207,7 +269,13 @@
             window.removeEventListener('open-plan-create-page', handleGlobalOpenForm);
             clearTimeout(timer);
         };
-    }, []);
+    }, [resetAndOpenForm]);
+
+    const handleBackToList = () => {
+        setEditingPlan(null);
+        if (typeof onClearEditingPlan === 'function') onClearEditingPlan();
+        setViewMode('list');
+    };
 
     const handleAddFeatureRow = () => {
         setFeatures([...features, { featureName: featureDropdownOptions[0], limitation: 'Included', isEnabled: true }]);
@@ -225,6 +293,7 @@
 
     const handleSavePlan = async (e) => {
         e.preventDefault();
+        if (isSaving) return;
 
         if (!planNameInput || !planNameInput.trim()) {
             alert("Please type a valid Plan Name.");
@@ -233,51 +302,75 @@
 
         const priceNum = parseFloat(priceIncludingTax) || 0;
         let calculatedValidityDays = parseInt(validityInDays, 10) || 30;
-        const periodLower = billingPeriodInput.trim().toLowerCase();
+        const periodLower = (billingPeriodInput || '').trim().toLowerCase();
         if (periodLower.includes('month')) calculatedValidityDays = 30;
         else if (periodLower === '1 year' || periodLower === 'yearly' || periodLower === 'annual') calculatedValidityDays = 365;
         else if (periodLower.includes('2 year')) calculatedValidityDays = 730;
         else if (periodLower.includes('3 year')) calculatedValidityDays = 1095;
         else if (periodLower.includes('5 year')) calculatedValidityDays = 1825;
 
+        const planIdToUpdate = editingPlan ? (editingPlan.id || editingPlan.Id || null) : null;
+        const cleanBookIds = [...new Set(
+            (selectedPlanBookIds || []).map(extractBookId).filter(Boolean)
+        )];
+
         const payload = {
-            id: editingPlan ? (editingPlan.id || editingPlan.Id) : null,
+            id: planIdToUpdate,
             planName: planNameInput.trim(),
             description: description ? description.trim() : "",
             priceIncludingTax: priceNum,
             taxPercentage: parseFloat(taxPercentage) || 0,
-            billingPeriod: billingPeriodInput.trim(),
+            billingPeriod: (billingPeriodInput || 'Monthly').trim(),
             validityInDays: calculatedValidityDays,
-            targetUser: targetUser,
+            targetUser: targetUser || 'Reader',
             basicBookLimit: parseInt(basicBookLimit, 10) || 0,
             royaltyBookLimit: parseInt(royaltyBookLimit, 10) || 0,
-            bookIds: selectedPlanBookIds,
-            isActive: isActive,
-            isAutoAssignedDefault: priceNum <= 0 ? isAutoAssignedDefault : false,
-            features: features.map(f => ({
-                featureName: f.featureName,
-                limitation: f.limitation || "Included",
-                isEnabled: f.isEnabled
-            }))
+            bookIds: cleanBookIds,
+            selectedBookIds: cleanBookIds,
+            isActive: Boolean(isActive),
+            isAutoAssignedDefault: priceNum <= 0 ? Boolean(isAutoAssignedDefault) : false,
+            features: features
+                .filter(f => f.featureName && f.featureName.trim())
+                .map(f => ({
+                    featureName: f.featureName.trim(),
+                    limitation: (f.limitation || "Included").trim(),
+                    isEnabled: Boolean(f.isEnabled)
+                }))
         };
 
+        setIsSaving(true);
+
+        const endpoint = planIdToUpdate ? '/api/plan/edit' : '/api/plan/save';
+
         try {
-            const res = await fetch('/api/plan/save', {
+            const res = await fetch(endpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload)
             });
 
-            const data = await res.json();
-            if (res.ok && (data.success !== false)) {
-                if (triggerToast) triggerToast(data.message || "Subscription Plan Saved Successfully!");
+            const data = await parseJsonSafely(res);
+            if (res.ok && data.success !== false) {
+                const successText = data.message || (planIdToUpdate ? "Subscription Plan Updated Successfully!" : "Subscription Plan Saved Successfully!");
+                if (window.clearApiCache) {
+                    window.clearApiCache('/api/plan/');
+                    window.clearApiCache('plan');
+                }
+                if (triggerToast) triggerToast(successText);
+                setEditingPlan(null);
+                if (typeof onClearEditingPlan === 'function') onClearEditingPlan();
                 setViewMode('list');
-                fetchPlans();
+                await fetchPlans();
+                if (typeof onPlanSaved === 'function') {
+                    await onPlanSaved(null);
+                }
             } else {
-                alert(data.message || "Failed to save plan.");
+                alert(data.message || `Failed to save/edit plan (Status ${res.status}).`);
             }
         } catch (err) {
             alert("Connection error: " + err.message);
+        } finally {
+            setIsSaving(false);
         }
     };
 
@@ -285,10 +378,17 @@
         if (confirm(`Are you sure you want to delete "${planName}"?`)) {
             try {
                 const res = await fetch(`/api/plan/delete/${planId}`, { method: 'DELETE' });
-                const data = await res.json().catch(() => ({}));
+                const data = await parseJsonSafely(res);
                 if (res.ok && data.success !== false) {
+                    if (window.clearApiCache) {
+                        window.clearApiCache('/api/plan/');
+                        window.clearApiCache('plan');
+                    }
                     if (triggerToast) triggerToast("Plan Deleted!");
-                    fetchPlans();
+                    await fetchPlans();
+                    if (typeof onPlanSaved === 'function') {
+                        await onPlanSaved(null);
+                    }
                 } else {
                     alert(data.message || "Could not delete plan.");
                 }
@@ -306,10 +406,11 @@
         const selectedRoyaltyDetails = [];
 
         selectedPlanBookIds.forEach(id => {
-            const item = availableBooks.find(x => String((x.raw || x).id || (x.raw || x).Id) === String(id));
+            const cleanId = extractBookId(id);
+            const item = availableBooks.find(x => extractBookId(x) === cleanId);
             if (!item) return;
             const b = item.raw || item;
-            const rule = royaltyRulesMap[String(id).toLowerCase()];
+            const rule = royaltyRulesMap[cleanId];
             if (rule && rule.isRoyalty && rule.threshold > 0) {
                 const pages = b.noOfPages || b.NoOfPages || 0;
                 selectedRoyaltyDetails.push({
@@ -341,7 +442,7 @@
                     <div className="flex items-center gap-4">
                         <button
                             type="button"
-                            onClick={() => setViewMode('list')}
+                            onClick={handleBackToList}
                             className="bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold p-2.5 rounded-full text-sm cursor-pointer flex items-center justify-center transition shadow-sm"
                             title="Back to Subscription List">
                             <i className="fa-solid fa-arrow-left"></i>
@@ -349,7 +450,7 @@
                         <div>
                             <h3 className="text-xl font-bold text-[#0d233a] flex items-center gap-2">
                                 <i className="fa-solid fa-crown text-amber-500"></i>
-                                {editingPlan ? 'Edit Subscription Plan Page' : 'Configure New Subscription Plan Page'}
+                                {editingPlan ? `Edit Subscription Plan (${editingPlan.planName || editingPlan.PlanName || ''})` : 'Configure New Subscription Plan Page'}
                             </h3>
                             <p className="text-xs text-slate-500">Configure plan pricing, limits, and select exact books included in this plan.</p>
                         </div>
@@ -357,7 +458,7 @@
 
                     <button
                         type="button"
-                        onClick={() => setViewMode('list')}
+                        onClick={handleBackToList}
                         className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-4 py-2 rounded text-xs cursor-pointer">
                         Cancel Page
                     </button>
@@ -505,7 +606,9 @@
                                 />
                                 <button
                                     type="button"
-                                    onClick={() => setSelectedPlanBookIds(availableBooks.map(item => String((item.raw || item).id || (item.raw || item).Id)))}
+                                    onClick={() => setSelectedPlanBookIds(
+                                        [...new Set(availableBooks.map(extractBookId).filter(Boolean))]
+                                    )}
                                     className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-3 py-1.5 rounded text-[11px] cursor-pointer">
                                     Select All ({availableBooks.length})
                                 </button>
@@ -526,9 +629,10 @@
                             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 max-h-72 overflow-y-auto pr-1">
                                 {filteredBooks.map(item => {
                                     const b = item.raw || item;
-                                    const bId = String(b.id || b.Id);
+                                    const bId = extractBookId(item);
+                                    if (!bId) return null;
                                     const isChecked = selectedPlanBookIds.includes(bId);
-                                    const rule = royaltyRulesMap[bId.toLowerCase()];
+                                    const rule = royaltyRulesMap[bId];
                                     const pages = b.noOfPages || b.NoOfPages || 0;
                                     const pts = (rule && rule.isRoyalty && rule.threshold > 0)
                                         ? (pages / rule.threshold).toFixed(2)
@@ -724,14 +828,16 @@
                         <div className="flex gap-3">
                             <button
                                 type="button"
-                                onClick={() => setViewMode('list')}
+                                onClick={handleBackToList}
                                 className="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold px-6 py-2.5 rounded text-xs cursor-pointer">
                                 Cancel
                             </button>
                             <button
                                 type="submit"
-                                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-8 py-2.5 rounded shadow text-xs cursor-pointer flex items-center gap-2">
-                                <i className="fa-solid fa-check"></i> Save Subscription Plan
+                                disabled={isSaving}
+                                className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold px-8 py-2.5 rounded shadow text-xs cursor-pointer flex items-center gap-2">
+                                <i className={`fa-solid ${isSaving ? 'fa-spinner fa-spin' : 'fa-check'}`}></i>
+                                {isSaving ? 'Saving Plan...' : (editingPlan ? 'Update Subscription Plan' : 'Save Subscription Plan')}
                             </button>
                         </div>
                     </div>
@@ -757,7 +863,7 @@
                 <div className="text-center py-12 bg-white rounded-lg border border-dashed text-slate-500 space-y-3">
                     <i className="fa-solid fa-box-open text-3xl text-slate-300"></i>
                     <p className="font-semibold">No subscription plans created yet.</p>
-                    <button onClick={() => resetAndOpenForm()} className="text-indigo-600 font-bold text-xs hover:underline">
+                    <button onClick={() => resetAndOpenForm(null)} className="text-indigo-600 font-bold text-xs hover:underline">
                         + Click here to create a new custom subscription plan
                     </button>
                 </div>
@@ -831,7 +937,7 @@
                                         ) : (
                                             <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
                                                 {includedBooks.map((bk, idx) => {
-                                                    const bkId = String(bk.bookId || bk.BookId || bk.id || '').toLowerCase();
+                                                    const bkId = extractBookId(bk);
                                                     const isRoyalty = (bk.isRoyalty ?? bk.IsRoyalty) || (royaltyRulesMap[bkId]?.isRoyalty);
                                                     const cover = bk.coverImage || bk.CoverImage || '/images/default-cover.png';
                                                     const title = bk.itemName || bk.ItemName || 'Book';
@@ -839,7 +945,7 @@
                                                     const price = bk.price ?? bk.Price ?? 0;
 
                                                     return (
-                                                        <div key={idx} className="flex items-center justify-between gap-2.5 p-2 rounded-lg border border-slate-200 bg-slate-50/70 hover:bg-white transition">
+                                                        <div key={bkId || idx} className="flex items-center justify-between gap-2.5 p-2 rounded-lg border border-slate-200 bg-slate-50/70 hover:bg-white transition">
                                                             <div className="flex items-center gap-2.5 min-w-0">
                                                                 <img
                                                                     src={cover}
@@ -896,11 +1002,13 @@
 
                                 <div className="p-4 bg-slate-50 border-t flex justify-between items-center text-xs">
                                     <button
+                                        type="button"
                                         onClick={() => resetAndOpenForm(plan)}
                                         className="text-indigo-600 font-bold hover:underline flex items-center gap-1 cursor-pointer">
                                         <i className="fa-solid fa-pen-to-square"></i> Edit Plan
                                     </button>
                                     <button
+                                        type="button"
                                         onClick={() => handleDeletePlan(plan.id || plan.Id, pName)}
                                         className="text-red-600 font-bold hover:underline flex items-center gap-1 cursor-pointer">
                                         <i className="fa-solid fa-trash"></i> Delete

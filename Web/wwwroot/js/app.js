@@ -3014,6 +3014,14 @@ function App() {
 
     const handleOpenEditPlan = (plan) => {
         setEditingPlan(plan);
+        changeNavState({ selectedMaster: 'plans', planPageMode: 'edit-plan-page' });
+    };
+
+    const handlePlanSavedSuccess = async (msg) => {
+        if (msg) triggerToast(msg);
+        setEditingPlan(null);
+        if (window.clearApiCache) window.clearApiCache('/api/plan/');
+        await fetchPlansMaster();
     };
 
     const handleAddKeywordMaster = async (e) => {
@@ -4301,8 +4309,14 @@ function App() {
                                             onCancel={() => { setEditingBook(null); window.history.back(); }}
                                         />
                                     ) : null
-                                ) : selectedMaster === 'plans' ? (
-                                    <PlanMaster booksList={myAuthorBooks} triggerToast={triggerToast} />
+                                                    ) : selectedMaster === 'plans' ? (
+                                                            <PlanMaster
+                                                                booksList={myAuthorBooks}
+                                                                initialEditingPlan={editingPlan}
+                                                                onClearEditingPlan={() => setEditingPlan(null)}
+                                                                onPlanSaved={handlePlanSavedSuccess}
+                                                                triggerToast={triggerToast}
+                                                            />
                                 ) : selectedMaster === 'bundles' ? (
                                     typeof window.BundleMaster !== 'undefined' ? <window.BundleMaster triggerToast={triggerToast} /> : <BundleMaster triggerToast={triggerToast} />
                                 ) : selectedMaster === 'single-books' ? (

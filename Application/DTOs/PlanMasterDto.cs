@@ -17,7 +17,6 @@ namespace BookPublishingSystem.Application.DTOs
 
     public class CreatePlanDto
     {
-        
         public Guid? Id { get; set; }
 
         [Required(ErrorMessage = "Plan Name is required")]
@@ -32,20 +31,22 @@ namespace BookPublishingSystem.Application.DTOs
 
         [Required]
         public string BillingPeriod { get; set; } = "Monthly";
+
         [Range(1, 3650, ErrorMessage = "Validity in days must be at least 1 day")]
         public int ValidityInDays { get; set; } = 30;
 
         public string TargetUser { get; set; } = "Reader";
 
-       
-        public int BasicBookLimit { get; set; } = 0;   
-        public int RoyaltyBookLimit { get; set; } = 0; 
-        public int MaxBookLimit { get; set; } = -1;    
+        public int BasicBookLimit { get; set; } = 0;
+        public int RoyaltyBookLimit { get; set; } = 0;
+        public int MaxBookLimit { get; set; } = -1;
 
-       
         public bool IsActive { get; set; } = true;
+        public bool IsAutoAssignedDefault { get; set; } = false;
 
-        
+        // ✅ Added so selected books from frontend are bound by ASP.NET Core
+        public List<Guid> BookIds { get; set; } = new List<Guid>();
+
         public List<PlanFeatureDto> Features { get; set; } = new List<PlanFeatureDto>();
     }
 

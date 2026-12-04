@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Application.DTOs;
 using Application.Interfaces;
@@ -77,32 +78,99 @@ namespace Web.Controllers
             await _dbContext.Database.ExecuteSqlRawAsync(planBooksSql);
         }
 
-        private static List<Guid> ExtractDtoBookIds(CreatePlanDto dto)
+        private static void CollectGuidsFromObject(object? source, List<Guid> target)
         {
-            var ids = new List<Guid>();
-            var prop = dto.GetType().GetProperties()
-                .FirstOrDefault(p => string.Equals(p.Name, "BookIds", StringComparison.OrdinalIgnoreCase));
+            if (source == null) return;
 
-            if (prop?.GetValue(dto) is System.Collections.IEnumerable enumerable and not string)
+            if (source is Guid g && g != Guid.Empty)
+            {
+                target.Add(g);
+                return;
+            }
+
+            if (source is string s)
+            {
+                if (Guid.TryParse(s.Trim(), out var parsed) && parsed != Guid.Empty)
+                {
+                    target.Add(parsed);
+                }
+                return;
+            }
+
+            if (source is JsonElement je)
+            {
+                if (je.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var elem in je.EnumerateArray())
+                    {
+                        if (elem.ValueKind == JsonValueKind.String && Guid.TryParse(elem.GetString()?.Trim(), out var p) && p != Guid.Empty)
+                        {
+                            target.Add(p);
+                        }
+                        else if (elem.ValueKind == JsonValueKind.Object)
+                        {
+                            foreach (var propName in new[] { "id", "Id", "bookId", "BookId" })
+                            {
+                                if (elem.TryGetProperty(propName, out var idProp) &&
+                                    idProp.ValueKind == JsonValueKind.String &&
+                                    Guid.TryParse(idProp.GetString()?.Trim(), out var objGuid) &&
+                                    objGuid != Guid.Empty)
+                                {
+                                    target.Add(objGuid);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                return;
+            }
+
+            if (source is System.Collections.IEnumerable enumerable)
             {
                 foreach (var item in enumerable)
                 {
                     if (item == null) continue;
-                    if (item is Guid g && g != Guid.Empty)
+                    if (item is Guid itemGuid && itemGuid != Guid.Empty)
                     {
-                        ids.Add(g);
+                        target.Add(itemGuid);
                     }
-                    else if (Guid.TryParse(item.ToString(), out var parsed) && parsed != Guid.Empty)
+                    else if (Guid.TryParse(item.ToString()?.Trim(), out var parsedItem) && parsedItem != Guid.Empty)
                     {
-                        ids.Add(parsed);
+                        target.Add(parsedItem);
                     }
                 }
             }
+        }
+
+        private static List<Guid> ExtractDtoBookIds(CreatePlanDto dto)
+        {
+            var ids = new List<Guid>();
+            if (dto.BookIds != null)
+            {
+                ids.AddRange(dto.BookIds.Where(id => id != Guid.Empty));
+            }
+
+            var candidateNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "BookIds", "SelectedBookIds", "PlanBookIds", "IncludedBookIds"
+            };
+
+            var props = dto.GetType().GetProperties()
+                .Where(p => candidateNames.Contains(p.Name));
+
+            foreach (var prop in props)
+            {
+                CollectGuidsFromObject(prop.GetValue(dto), ids);
+            }
+
             return ids.Distinct().ToList();
         }
 
         private static bool ExtractDtoAutoAssign(CreatePlanDto dto)
         {
+            if (dto.IsAutoAssignedDefault) return true;
+
             var prop = dto.GetType().GetProperties()
                 .FirstOrDefault(p =>
                     string.Equals(p.Name, "IsAutoAssignedDefault", StringComparison.OrdinalIgnoreCase) ||
@@ -110,6 +178,17 @@ namespace Web.Controllers
 
             if (prop?.GetValue(dto) is bool b) return b;
             return false;
+        }
+
+        private static int ResolveValidityDays(string? billingPeriod, int dtoValidityDays)
+        {
+            string periodTrim = (billingPeriod ?? "Monthly").Trim();
+            if (periodTrim.Equals("Monthly", StringComparison.OrdinalIgnoreCase)) return 30;
+            if (periodTrim.Equals("Yearly", StringComparison.OrdinalIgnoreCase) || periodTrim.Equals("1 Year", StringComparison.OrdinalIgnoreCase)) return 365;
+            if (periodTrim.Equals("2 Years", StringComparison.OrdinalIgnoreCase)) return 730;
+            if (periodTrim.Equals("3 Years", StringComparison.OrdinalIgnoreCase)) return 1095;
+            if (periodTrim.Equals("5 Years", StringComparison.OrdinalIgnoreCase)) return 1825;
+            return dtoValidityDays > 0 ? dtoValidityDays : 30;
         }
 
         private static bool IsPlanAutoAssignEnabled(Plan plan)
@@ -129,7 +208,57 @@ namespace Web.Controllers
             return false;
         }
 
-        
+        private async Task PersistPlanBooksAsync(Guid planId, List<Guid> selectedBookIds, HashSet<Guid> royaltySet)
+        {
+            var cleanIds = (selectedBookIds ?? new List<Guid>())
+                .Where(id => id != Guid.Empty)
+                .Distinct()
+                .ToList();
+
+            var existingPlanBooks = await _dbContext.PlanBooks
+                .Where(pb => pb.PlanId == planId)
+                .ToListAsync();
+
+            if (existingPlanBooks.Any())
+            {
+                _dbContext.PlanBooks.RemoveRange(existingPlanBooks);
+            }
+
+            foreach (var bId in cleanIds)
+            {
+                _dbContext.PlanBooks.Add(new PlanBook
+                {
+                    Id = Guid.NewGuid(),
+                    PlanId = planId,
+                    BookId = bId,
+                    IsRoyaltyBook = royaltySet.Contains(bId)
+                });
+            }
+
+            await _dbContext.SaveChangesAsync();
+            _dbContext.ChangeTracker.Clear();
+
+            try
+            {
+                await _dbContext.Database.ExecuteSqlRawAsync(
+                    "IF OBJECT_ID('dbo.PlanSelectedBooks', 'U') IS NOT NULL DELETE FROM dbo.PlanSelectedBooks WHERE PlanId = {0}",
+                    planId);
+
+                foreach (var bId in cleanIds)
+                {
+                    bool isRoy = royaltySet.Contains(bId);
+                    await _dbContext.Database.ExecuteSqlRawAsync(
+                        @"IF OBJECT_ID('dbo.PlanSelectedBooks', 'U') IS NOT NULL
+                          INSERT INTO dbo.PlanSelectedBooks (Id, PlanId, BookId, IsRoyaltyBook) VALUES ({0}, {1}, {2}, {3})",
+                        Guid.NewGuid(), planId, bId, isRoy ? 1 : 0);
+                }
+            }
+            catch
+            {
+                // PlanBooks is already saved; ignore schema variation on PlanSelectedBooks
+            }
+        }
+
         public async Task AssignStaticFreePlanOnAuthAsync(ApplicationUser appUser)
         {
             if (appUser == null || string.IsNullOrWhiteSpace(appUser.Id)) return;
@@ -172,9 +301,9 @@ namespace Web.Controllers
 
             _dbContext.UserSubscriptions.Add(sub);
             await _dbContext.SaveChangesAsync();
+            _dbContext.ChangeTracker.Clear();
         }
 
-        
         [HttpGet("get-all")]
         public async Task<IActionResult> GetAllPlans()
         {
@@ -183,11 +312,13 @@ namespace Web.Controllers
                 await EnsurePlanSnapshotTableAsync();
 
                 var plans = await _dbContext.Plans
+                    .AsNoTracking()
                     .Include(p => p.Features)
                     .OrderBy(p => p.PriceIncludingTax)
                     .ToListAsync();
 
                 var royaltyBookIds = await _dbContext.VendorRoyaltyRules
+                    .AsNoTracking()
                     .Where(r => r.IsRoyaltyApplicable && (r.LiveStatus == null || r.LiveStatus == "" || r.LiveStatus == "Live" || r.LiveStatus == "Active"))
                     .Select(r => r.BookId)
                     .Distinct()
@@ -195,20 +326,47 @@ namespace Web.Controllers
 
                 var royaltySet = new HashSet<Guid>(royaltyBookIds);
 
-                var publishedBooks = await _dbContext.Books
+                var allBooks = await _dbContext.Books
+                    .AsNoTracking()
                     .Include(b => b.AuthorMaster)
-                    .Where(b => b.IsPublished)
                     .OrderByDescending(b => b.CreatedAt)
                     .ToListAsync();
 
-                var booksById = publishedBooks.ToDictionary(b => b.Id);
+                var booksById = allBooks.ToDictionary(b => b.Id);
+                var publishedBooks = allBooks.Where(b => b.IsPublished).ToList();
                 var royaltyBooks = publishedBooks.Where(b => royaltySet.Contains(b.Id)).ToList();
                 var basicBooks = publishedBooks.Where(b => !royaltySet.Contains(b.Id)).ToList();
 
-                var allPlanBooks = await _dbContext.PlanBooks.ToListAsync();
+                var journalsLookup = await _dbContext.Journals
+                    .AsNoTracking()
+                    .ToDictionaryAsync(j => j.Id);
+
+                var allPlanBooks = await _dbContext.PlanBooks
+                    .AsNoTracking()
+                    .ToListAsync();
+
                 var planBooksLookup = allPlanBooks
                     .GroupBy(pb => pb.PlanId)
                     .ToDictionary(g => g.Key, g => g.Select(x => x.BookId).Distinct().ToList());
+
+                try
+                {
+                    var selectedRows = await _dbContext.Database
+                        .SqlQueryRaw<PlanSelectedBookRow>("SELECT PlanId, BookId FROM dbo.PlanSelectedBooks")
+                        .ToListAsync();
+
+                    foreach (var grp in selectedRows.GroupBy(r => r.PlanId))
+                    {
+                        if (!planBooksLookup.TryGetValue(grp.Key, out var existingList) || !existingList.Any())
+                        {
+                            planBooksLookup[grp.Key] = grp.Select(x => x.BookId).Where(id => id != Guid.Empty).Distinct().ToList();
+                        }
+                    }
+                }
+                catch
+                {
+                    // Ignore if PlanSelectedBooks table has different columns
+                }
 
                 var result = plans.Select(p =>
                 {
@@ -221,17 +379,32 @@ namespace Web.Controllers
                     {
                         foreach (var bId in savedBookIds)
                         {
-                            if (!booksById.TryGetValue(bId, out var b)) continue;
-                            bool isRoy = royaltySet.Contains(b.Id);
-                            previewBooks.Add(new
+                            if (booksById.TryGetValue(bId, out var b))
                             {
-                                bookId = b.Id,
-                                itemName = b.ItemName,
-                                authorName = b.AuthorMaster != null ? b.AuthorMaster.AuthorName : "B. Jain Author",
-                                coverImage = b.CoverImagePath ?? "/images/default-cover.png",
-                                price = b.Price,
-                                isRoyalty = isRoy
-                            });
+                                bool isRoy = royaltySet.Contains(b.Id);
+                                previewBooks.Add(new
+                                {
+                                    bookId = b.Id,
+                                    itemName = b.ItemName,
+                                    authorName = b.AuthorMaster != null ? b.AuthorMaster.AuthorName : "B. Jain Author",
+                                    coverImage = b.CoverImagePath ?? "/images/default-cover.png",
+                                    price = b.Price,
+                                    isRoyalty = isRoy
+                                });
+                            }
+                            else if (journalsLookup.TryGetValue(bId, out var j))
+                            {
+                                bool isRoy = royaltySet.Contains(j.Id);
+                                previewBooks.Add(new
+                                {
+                                    bookId = j.Id,
+                                    itemName = $"[Journal] {j.Name}",
+                                    authorName = j.PublisherName ?? "Publisher",
+                                    coverImage = j.CoverImagePath ?? "/images/default-cover.png",
+                                    price = j.Price,
+                                    isRoyalty = isRoy
+                                });
+                            }
                         }
                     }
                     else
@@ -267,21 +440,21 @@ namespace Web.Controllers
 
                     return new
                     {
-                        p.Id,
-                        p.PlanName,
-                        p.Description,
-                        p.PriceIncludingTax,
-                        p.TaxPercentage,
-                        p.BillingPeriod,
-                        p.ValidityInDays,
-                        p.TargetUser,
-                        p.BasicBookLimit,
-                        p.RoyaltyBookLimit,
-                        p.MaxBookLimit,
-                        p.IsActive,
+                        id = p.Id,
+                        planName = p.PlanName,
+                        description = p.Description,
+                        priceIncludingTax = p.PriceIncludingTax,
+                        taxPercentage = p.TaxPercentage,
+                        billingPeriod = p.BillingPeriod,
+                        validityInDays = p.ValidityInDays,
+                        targetUser = p.TargetUser,
+                        basicBookLimit = p.BasicBookLimit,
+                        royaltyBookLimit = p.RoyaltyBookLimit,
+                        maxBookLimit = p.MaxBookLimit,
+                        isActive = p.IsActive,
                         isAutoAssignedDefault = IsPlanAutoAssignEnabled(p),
                         bookIds = savedBookIds.Select(x => x.ToString()).ToList(),
-                        p.Features,
+                        features = p.Features,
                         includedBooks = previewBooks
                     };
                 }).ToList();
@@ -294,12 +467,14 @@ namespace Web.Controllers
             }
         }
 
-        
         [HttpPost("save")]
         public async Task<IActionResult> SavePlan([FromBody] CreatePlanDto dto)
         {
             if (dto == null)
                 return BadRequest(new { success = false, message = "Invalid plan payload." });
+
+            if (string.IsNullOrWhiteSpace(dto.PlanName))
+                return BadRequest(new { success = false, message = "Plan Name is required." });
 
             if (!ModelState.IsValid)
             {
@@ -319,10 +494,15 @@ namespace Web.Controllers
                 if (dto.Id.HasValue && dto.Id.Value != Guid.Empty)
                 {
                     plan = await _dbContext.Plans
+                        .Include(p => p.Features)
                         .FirstOrDefaultAsync(p => p.Id == dto.Id.Value);
-                }
 
-                if (plan == null)
+                    if (plan == null)
+                    {
+                        return NotFound(new { success = false, message = "Plan to update was not found in database." });
+                    }
+                }
+                else
                 {
                     isNewPlan = true;
                     plan = new Plan
@@ -332,7 +512,8 @@ namespace Web.Controllers
                     };
                     _dbContext.Plans.Add(plan);
                 }
-                else
+
+                if (!isNewPlan)
                 {
                     var oldFeatures = await _dbContext.PlanFeatures
                         .Where(f => f.PlanId == plan.Id)
@@ -344,25 +525,20 @@ namespace Web.Controllers
                     }
                 }
 
-                int validityDays = dto.ValidityInDays;
                 string periodTrim = (dto.BillingPeriod ?? "Monthly").Trim();
-                if (periodTrim.Equals("Monthly", StringComparison.OrdinalIgnoreCase)) validityDays = 30;
-                else if (periodTrim.Equals("Yearly", StringComparison.OrdinalIgnoreCase) || periodTrim.Equals("1 Year", StringComparison.OrdinalIgnoreCase)) validityDays = 365;
-                else if (periodTrim.Equals("2 Years", StringComparison.OrdinalIgnoreCase)) validityDays = 730;
-                else if (periodTrim.Equals("3 Years", StringComparison.OrdinalIgnoreCase)) validityDays = 1095;
-                else if (periodTrim.Equals("5 Years", StringComparison.OrdinalIgnoreCase)) validityDays = 1825;
+                int validityDays = ResolveValidityDays(periodTrim, dto.ValidityInDays);
 
                 bool requestedAutoAssign = ExtractDtoAutoAssign(dto);
                 bool finalAutoAssign = dto.PriceIncludingTax <= 0 &&
                                        (requestedAutoAssign || plan.Id == StaticPlanDefaults.FreeStarterPlanId);
 
                 plan.PlanName = dto.PlanName.Trim();
-                plan.Description = dto.Description;
+                plan.Description = dto.Description?.Trim() ?? string.Empty;
                 plan.PriceIncludingTax = dto.PriceIncludingTax;
                 plan.TaxPercentage = dto.TaxPercentage;
                 plan.BillingPeriod = string.IsNullOrWhiteSpace(periodTrim) ? "Monthly" : periodTrim;
-                plan.ValidityInDays = validityDays > 0 ? validityDays : 30;
-                plan.TargetUser = dto.TargetUser;
+                plan.ValidityInDays = validityDays;
+                plan.TargetUser = string.IsNullOrWhiteSpace(dto.TargetUser) ? "Reader" : dto.TargetUser.Trim();
                 plan.BasicBookLimit = dto.BasicBookLimit;
                 plan.RoyaltyBookLimit = dto.RoyaltyBookLimit;
                 plan.MaxBookLimit = dto.BasicBookLimit + dto.RoyaltyBookLimit;
@@ -401,6 +577,7 @@ namespace Web.Controllers
                 await _dbContext.SaveChangesAsync();
 
                 var selectedBookIds = ExtractDtoBookIds(dto);
+
                 var royaltyBookIds = await _dbContext.VendorRoyaltyRules
                     .Where(r => r.IsRoyaltyApplicable && (r.LiveStatus == null || r.LiveStatus == "" || r.LiveStatus == "Live" || r.LiveStatus == "Active"))
                     .Select(r => r.BookId)
@@ -408,34 +585,16 @@ namespace Web.Controllers
                     .ToListAsync();
                 var royaltySet = new HashSet<Guid>(royaltyBookIds);
 
-                var existingPlanBooks = await _dbContext.PlanBooks
-                    .Where(pb => pb.PlanId == plan.Id)
-                    .ToListAsync();
+                await PersistPlanBooksAsync(plan.Id, selectedBookIds, royaltySet);
 
-                if (existingPlanBooks.Any())
-                {
-                    _dbContext.PlanBooks.RemoveRange(existingPlanBooks);
-                }
-
-                foreach (var bId in selectedBookIds)
-                {
-                    _dbContext.PlanBooks.Add(new PlanBook
-                    {
-                        Id = Guid.NewGuid(),
-                        PlanId = plan.Id,
-                        BookId = bId,
-                        IsRoyaltyBook = royaltySet.Contains(bId)
-                    });
-                }
-
-                await _dbContext.SaveChangesAsync();
+                var dbSavedCount = await _dbContext.PlanBooks.CountAsync(pb => pb.PlanId == plan.Id);
 
                 return Ok(new
                 {
                     success = true,
                     message = isNewPlan ? "Subscription Plan Created Successfully!" : "Subscription Plan Updated Successfully!",
                     planId = plan.Id,
-                    savedBooksCount = selectedBookIds.Count
+                    savedBooksCount = dbSavedCount
                 });
             }
             catch (Exception ex)
@@ -448,7 +607,185 @@ namespace Web.Controllers
             }
         }
 
-        
+        [HttpPost("edit")]
+        public async Task<IActionResult> EditPlan([FromBody] JsonElement body)
+        {
+            if (body.ValueKind != JsonValueKind.Object)
+                return BadRequest(new { success = false, message = "Invalid edit plan JSON payload." });
+
+            string? GetStringProp(params string[] names)
+            {
+                foreach (var name in names)
+                {
+                    if (body.TryGetProperty(name, out var prop) && prop.ValueKind != JsonValueKind.Null)
+                    {
+                        if (prop.ValueKind == JsonValueKind.String) return prop.GetString();
+                        return prop.ToString();
+                    }
+                }
+                return null;
+            }
+
+            decimal GetDecimalProp(decimal fallback, params string[] names)
+            {
+                var raw = GetStringProp(names);
+                return decimal.TryParse(raw, out var val) ? val : fallback;
+            }
+
+            int GetIntProp(int fallback, params string[] names)
+            {
+                var raw = GetStringProp(names);
+                return int.TryParse(raw, out var val) ? val : fallback;
+            }
+
+            bool GetBoolProp(bool fallback, params string[] names)
+            {
+                foreach (var name in names)
+                {
+                    if (body.TryGetProperty(name, out var prop))
+                    {
+                        if (prop.ValueKind == JsonValueKind.True) return true;
+                        if (prop.ValueKind == JsonValueKind.False) return false;
+                        if (prop.ValueKind == JsonValueKind.String && bool.TryParse(prop.GetString(), out var b)) return b;
+                    }
+                }
+                return fallback;
+            }
+
+            var idStr = GetStringProp("id", "Id", "planId", "PlanId");
+            if (!Guid.TryParse(idStr, out var planId) || planId == Guid.Empty)
+                return BadRequest(new { success = false, message = "Valid Plan Id is required to edit a plan." });
+
+            var planName = (GetStringProp("planName", "PlanName") ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(planName))
+                return BadRequest(new { success = false, message = "Plan Name is required." });
+
+            try
+            {
+                await EnsurePlanSnapshotTableAsync();
+
+                var plan = await _dbContext.Plans
+                    .Include(p => p.Features)
+                    .FirstOrDefaultAsync(p => p.Id == planId);
+
+                if (plan == null)
+                    return NotFound(new { success = false, message = "Plan not found in database." });
+
+                var description = (GetStringProp("description", "Description") ?? "").Trim();
+                var priceIncludingTax = GetDecimalProp(plan.PriceIncludingTax, "priceIncludingTax", "PriceIncludingTax", "price", "Price");
+                var taxPercentage = GetDecimalProp(plan.TaxPercentage, "taxPercentage", "TaxPercentage");
+                var billingPeriod = (GetStringProp("billingPeriod", "BillingPeriod") ?? plan.BillingPeriod ?? "Monthly").Trim();
+                var dtoValidity = GetIntProp(plan.ValidityInDays, "validityInDays", "ValidityInDays");
+                var validityDays = ResolveValidityDays(billingPeriod, dtoValidity);
+                var targetUser = (GetStringProp("targetUser", "TargetUser") ?? plan.TargetUser ?? "Reader").Trim();
+                var basicBookLimit = GetIntProp(plan.BasicBookLimit, "basicBookLimit", "BasicBookLimit");
+                var royaltyBookLimit = GetIntProp(plan.RoyaltyBookLimit, "royaltyBookLimit", "RoyaltyBookLimit");
+                var isActive = GetBoolProp(plan.IsActive, "isActive", "IsActive");
+                var requestedAutoAssign = GetBoolProp(false, "isAutoAssignedDefault", "IsAutoAssignedDefault", "autoAssignOnLogin", "AutoAssignOnLogin");
+                var finalAutoAssign = priceIncludingTax <= 0 && (requestedAutoAssign || plan.Id == StaticPlanDefaults.FreeStarterPlanId);
+
+                plan.PlanName = planName;
+                plan.Description = description;
+                plan.PriceIncludingTax = priceIncludingTax;
+                plan.TaxPercentage = taxPercentage;
+                plan.BillingPeriod = string.IsNullOrWhiteSpace(billingPeriod) ? "Monthly" : billingPeriod;
+                plan.ValidityInDays = validityDays;
+                plan.TargetUser = string.IsNullOrWhiteSpace(targetUser) ? "Reader" : targetUser;
+                plan.BasicBookLimit = basicBookLimit;
+                plan.RoyaltyBookLimit = royaltyBookLimit;
+                plan.MaxBookLimit = basicBookLimit + royaltyBookLimit;
+                plan.IsActive = isActive;
+                plan.IsAutoAssignedDefault = finalAutoAssign;
+
+                if (finalAutoAssign)
+                {
+                    var allOtherPlans = await _dbContext.Plans.Where(p => p.Id != plan.Id).ToListAsync();
+                    foreach (var other in allOtherPlans)
+                        other.IsAutoAssignedDefault = false;
+                }
+
+                var oldFeatures = await _dbContext.PlanFeatures.Where(f => f.PlanId == plan.Id).ToListAsync();
+                if (oldFeatures.Any())
+                    _dbContext.PlanFeatures.RemoveRange(oldFeatures);
+
+                foreach (var featPropName in new[] { "features", "Features" })
+                {
+                    if (body.TryGetProperty(featPropName, out var featArr) && featArr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var fElem in featArr.EnumerateArray())
+                        {
+                            if (fElem.ValueKind != JsonValueKind.Object) continue;
+                            var fName = fElem.TryGetProperty("featureName", out var fn1) && fn1.ValueKind == JsonValueKind.String
+                                ? fn1.GetString()
+                                : (fElem.TryGetProperty("FeatureName", out var fn2) && fn2.ValueKind == JsonValueKind.String ? fn2.GetString() : null);
+
+                            if (string.IsNullOrWhiteSpace(fName)) continue;
+
+                            var lim = fElem.TryGetProperty("limitation", out var l1) && l1.ValueKind == JsonValueKind.String
+                                ? l1.GetString()
+                                : (fElem.TryGetProperty("Limitation", out var l2) && l2.ValueKind == JsonValueKind.String ? l2.GetString() : "Included");
+
+                            bool enabled = true;
+                            if (fElem.TryGetProperty("isEnabled", out var e1) && (e1.ValueKind == JsonValueKind.True || e1.ValueKind == JsonValueKind.False))
+                                enabled = e1.GetBoolean();
+                            else if (fElem.TryGetProperty("IsEnabled", out var e2) && (e2.ValueKind == JsonValueKind.True || e2.ValueKind == JsonValueKind.False))
+                                enabled = e2.GetBoolean();
+
+                            _dbContext.PlanFeatures.Add(new PlanFeature
+                            {
+                                Id = Guid.NewGuid(),
+                                PlanId = plan.Id,
+                                FeatureName = fName.Trim(),
+                                Limitation = string.IsNullOrWhiteSpace(lim) ? "Included" : lim.Trim(),
+                                IsEnabled = enabled
+                            });
+                        }
+                        break;
+                    }
+                }
+
+                await _dbContext.SaveChangesAsync();
+
+                var extractedBookIds = new List<Guid>();
+                foreach (var arrPropName in new[] { "bookIds", "BookIds", "selectedBookIds", "SelectedBookIds", "planBooks", "PlanBooks", "includedBooks", "IncludedBooks" })
+                {
+                    if (body.TryGetProperty(arrPropName, out var arrVal))
+                    {
+                        CollectGuidsFromObject(arrVal, extractedBookIds);
+                    }
+                }
+                var finalBookIds = extractedBookIds.Where(g => g != Guid.Empty).Distinct().ToList();
+
+                var royaltyBookIds = await _dbContext.VendorRoyaltyRules
+                    .Where(r => r.IsRoyaltyApplicable && (r.LiveStatus == null || r.LiveStatus == "" || r.LiveStatus == "Live" || r.LiveStatus == "Active"))
+                    .Select(r => r.BookId)
+                    .Distinct()
+                    .ToListAsync();
+                var royaltySet = new HashSet<Guid>(royaltyBookIds);
+
+                await PersistPlanBooksAsync(plan.Id, finalBookIds, royaltySet);
+
+                var dbSavedCount = await _dbContext.PlanBooks.CountAsync(pb => pb.PlanId == plan.Id);
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "Subscription Plan Updated Successfully!",
+                    planId = plan.Id,
+                    sentBookIdsCount = finalBookIds.Count,
+                    savedBooksCount = dbSavedCount
+                });
+            }
+            catch (Exception ex)
+            {
+                string detailedError = ex.InnerException != null
+                    ? (ex.InnerException.InnerException != null ? ex.InnerException.InnerException.Message : ex.InnerException.Message)
+                    : ex.Message;
+
+                return BadRequest(new { success = false, message = "Edit Error: " + detailedError });
+            }
+        }
+
         [HttpDelete("delete/{id}")]
         public async Task<IActionResult> DeletePlan(Guid id)
         {
@@ -468,8 +805,17 @@ namespace Web.Controllers
                     _dbContext.PlanBooks.RemoveRange(planBooks);
                 }
 
+                try
+                {
+                    await _dbContext.Database.ExecuteSqlRawAsync(
+                        "IF OBJECT_ID('dbo.PlanSelectedBooks', 'U') IS NOT NULL DELETE FROM dbo.PlanSelectedBooks WHERE PlanId = {0}",
+                        id);
+                }
+                catch { }
+
                 _dbContext.Plans.Remove(plan);
                 await _dbContext.SaveChangesAsync();
+                _dbContext.ChangeTracker.Clear();
 
                 return Ok(new { success = true, message = "Plan deleted successfully." });
             }
@@ -479,7 +825,6 @@ namespace Web.Controllers
             }
         }
 
-        
         [HttpPost("subscribe-direct")]
         public async Task<IActionResult> SubscribePlanDirect([FromBody] DirectPlanPurchaseDto dto)
         {
@@ -648,8 +993,8 @@ namespace Web.Controllers
                         }
 
                         await _dbContext.SaveChangesAsync();
+                        _dbContext.ChangeTracker.Clear();
 
-                        
                         if (!IsFreePlanRecord(plan, totalPaid, plan.PlanName))
                         {
                             foreach (var item in snapshotItems.DistinctBy(x => x.BookId))
@@ -701,7 +1046,6 @@ namespace Web.Controllers
             }
         }
 
-        
         [HttpGet("my-subscription-status")]
         public async Task<IActionResult> GetMySubscriptionStatus()
         {
@@ -751,7 +1095,6 @@ namespace Web.Controllers
             });
         }
 
-        
         [HttpGet("my-profile-membership")]
         public async Task<IActionResult> GetMyProfileMembership([FromQuery] string? userId = null)
         {
@@ -867,7 +1210,6 @@ namespace Web.Controllers
 
                 async Task<List<object>> ResolvePlanBooksAsync(string txnId, string planName, Plan? matchedPlan, bool isFreePlan)
                 {
-                    
                     if (isFreePlan)
                     {
                         var liveResult = new List<object>();
@@ -911,7 +1253,6 @@ namespace Web.Controllers
                         return liveResult;
                     }
 
-                    
                     var lockedBookIds = await _dbContext.Database
                         .SqlQueryRaw<Guid>("SELECT BookId AS Value FROM PurchasedPlanSnapshots WHERE TransactionId = {0}", txnId)
                         .ToListAsync();
@@ -1163,6 +1504,12 @@ namespace Web.Controllers
             {
                 return BadRequest(new { success = false, message = ex.Message });
             }
+        }
+
+        private class PlanSelectedBookRow
+        {
+            public Guid PlanId { get; set; }
+            public Guid BookId { get; set; }
         }
 
         private class PurchasedBookMetaRow
