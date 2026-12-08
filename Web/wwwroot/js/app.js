@@ -1,4 +1,5 @@
-﻿const { useState, useEffect, useCallback, useRef } = React;
+﻿
+const { useState, useEffect, useCallback, useMemo, useRef } = React;
 
 // ============================================================================
 // ULTRA-SMOOTH 60FPS PHYSICS SCROLL & 3D ENGINE (BROWSER-INDEPENDENT)
@@ -1742,7 +1743,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                                             className={`drm-page-host drm-paper-leaf-left relative px-3 py-3 sm:px-6 sm:py-5 ${bookSpreadMode ? 'sm:border-r border-slate-400/50' : ''} transition-colors cursor-pointer ${themeConfig.paperBg}`}>
 
                                             <div className="flex items-center justify-between text-[9px] sm:text-[10px] tracking-widest uppercase font-semibold opacity-60 pb-1.5 mb-2 border-b border-current/15">
-                                                <span>B. JAIN PUBLISHERS</span>
+                                                <span>B.JainRX</span>
                                                 <span>PAGE {leftDisplayPage}</span>
                                             </div>
 
@@ -2176,7 +2177,15 @@ function Hero3DBannerShowcase({
     isAdmin,
     setSelectedRoleInput,
     openAuthModal,
-    changeNavState
+    changeNavState,
+    searchFieldMode = 'all',
+    setSearchFieldMode,
+    selectedCategoryFilter = 'All',
+    categoriesList = [],
+    extractBookIsbn,
+    isListeningVoice = false,
+    voiceSearchNotice = '',
+    handleToggleVoiceSearch
 }) {
     const [activeBannerIdx, setActiveBannerIdx] = useState(0);
     const [isPaused, setIsPaused] = useState(false);
@@ -2405,22 +2414,94 @@ function Hero3DBannerShowcase({
                             {currentBanner.subtitle}
                         </p>
 
-                        {/* Instant Hero Search Bar */}
-                        <div className="max-w-xl mx-auto lg:mx-0">
-                            <div className="flex items-center bg-black/45 backdrop-blur-md border border-white/25 focus-within:border-emeraldPrimary rounded-2xl p-1.5 shadow-2xl transition-all">
-                                <div className="pl-3 pr-2 text-emeraldPrimary">
+                        {/* Universal Hero Search Bar (Book Name / ISBN / Category + Voice Search) */}
+                        <div className="max-w-2xl mx-auto lg:mx-0 text-left space-y-2 relative z-30">
+                            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-1.5">
+                                {[
+                                    { id: 'all', label: 'All', icon: 'fa-sparkles' },
+                                    { id: 'title', label: 'Book Name', icon: 'fa-book' },
+                                    { id: 'isbn', label: 'ISBN No.', icon: 'fa-barcode' },
+                                    { id: 'category', label: 'Category', icon: 'fa-tags' }
+                                ].map(m => (
+                                    <button
+                                        key={m.id}
+                                        type="button"
+                                        onClick={() => setSearchFieldMode && setSearchFieldMode(m.id)}
+                                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition cursor-pointer border ${searchFieldMode === m.id
+                                            ? 'bg-emeraldPrimary text-white border-emeraldPrimary'
+                                            : 'bg-black/40 text-slate-200 border-white/15 hover:bg-black/60'}`}>
+                                        <i className={`fa-solid ${m.icon} text-[10px]`}></i>
+                                        <span>{m.label}</span>
+                                    </button>
+                                ))}
+
+                                <select
+                                    aria-label="Category filter"
+                                    value={selectedCategoryFilter || 'All'}
+                                    onChange={(e) => setSelectedCategoryFilter && setSelectedCategoryFilter(e.target.value)}
+                                    className="bg-black/55 text-white border border-white/20 rounded-lg px-2.5 py-1 text-[11px] font-bold outline-none focus:border-emeraldPrimary cursor-pointer">
+                                    <option value="All" className="bg-slate-900 text-white">All Categories</option>
+                                    {(Array.isArray(categoriesList) && categoriesList.length > 0
+                                        ? categoriesList.map(c => c.categoryName || c.name).filter(Boolean)
+                                        : ['Materia Medica', 'Repertory', 'Organon', 'Clinical', 'Pharmacy']
+                                    ).map(catName => (
+                                        <option key={catName} value={catName} className="bg-slate-900 text-white">
+                                            {catName}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div className="flex items-center bg-black/50 backdrop-blur-md border border-white/25 focus-within:border-emeraldPrimary rounded-2xl p-1.5 shadow-2xl transition-all gap-1">
+                                <div className="pl-3 pr-1.5 text-emeraldPrimary shrink-0">
                                     <i className="fa-solid fa-magnifying-glass text-sm"></i>
                                 </div>
                                 <input
                                     type="text"
-                                    value={searchQuery}
-                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                    value={searchQuery || ''}
+                                    onChange={(e) => setSearchQuery && setSearchQuery(e.target.value)}
                                     onKeyDown={(e) => {
-                                        if (e.key === 'Enter') scrollToHomeSection('catalog-section');
+                                        if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            scrollToHomeSection('catalog-section');
+                                        }
                                     }}
-                                    placeholder="Search by book title, author, or ISBN..."
-                                    className="w-full bg-transparent text-white placeholder-slate-300 text-xs sm:text-sm py-2.5 px-2 outline-none"
+                                    placeholder={
+                                        searchFieldMode === 'isbn'
+                                            ? 'Search by ISBN number or book code...'
+                                            : searchFieldMode === 'category'
+                                                ? 'Search by category (Materia Medica, Repertory, Clinical...)'
+                                                : searchFieldMode === 'title'
+                                                    ? 'Search by book name or author...'
+                                                    : 'Search by book name, author, ISBN, or category...'
+                                    }
+                                    className="w-full min-w-0 bg-transparent text-white placeholder-slate-300 text-xs sm:text-sm py-2 px-1.5 outline-none"
                                 />
+
+                                {(searchQuery || (selectedCategoryFilter && selectedCategoryFilter !== 'All')) && (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            if (setSearchQuery) setSearchQuery('');
+                                            if (setSelectedCategoryFilter) setSelectedCategoryFilter('All');
+                                            if (setSearchFieldMode) setSearchFieldMode('all');
+                                        }}
+                                        title="Clear Search"
+                                        className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center text-xs shrink-0 cursor-pointer">
+                                        <i className="fa-solid fa-xmark"></i>
+                                    </button>
+                                )}
+
+                                <button
+                                    type="button"
+                                    onClick={() => handleToggleVoiceSearch && handleToggleVoiceSearch()}
+                                    title={isListeningVoice ? 'Stop Voice Search' : 'Voice Search'}
+                                    className={`w-9 h-9 rounded-xl flex items-center justify-center text-xs shrink-0 cursor-pointer transition border ${isListeningVoice
+                                        ? 'bg-rose-600 text-white border-rose-400 animate-pulse'
+                                        : 'bg-white/10 hover:bg-white/20 text-emerald-300 border-white/15'}`}>
+                                    <i className={`fa-solid ${isListeningVoice ? 'fa-microphone-lines' : 'fa-microphone'}`}></i>
+                                </button>
+
                                 <button
                                     type="button"
                                     onClick={() => scrollToHomeSection('catalog-section')}
@@ -2428,6 +2509,13 @@ function Hero3DBannerShowcase({
                                     Search
                                 </button>
                             </div>
+
+                            {voiceSearchNotice && (
+                                <p className="text-[11px] font-semibold text-emerald-300 flex items-center gap-1.5">
+                                    <i className="fa-solid fa-microphone"></i>
+                                    <span>{voiceSearchNotice}</span>
+                                </p>
+                            )}
                         </div>
 
                         {/* Primary & Secondary Action Buttons */}
@@ -2587,6 +2675,7 @@ function Hero3DBannerShowcase({
 function App() {
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('All');
+    
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
     const [isAnnualBilling, setIsAnnualBilling] = useState(false);
     const [isAuthOpen, setIsAuthOpen] = useState(false);
@@ -2594,6 +2683,117 @@ function App() {
 
     const [profileDropdown, setProfileDropdown] = useState(false);
     const [activeTab, setActiveTab] = useState('store');
+
+    const [searchFieldMode, setSearchFieldMode] = useState('all'); // 'all' | 'title' | 'isbn' | 'category'
+    const [isListeningVoice, setIsListeningVoice] = useState(false);
+    const [voiceSearchNotice, setVoiceSearchNotice] = useState('');
+    const voiceRecognitionRef = useRef(null);
+    const [remoteIsbnMap, setRemoteIsbnMap] = useState({});
+    const extractBookIsbn = useCallback((book) => {
+        if (!book || typeof book !== 'object') return '';
+
+        const keys = [
+            'ISBN', 'isbn', 'Isbn',
+            'isbn13', 'ISBN13', 'isbn10', 'ISBN10',
+            'ItemNo', 'itemNo', 'itemCode', 'ItemCode'
+        ];
+
+        for (const k of keys) {
+            const val = book[k];
+            if (val !== undefined && val !== null && String(val).trim() !== '') {
+                return String(val).trim();
+            }
+        }
+
+        if (book.raw && typeof book.raw === 'object') {
+            for (const k of keys) {
+                const val = book.raw[k];
+                if (val !== undefined && val !== null && String(val).trim() !== '') {
+                    return String(val).trim();
+                }
+            }
+        }
+
+        const bookId = String(book?.id || book?.Id || book?.raw?.id || book?.raw?.Id || '').trim();
+        if (
+            bookId &&
+            typeof remoteIsbnMap !== 'undefined' &&
+            remoteIsbnMap &&
+            remoteIsbnMap[bookId]
+        ) {
+            return String(remoteIsbnMap[bookId]).trim();
+        }
+
+        return '';
+    }, [typeof remoteIsbnMap !== 'undefined' ? remoteIsbnMap : null]);
+
+
+    const handleToggleVoiceSearch = useCallback(() => {
+        const SpeechRecognitionAPI =
+            typeof window !== 'undefined' &&
+            (window.SpeechRecognition || window.webkitSpeechRecognition);
+
+        if (!SpeechRecognitionAPI) {
+            setVoiceSearchNotice('Voice search is not supported in this browser. Type book name, ISBN, or category.');
+            return;
+        }
+
+        if (isListeningVoice && voiceRecognitionRef.current) {
+            try { voiceRecognitionRef.current.stop(); } catch (err) { }
+            setIsListeningVoice(false);
+            setVoiceSearchNotice('');
+            return;
+        }
+
+        try {
+            const recognition = new SpeechRecognitionAPI();
+            recognition.lang = 'en-IN';
+            recognition.interimResults = false;
+            recognition.maxAlternatives = 1;
+            voiceRecognitionRef.current = recognition;
+
+            setIsListeningVoice(true);
+            setVoiceSearchNotice('Listening... Bolkar book name, ISBN ya category batayein');
+
+            recognition.onresult = (event) => {
+                const spoken = (event?.results?.[0]?.[0]?.transcript || '').trim();
+                if (spoken) {
+                    setSearchQuery(spoken);
+                    setVoiceSearchNotice(`Voice search: "${spoken}"`);
+                    if (activeTab !== 'store') changeNavState({ activeTab: 'store' });
+                }
+            };
+
+            recognition.onerror = (event) => {
+                const code = event?.error || '';
+                if (code === 'not-allowed') {
+                    setVoiceSearchNotice('Mic permission blocked. Browser mein microphone allow karein.');
+                } else if (code === 'no-speech') {
+                    setVoiceSearchNotice('Koi aawaz nahi suni gayi. Dobara mic button dabayein.');
+                } else {
+                    setVoiceSearchNotice('Voice search abhi available nahi hai. Text search use karein.');
+                }
+            };
+
+            recognition.onend = () => {
+                setIsListeningVoice(false);
+                voiceRecognitionRef.current = null;
+            };
+
+            recognition.start();
+        } catch (err) {
+            setIsListeningVoice(false);
+            setVoiceSearchNotice('Voice search start nahi ho paaya.');
+        }
+    }, [isListeningVoice, activeTab]);
+
+    useEffect(() => {
+        return () => {
+            try {
+                if (voiceRecognitionRef.current) voiceRecognitionRef.current.stop();
+            } catch (err) { }
+        };
+    }, []);
     const [forceProfileOnboarding, setForceProfileOnboarding] = useState(false);
 
     const [masterDropdownOpen, setMasterDropdownOpen] = useState(false);
@@ -2666,6 +2866,56 @@ function App() {
     const [keywordsList, setKeywordsList] = useState([]);
     const [plansList, setPlansList] = useState([]);
     const [storeBooks, setStoreBooks] = useState([]);
+    
+    useEffect(() => {
+        const qTrim = String(searchQuery || '').trim();
+        if (!qTrim || searchFieldMode !== 'isbn') return;
+        if (!Array.isArray(storeBooks) || storeBooks.length === 0) return;
+
+        const hasAnyIsbn = storeBooks.some(b => Boolean(extractBookIsbn(b)));
+        if (hasAnyIsbn) return;
+
+        let cancelled = false;
+        const fetchMissingIsbns = async () => {
+            const targets = storeBooks.slice(0, 25);
+            const updates = {};
+
+            await Promise.allSettled(
+                targets.map(async (b) => {
+                    const id = String(b?.id || b?.Id || b?.raw?.id || b?.raw?.Id || '').trim();
+                    if (!id || remoteIsbnMap[id]) return;
+
+                    const endpoints = [
+                        `/api/single-book/book-preview/${encodeURIComponent(id)}`,
+                        `/api/author/book/${encodeURIComponent(id)}`
+                    ];
+
+                    for (const url of endpoints) {
+                        try {
+                            const res = await fetch(url);
+                            if (res.ok) {
+                                const data = typeof window.safeJsonParse === 'function'
+                                    ? await window.safeJsonParse(res)
+                                    : await res.json();
+                                const foundIsbn = String(data?.isbn || data?.ISBN || data?.Isbn || '').trim();
+                                if (foundIsbn) {
+                                    updates[id] = foundIsbn;
+                                    break;
+                                }
+                            }
+                        } catch (e) { }
+                    }
+                })
+            );
+
+            if (!cancelled && Object.keys(updates).length > 0) {
+                setRemoteIsbnMap(prev => ({ ...prev, ...updates }));
+            }
+        };
+
+        fetchMissingIsbns();
+        return () => { cancelled = true; };
+    }, [searchQuery, searchFieldMode, storeBooks, extractBookIsbn, remoteIsbnMap]);
     const [storeJournals, setStoreJournals] = useState([]);
     const [contactMessages, setContactMessages] = useState([]);
     const [contactForm, setContactForm] = useState({
@@ -4195,24 +4445,86 @@ function App() {
     const currentMasterData = getMasterRenderData();
     const currentHeaderConfig = getMasterHeaderConfig();
 
-    const filteredStoreBooks = storeBooks.filter(b => {
-        const itemName = b.itemName || b.ItemName || '';
-        const author = b.author || b.Author || b.authorName || b.AuthorName || '';
-        const categoryCode = b.categoryCode || b.CategoryCode || '';
-        const categoryName = getBookCategoryName(b);
+    const filteredStoreBooks = useMemo(() => {
+        if (!Array.isArray(storeBooks)) return [];
 
-        if (selectedCategoryFilter && selectedCategoryFilter !== 'All') {
-            const catFilterLower = selectedCategoryFilter.toLowerCase();
-            const matchesCat =
-                categoryCode.toLowerCase().includes(catFilterLower) ||
-                categoryName.toLowerCase().includes(catFilterLower);
-            if (!matchesCat) return false;
-        }
+        const q = String(searchQuery || '').trim().toLowerCase();
+        const qClean = q.replace(/[^a-z0-9]/g, '');
+        const activeFilter = String(selectedCategoryFilter || 'All').trim();
+        const mode = String(searchFieldMode || 'all').toLowerCase();
 
-        if (!searchQuery.trim()) return true;
-        const q = searchQuery.toLowerCase();
-        return itemName.toLowerCase().includes(q) || author.toLowerCase().includes(q) || categoryCode.toLowerCase().includes(q);
-    });
+        return storeBooks.filter((b) => {
+            if (!b || typeof b !== 'object') return false;
+
+            const title = String(b.itemName ?? b.ItemName ?? b.title ?? '').toLowerCase();
+
+            let author = '';
+            try {
+                author = String(
+                    (typeof getBookAuthorName === 'function' ? getBookAuthorName(b) : '') ||
+                    b.author || b.Author || b.authorName || b.AuthorName || ''
+                ).toLowerCase();
+            } catch (e) {
+                author = String(b.author || b.Author || b.authorName || b.AuthorName || '').toLowerCase();
+            }
+
+            const catCode = String(b.categoryCode ?? b.CategoryCode ?? '').toLowerCase();
+
+            let catName = '';
+            try {
+                catName = String(
+                    (typeof getBookCategoryName === 'function' ? getBookCategoryName(b) : '') ||
+                    b.categoryName || b.CategoryName || ''
+                ).toLowerCase();
+            } catch (e) {
+                catName = String(b.categoryName || b.CategoryName || '').toLowerCase();
+            }
+
+            const rawIsbn = String(extractBookIsbn(b) || '');
+            const isbnLower = rawIsbn.trim().toLowerCase();
+            const isbnClean = isbnLower.replace(/[^a-z0-9]/g, '');
+
+            if (activeFilter && activeFilter.toLowerCase() !== 'all') {
+                const f = activeFilter.toLowerCase();
+                const matchesCategoryFilter =
+                    (catName && catName.includes(f)) ||
+                    (catCode && catCode.includes(f));
+                if (!matchesCategoryFilter) return false;
+            }
+
+            if (!q) return true;
+
+            const matchesIsbn =
+                (isbnLower.length > 0 && isbnLower.includes(q)) ||
+                (qClean.length > 0 && isbnClean.includes(qClean));
+
+            if (mode === 'isbn') {
+                return matchesIsbn;
+            }
+            if (mode === 'title') {
+                return (title && title.includes(q)) || (author && author.includes(q));
+            }
+            if (mode === 'category') {
+                return (catName && catName.includes(q)) || (catCode && catCode.includes(q));
+            }
+
+            return (
+                (title && title.includes(q)) ||
+                (author && author.includes(q)) ||
+                (catName && catName.includes(q)) ||
+                (catCode && catCode.includes(q)) ||
+                matchesIsbn
+            );
+        });
+    }, [
+        storeBooks,
+        searchQuery,
+        searchFieldMode,
+        selectedCategoryFilter,
+        getBookAuthorName,
+        getBookCategoryName,
+        extractBookIsbn
+    ]);
 
     const scrollToHomeSection = (sectionId) => {
         const smoothScrollToTarget = () => {
@@ -5259,6 +5571,14 @@ function App() {
                             setSelectedRoleInput={setSelectedRoleInput}
                             openAuthModal={openAuthModal}
                             changeNavState={changeNavState}
+                            searchFieldMode={searchFieldMode}
+                            setSearchFieldMode={setSearchFieldMode}
+                            selectedCategoryFilter={selectedCategoryFilter}
+                            categoriesList={categoriesList}
+                            extractBookIsbn={extractBookIsbn}
+                            isListeningVoice={isListeningVoice}
+                            voiceSearchNotice={voiceSearchNotice}
+                            handleToggleVoiceSearch={handleToggleVoiceSearch}
                         />
 
                         {/* Baaki store sections (Categories, Catalog, About, Plans, Services, etc.) */}
@@ -5358,6 +5678,54 @@ function App() {
                                                     {c.categoryName}
                                                 </button>
                                             ))}
+                                        </div>
+                                    </div>
+                                    <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            {[
+                                                { id: 'all', label: 'All Fields' },
+                                                { id: 'title', label: 'Book Name' },
+                                                { id: 'isbn', label: 'ISBN No.' },
+                                                { id: 'category', label: 'Category' }
+                                            ].map(m => (
+                                                <button
+                                                    key={m.id}
+                                                    type="button"
+                                                    onClick={() => setSearchFieldMode(m.id)}
+                                                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${searchFieldMode === m.id
+                                                        ? 'bg-navyDark text-white'
+                                                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>
+                                                    {m.label}
+                                                </button>
+                                            ))}
+                                        </div>
+
+                                        <div className="flex items-center gap-2 flex-1 md:max-w-md bg-slate-50 border border-slate-200 focus-within:border-emeraldPrimary focus-within:bg-white rounded-xl px-3 py-1.5">
+                                            <i className="fa-solid fa-magnifying-glass text-slate-400 text-xs"></i>
+                                            <input
+                                                type="text"
+                                                value={searchQuery}
+                                                onChange={(e) => setSearchQuery(e.target.value)}
+                                                placeholder={
+                                                    searchFieldMode === 'isbn'
+                                                        ? 'Enter ISBN number...'
+                                                        : searchFieldMode === 'category'
+                                                            ? 'Enter category name...'
+                                                            : searchFieldMode === 'title'
+                                                                ? 'Enter book name or author...'
+                                                                : 'Search book name, ISBN, or category...'
+                                                }
+                                                className="w-full bg-transparent text-xs text-slate-800 outline-none py-1"
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={handleToggleVoiceSearch}
+                                                title={isListeningVoice ? 'Stop Voice Search' : 'Voice Search'}
+                                                className={`w-8 h-8 rounded-lg flex items-center justify-center text-xs cursor-pointer transition ${isListeningVoice
+                                                    ? 'bg-rose-600 text-white animate-pulse'
+                                                    : 'bg-emeraldLight text-emeraldPrimary hover:bg-emeraldPrimary hover:text-white'}`}>
+                                                <i className={`fa-solid ${isListeningVoice ? 'fa-microphone-lines' : 'fa-microphone'}`}></i>
+                                            </button>
                                         </div>
                                     </div>
 
@@ -5619,7 +5987,7 @@ function App() {
                                     <div className="lg:col-span-7 space-y-6">
                                         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emeraldLight text-emeraldPrimary text-xs font-extrabold uppercase tracking-wider">
                                             <i className="fa-solid fa-award"></i>
-                                            <span>About B. Jain Publishing House</span>
+                                            <span>About B.JainRx House</span>
                                         </div>
 
                                         <h2 className="text-2xl sm:text-4xl font-extrabold text-navyDark leading-tight">
@@ -5627,7 +5995,7 @@ function App() {
                                         </h2>
 
                                         <p className="text-slate-600 text-sm sm:text-base leading-relaxed">
-                                            B. Jain Publishers is the world's largest publisher of homeopathic books, repertories, and peer-reviewed journals. Through <strong className="text-navyDark">BJainRx</strong>, we bring six decades of clinical literature into the digital era with instant search, curated bundles, and DRM-protected cloud access.
+                                            B.JainRx is the world's largest publisher of homeopathic books, repertories, and peer-reviewed journals. Through <strong className="text-navyDark">BJainRx</strong>, we bring six decades of clinical literature into the digital era with instant search, curated bundles, and DRM-protected cloud access.
                                         </p>
 
                                         {/* Feature Grid */}

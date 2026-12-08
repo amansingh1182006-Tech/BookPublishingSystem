@@ -22,7 +22,6 @@ namespace Application.DTOs
         public string? VendorName { get; set; }
         public string? AuthorName { get; set; }
 
-        
         public string? AuthorId { get; set; }
 
         public string? Language { get; set; } = "English";
@@ -34,13 +33,15 @@ namespace Application.DTOs
 
         public IFormFile? CoverImage { get; set; }
 
-
         public IFormFile? MainPdf { get; set; } = null!;
     }
 
     public class BookUpdateDto
     {
         public string ItemName { get; set; } = string.Empty;
+
+        public string? ISBN { get; set; }
+
         public decimal Price { get; set; }
         public int NoOfPages { get; set; } = 1;
         public string? Language { get; set; } = "English";
@@ -50,5 +51,23 @@ namespace Application.DTOs
         public string? AuthorId { get; set; }
         public IFormFile? CoverImage { get; set; }
         public IFormFile? MainPdf { get; set; }
+    }
+
+    public class BookCatalogDto
+    {
+        public Guid Id { get; set; }
+        public string ItemNo { get; set; } = string.Empty;
+        public string ISBN { get; set; } = string.Empty;
+        public string ItemName { get; set; } = string.Empty;
+        public string CategoryCode { get; set; } = string.Empty;
+        public int NoOfPages { get; set; }
+        public string Language { get; set; } = "English";
+        public string? Description { get; set; }
+        public string CoverImagePath { get; set; } = string.Empty;
+        public decimal Price { get; set; }
+        public string? AuthorName { get; set; }
+        public string? VendorName { get; set; }
+        public bool IsPublished { get; set; }
+        public DateTime CreatedAt { get; set; }
     }
 }
