@@ -409,21 +409,20 @@ function InternalEditAuthorForm({ editingAuthor, onSuccess, onCancel }) {
     );
 }
 
-// ----------------------------------------------------------------------
-// DRM PDF VIEWER (FAST MOUSE SCROLL & NAVIGABLE PAGINATION ENGINE)
-// ----------------------------------------------------------------------
-
-// ----------------------------------------------------------------------
-// 3D ROTATABLE HARDCOVER OPEN BOOK DRM PDF VIEWER (3D TILT + FLIP + ZOOM)
-// ----------------------------------------------------------------------
 function SecurePdfViewerModal({ book, user, onClose }) {
     const leftCanvasRef = useRef(null);
     const rightCanvasRef = useRef(null);
+    const leftTextLayerRef = useRef(null);
+    const rightTextLayerRef = useRef(null);
+    const leftStageRef = useRef(null);
+    const rightStageRef = useRef(null);
     const flipFrontCanvasRef = useRef(null);
     const flipBackCanvasRef = useRef(null);
     const containerRef = useRef(null);
     const isFlippingRef = useRef(false);
+    const flipTimeoutRef = useRef(null);
     const dragRotateRef = useRef({ active: false, startX: 0, startY: 0, baseYaw: 0, basePitch: 0 });
+    const touchGestureRef = useRef({ mode: null, startX: 0, startY: 0, baseYaw: 0, basePitch: 0, startDist: 0, baseZoom: 1.0, moved: false });
 
     const [loading, setLoading] = useState(true);
     const [renderingPage, setRenderingPage] = useState(false);
@@ -434,20 +433,36 @@ function SecurePdfViewerModal({ book, user, onClose }) {
     const [jumpPageInput, setJumpPageInput] = useState('1');
     const [pdfDoc, setPdfDoc] = useState(null);
 
-    // True Zoom Scale (1.0 = Fit Screen 100%, up to 2.6 = 260%)
+    const [viewportSize, setViewportSize] = useState(() => ({
+        width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+        height: typeof window !== 'undefined' ? window.innerHeight : 800
+    }));
+
+    const isMobileViewport = viewportSize.width < 640;
+    const isTabletViewport = viewportSize.width >= 640 && viewportSize.width <= 1100;
+
+    // Full Book / Page Zoom Scale (0.7 = 70%, 1.0 = Fit 100%, up to 2.6 = 260%)
     const [zoomLevel, setZoomLevel] = useState(1.0);
 
-    // 3D Book Rotation Angles (Degrees)
-    const [bookYaw, setBookYaw] = useState(0);     // Left / Right rotation (rotateY)
-    const [bookPitch, setBookPitch] = useState(0); // Up / Down tilt (rotateX)
+    // Clean Format-Preserving Text Zoom Scale (0.85 = 85%, 1.0 = 100%, up to 2.0 = 200%)
+    const [textZoomLevel, setTextZoomLevel] = useState(1.0);
 
-    // 3D Physical Book Flip States
-    const [bookSpreadMode, setBookSpreadMode] = useState(true);
-    const [flipDirection, setFlipDirection] = useState(null); // 'next' | 'prev' | null
+    // Overflow indicator when zoomed text exceeds page height
+    const [hasTextOverflow, setHasTextOverflow] = useState(false);
+
+    // 3D Book Rotation Angles (Degrees)
+    const [bookYaw, setBookYaw] = useState(0);
+    const [bookPitch, setBookPitch] = useState(0);
+
+    // 2-Page Spread vs Single-Page Mode
+    const [bookSpreadMode, setBookSpreadMode] = useState(() =>
+        typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+    );
+    const [flipDirection, setFlipDirection] = useState(null);
     const [flipAngle, setFlipAngle] = useState(0);
 
     // Editorial UI States
-    const [readerTheme, setReaderTheme] = useState('light'); // 'light' | 'sepia' | 'dark'
+    const [readerTheme, setReaderTheme] = useState('light');
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [tocSections, setTocSections] = useState([]);
     const [bookmarks, setBookmarks] = useState([]);
@@ -463,7 +478,32 @@ function SecurePdfViewerModal({ book, user, onClose }) {
     const userEmail = user?.email || user?.Email || "reader@bjain.com";
     const bookmarkStorageKey = `bjain_drm_bookmarks_${realId || 'default'}`;
 
-    // Inject Realistic Hardcover Open Book, 3D Rotation & 3D Flip CSS
+    useEffect(() => {
+        return () => {
+            if (flipTimeoutRef.current) clearTimeout(flipTimeoutRef.current);
+            isFlippingRef.current = false;
+        };
+    }, []);
+
+    // Track Mobile / iPad / Desktop viewport & orientation changes
+    useEffect(() => {
+        const handleResize = () => {
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+            setViewportSize({ width: w, height: h });
+            if (w < 700) {
+                setBookSpreadMode(false);
+            }
+        };
+        window.addEventListener('resize', handleResize);
+        window.addEventListener('orientationchange', handleResize);
+        return () => {
+            window.removeEventListener('resize', handleResize);
+            window.removeEventListener('orientationchange', handleResize);
+        };
+    }, []);
+
+    // Inject Studio-Grade Hardcover Book, Watermark & Clean Text Zoom Styles
     useEffect(() => {
         const oldStyle = document.getElementById('bjain-physical-book-flip-css');
         if (oldStyle) oldStyle.remove();
@@ -477,30 +517,55 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                     radial-gradient(ellipse at center, rgba(255,245,230,0.16) 0%, rgba(32,18,6,0.52) 100%),
                     repeating-linear-gradient(0deg, rgba(65,38,14,0.13) 0px, rgba(65,38,14,0.13) 2px, transparent 2px, transparent 14px),
                     linear-gradient(90deg, #8b633b 0%, #a98054 32%, #986f45 68%, #7e5832 100%);
+                -webkit-overflow-scrolling: touch;
+            }
+            .drm-desk-scroll-stage {
+                display: flex;
+                min-width: 100%;
+                min-height: 100%;
+                width: max-content;
+                align-items: center;
+                justify-content: center;
+                padding: 16px;
+            }
+            @media (min-width: 640px) {
+                .drm-desk-scroll-stage {
+                    padding: 24px 32px;
+                }
             }
             .drm-book-perspective {
-                perspective: 2400px;
+                perspective: 2200px;
             }
             .drm-3d-rotatable-book {
                 transform-style: preserve-3d;
-                transition: transform 0.22s ease-out;
+                transition: transform 0.2s ease-out;
                 will-change: transform;
+                touch-action: pan-x pan-y;
             }
             .drm-3d-rotatable-book.is-dragging {
                 transition: none;
             }
             .drm-hardcover-board {
                 background: linear-gradient(180deg, #6e1418 0%, #8b1c21 50%, #590e12 100%);
-                padding: 8px 10px 11px 10px;
+                padding: 6px 8px 9px 8px;
                 border-radius: 10px;
                 transform-style: preserve-3d;
                 box-shadow:
-                    0 32px 65px -12px rgba(18, 9, 2, 0.72),
-                    0 12px 24px -6px rgba(0, 0, 0, 0.45),
+                    0 24px 50px -12px rgba(18, 9, 2, 0.72),
+                    0 10px 20px -6px rgba(0, 0, 0, 0.45),
                     inset 0 1px 1px rgba(255, 255, 255, 0.22);
             }
+            @media (min-width: 768px) {
+                .drm-hardcover-board {
+                    padding: 8px 10px 11px 10px;
+                    box-shadow:
+                        0 32px 65px -12px rgba(18, 9, 2, 0.72),
+                        0 12px 24px -6px rgba(0, 0, 0, 0.45),
+                        inset 0 1px 1px rgba(255, 255, 255, 0.22);
+                }
+            }
             .drm-page-stack-left {
-                padding-left: 11px;
+                padding-left: 8px;
                 background: repeating-linear-gradient(
                     90deg,
                     #d6d1c7 0px,
@@ -511,7 +576,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                 box-shadow: inset 3px 0 6px rgba(0,0,0,0.18);
             }
             .drm-page-stack-right {
-                padding-right: 11px;
+                padding-right: 8px;
                 background: repeating-linear-gradient(
                     270deg,
                     #d6d1c7 0px,
@@ -520,6 +585,10 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                 );
                 border-radius: 0 8px 8px 0;
                 box-shadow: inset -3px 0 6px rgba(0,0,0,0.18);
+            }
+            @media (min-width: 768px) {
+                .drm-page-stack-left { padding-left: 11px; }
+                .drm-page-stack-right { padding-right: 11px; }
             }
             .drm-paper-leaf-left {
                 border-radius: 6px 14px 10px 4px / 10px 18px 8px 4px;
@@ -564,8 +633,67 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                 transition: width 0.22s ease, height 0.22s ease;
             }
             .drm-page-host:hover .drm-page-curl-corner {
-                width: 46px;
-                height: 46px;
+                width: 42px;
+                height: 42px;
+            }
+            /* Persistent Non-Removable DRM Watermark Guard */
+            .drm-persistent-watermark-layer {
+                position: absolute;
+                inset: 0;
+                overflow: hidden;
+                pointer-events: none;
+                z-index: 25;
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                grid-template-rows: repeat(3, minmax(0, 1fr));
+                align-items: center;
+                justify-items: center;
+                padding: 8px;
+            }
+            .drm-persistent-watermark-item {
+                font-size: 11px;
+                font-weight: 800;
+                letter-spacing: 0.04em;
+                color: rgba(190, 30, 45, 0.20);
+                transform: rotate(-28deg);
+                white-space: nowrap;
+                user-select: none;
+                pointer-events: none;
+            }
+            /* Clean Same-Structure Text Zoom Reader Overlay */
+            .drm-text-zoom-layer {
+                position: absolute;
+                inset: 0;
+                overflow-y: auto;
+                overflow-x: hidden;
+                -webkit-overflow-scrolling: touch;
+                pointer-events: none;
+                z-index: 15;
+                box-sizing: border-box;
+            }
+            .drm-text-zoom-layer.is-active {
+                pointer-events: auto;
+            }
+            .drm-text-zoom-sheet {
+                width: 100%;
+                min-height: 100%;
+                padding: 12px 14px;
+                box-sizing: border-box;
+                font-family: Georgia, 'Times New Roman', serif;
+                letter-spacing: normal;
+                word-spacing: normal;
+            }
+            .drm-text-zoom-line {
+                margin: 0 0 0.42em 0;
+                max-width: 100%;
+                overflow-wrap: break-word;
+                word-break: normal;
+            }
+            .drm-text-zoom-heading {
+                font-weight: 700;
+                margin: 0.65em 0 0.35em 0;
+                max-width: 100%;
+                overflow-wrap: break-word;
             }
         `;
         document.head.appendChild(st);
@@ -575,7 +703,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         }
     }, []);
 
-    // Drag-to-Rotate 3D Book Handler (when dragging hardcover frame)
+    // Drag-to-Rotate 3D Book Handler (Mouse)
     useEffect(() => {
         const onMouseMove = (e) => {
             if (!dragRotateRef.current.active) return;
@@ -602,7 +730,6 @@ function SecurePdfViewerModal({ book, user, onClose }) {
     }, []);
 
     const handleCoverMouseDown = (e) => {
-        // Only start 3D drag-rotate when clicking the maroon cover board itself
         if (e.target.closest('.drm-page-host')) return;
         dragRotateRef.current = {
             active: true,
@@ -611,6 +738,66 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             baseYaw: bookYaw,
             basePitch: bookPitch
         };
+    };
+
+    // Touch Support for Mobile & iPad (1-finger 3D cover tilt, 2-finger pinch zoom, tap detection)
+    const handleTouchStart = (e) => {
+        if (e.touches.length === 2) {
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            touchGestureRef.current = {
+                mode: 'pinch',
+                startDist: Math.hypot(dx, dy) || 1,
+                baseZoom: zoomLevel,
+                moved: true
+            };
+        } else if (e.touches.length === 1) {
+            const isCover = !e.target.closest('.drm-page-host');
+            touchGestureRef.current = {
+                mode: isCover ? 'rotate' : 'tap',
+                startX: e.touches[0].clientX,
+                startY: e.touches[0].clientY,
+                baseYaw: bookYaw,
+                basePitch: bookPitch,
+                moved: false
+            };
+        } else {
+            touchGestureRef.current.mode = null;
+        }
+    };
+
+    const handleTouchMove = (e) => {
+        const g = touchGestureRef.current;
+        if (!g.mode) return;
+
+        if (g.mode === 'pinch' && e.touches.length === 2) {
+            g.moved = true;
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            const dist = Math.hypot(dx, dy) || g.startDist;
+            const ratio = dist / g.startDist;
+            const nextZoom = Math.max(0.7, Math.min(2.6, Number((g.baseZoom * ratio).toFixed(2))));
+            setZoomLevel(nextZoom);
+        } else if (e.touches.length === 1) {
+            const dx = e.touches[0].clientX - g.startX;
+            const dy = e.touches[0].clientY - g.startY;
+            if (Math.hypot(dx, dy) > 8) {
+                g.moved = true;
+            }
+            if (g.mode === 'rotate' && g.moved) {
+                const nextYaw = Math.max(-24, Math.min(24, Number((g.baseYaw + dx * 0.16).toFixed(1))));
+                const nextPitch = Math.max(-16, Math.min(16, Number((g.basePitch - dy * 0.14).toFixed(1))));
+                setBookYaw(nextYaw);
+                setBookPitch(nextPitch);
+            }
+        }
+    };
+
+    const handleTouchEnd = () => {
+        setTimeout(() => {
+            touchGestureRef.current.mode = null;
+            touchGestureRef.current.moved = false;
+        }, 0);
     };
 
     // Load Bookmarks
@@ -646,33 +833,191 @@ function SecurePdfViewerModal({ book, user, onClose }) {
 
     const isCurrentPageBookmarked = bookmarks.some(b => b.page === pageNumber);
 
-    
+    // Safe Page Dimensions that never clip top/bottom/sides on mobile, iPad, or desktop
     const getTargetPageDimensions = useCallback((page) => {
         const baseViewport = page.getViewport({ scale: 1 });
-        const availW = containerRef.current ? containerRef.current.clientWidth : window.innerWidth;
-        const availH = containerRef.current ? containerRef.current.clientHeight : (window.innerHeight - 110);
+        const availW = containerRef.current ? containerRef.current.clientWidth : viewportSize.width;
+        const availH = containerRef.current ? containerRef.current.clientHeight : (viewportSize.height - 104);
+
+        const isNarrow = availW < 640;
+        const hPad = isNarrow ? 44 : (bookSpreadMode ? 140 : 100);
+        const vPad = isNarrow ? 96 : 124;
 
         const maxSingleW = bookSpreadMode
-            ? Math.max(240, (availW - 140) / 2)
-            : Math.max(300, availW - 100);
-        const maxSingleH = Math.max(320, availH - 115);
+            ? Math.max(180, (availW - hPad) / 2)
+            : Math.max(220, availW - hPad);
+        const maxSingleH = Math.max(220, availH - vPad);
 
         const fitScale = Math.min(maxSingleW / baseViewport.width, maxSingleH / baseViewport.height);
-        const displayWidth = Math.round(baseViewport.width * fitScale * zoomLevel);
-        const displayHeight = Math.round(baseViewport.height * fitScale * zoomLevel);
+        const displayWidth = Math.max(160, Math.round(baseViewport.width * fitScale * zoomLevel));
+        const displayHeight = Math.max(200, Math.round(baseViewport.height * fitScale * zoomLevel));
 
         const dpr = Math.min(window.devicePixelRatio || 1.5, 2.5);
-        const renderScale = fitScale * zoomLevel * dpr;
+        const renderScale = Math.max(fitScale * zoomLevel * dpr, 0.5);
 
         return { displayWidth, displayHeight, renderScale };
-    }, [bookSpreadMode, zoomLevel]);
+    }, [bookSpreadMode, zoomLevel, viewportSize.width, viewportSize.height]);
 
-    
-    const renderSingleCanvas = useCallback(async (pageNum, canvasEl) => {
+    // Group PDF text items into clean reading lines in original order without overlap or horizontal clipping
+    const renderTextZoomLayer = useCallback(async (page, pageNum, textLayerEl, displayWidth, displayHeight) => {
+        if (!textLayerEl) return;
+
+        textLayerEl.style.width = `${displayWidth}px`;
+        textLayerEl.style.height = `${displayHeight}px`;
+
+        const isTextZoomActive = Math.abs(textZoomLevel - 1.0) > 0.01 && pageNum >= 1 && pageNum <= (pdfDoc?.numPages || 0);
+
+        if (!isTextZoomActive) {
+            textLayerEl.classList.remove('is-active');
+            textLayerEl.innerHTML = '';
+            setHasTextOverflow(false);
+            return;
+        }
+
+        try {
+            const textContent = await page.getTextContent();
+            const rawItems = Array.isArray(textContent?.items)
+                ? textContent.items.filter(it => typeof it.str === 'string' && it.str.trim().length > 0)
+                : [];
+
+            if (rawItems.length === 0) {
+                textLayerEl.classList.remove('is-active');
+                textLayerEl.innerHTML = '';
+                setHasTextOverflow(false);
+                return;
+            }
+
+            const baseViewport = page.getViewport({ scale: 1 });
+            const pageViewport = page.getViewport({ scale: displayWidth / baseViewport.width });
+
+            const positioned = rawItems.map((item) => {
+                const tx = window.pdfjsLib.Util.transform(pageViewport.transform, item.transform);
+                const fontSize = Math.max(9, Math.hypot(tx[2], tx[3]));
+                return {
+                    str: item.str.trim(),
+                    x: tx[4],
+                    y: tx[5],
+                    fontSize
+                };
+            });
+
+            positioned.sort((a, b) => {
+                const dy = a.y - b.y;
+                if (Math.abs(dy) > Math.min(a.fontSize, b.fontSize) * 0.55) return dy;
+                return a.x - b.x;
+            });
+
+            const lines = [];
+            for (const p of positioned) {
+                const lastLine = lines[lines.length - 1];
+                const yTol = Math.max(4, p.fontSize * 0.55);
+                if (lastLine && Math.abs(lastLine.y - p.y) <= yTol) {
+                    const prevToken = lastLine.tokens[lastLine.tokens.length - 1];
+                    const needSpace = prevToken && !prevToken.endsWith('-') && !p.str.startsWith(',') && !p.str.startsWith('.');
+                    lastLine.text = `${lastLine.text}${needSpace ? ' ' : ''}${p.str}`;
+                    lastLine.tokens.push(p.str);
+                    lastLine.maxFont = Math.max(lastLine.maxFont, p.fontSize);
+                } else {
+                    lines.push({
+                        y: p.y,
+                        text: p.str,
+                        tokens: [p.str],
+                        maxFont: p.fontSize
+                    });
+                }
+            }
+
+            const solidBgMap = {
+                light: '#faf8f3',
+                sepia: '#f4ebd7',
+                dark: '#131d31'
+            };
+            const colorMap = {
+                light: '#1e293b',
+                sepia: '#3d3222',
+                dark: '#e2e8f0'
+            };
+
+            const boxBg = solidBgMap[readerTheme] || solidBgMap.light;
+            const textColor = colorMap[readerTheme] || colorMap.light;
+
+            const escapeHtml = (s) => s
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;');
+
+            const baseBodyFont = Math.max(11, Math.min(15, displayWidth / 34));
+            const scaledFontPx = Number((baseBodyFont * textZoomLevel).toFixed(1));
+            const lineHeightRatio = 1.48;
+
+            const linesHtml = lines.map((ln) => {
+                const isHeading = ln.maxFont > 12.5 && ln.text.length <= 90;
+                const itemSize = isHeading
+                    ? Number((scaledFontPx * 1.15).toFixed(1))
+                    : scaledFontPx;
+                const cls = isHeading ? 'drm-text-zoom-heading' : 'drm-text-zoom-line';
+                return `<p class="${cls}" style="font-size:${itemSize}px;line-height:${lineHeightRatio};color:${textColor};">${escapeHtml(ln.text)}</p>`;
+            }).join('');
+
+            textLayerEl.classList.add('is-active');
+            textLayerEl.innerHTML = `
+                <div
+                    class="drm-text-zoom-sheet"
+                    style="background-color:${boxBg};"
+                    onClick="event.stopPropagation()"
+                >
+                    ${linesHtml}
+                </div>
+            `;
+
+            const estimatedContentHeight = lines.length * scaledFontPx * lineHeightRatio + 36;
+            const overflows = textZoomLevel > 1.02 && estimatedContentHeight > displayHeight * 0.98;
+            setHasTextOverflow(prev => prev || overflows);
+        } catch (e) {
+            textLayerEl.classList.remove('is-active');
+            textLayerEl.innerHTML = '';
+        }
+    }, [textZoomLevel, pdfDoc, readerTheme]);
+
+    // Draw Diagonal DRM Watermark Grid Across Canvas
+    const drawWatermarkOnCanvas = (canvasEl, renderScale, email) => {
+        if (!canvasEl) return;
+        const ctx = canvasEl.getContext('2d');
+        if (!ctx || canvasEl.width === 0 || canvasEl.height === 0) return;
+
+        ctx.save();
+        const safeScale = Math.max(0.65, renderScale || 1);
+        const fontSize = Math.max(15, Math.round(15 * safeScale));
+        ctx.font = `900 ${fontSize}px 'Segoe UI', Arial, sans-serif`;
+        ctx.fillStyle = "rgba(190, 30, 45, 0.24)";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.rotate((-28 * Math.PI) / 180);
+
+        const watermarkText = `USER ID: ${email}  |  ${new Date().toLocaleDateString('en-IN')}  |  B. JAIN DRM`;
+        const textMetrics = ctx.measureText(watermarkText);
+        const stepX = Math.max(Math.round(textMetrics.width + 80 * safeScale), 260);
+        const stepY = Math.max(Math.round(145 * safeScale), 125);
+
+        const diag = Math.hypot(canvasEl.width, canvasEl.height);
+        for (let y = -diag; y < diag * 2; y += stepY) {
+            const rowOffset = (Math.abs(Math.round(y / stepY)) % 2) * (stepX / 2);
+            for (let x = -diag; x < diag * 2; x += stepX) {
+                ctx.fillText(watermarkText, x + rowOffset, y);
+            }
+        }
+        ctx.restore();
+    };
+
+    const renderSingleCanvas = useCallback(async (pageNum, canvasEl, textLayerEl = null) => {
         if (!pdfDoc || !canvasEl) return;
         if (pageNum < 1 || pageNum > pdfDoc.numPages) {
             const ctx = canvasEl.getContext('2d');
             ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+            if (textLayerEl) {
+                textLayerEl.classList.remove('is-active');
+                textLayerEl.innerHTML = '';
+            }
             return;
         }
 
@@ -689,43 +1034,42 @@ function SecurePdfViewerModal({ book, user, onClose }) {
 
         await page.render({ canvasContext: context, viewport }).promise;
 
-        // Apply Diagonal DRM Watermark
-        context.save();
-        const fontSize = Math.max(16, Math.round(15 * renderScale));
-        context.font = `900 ${fontSize}px 'Segoe UI', Arial, sans-serif`;
-        context.fillStyle = "rgba(190, 30, 45, 0.23)";
-        context.textAlign = "center";
-        context.textBaseline = "middle";
-        context.rotate((-28 * Math.PI) / 180);
+        drawWatermarkOnCanvas(canvasEl, renderScale, userEmail);
 
-        const watermarkText = `USER ID: ${userEmail}  |  ${new Date().toLocaleDateString('en-IN')}  |  B. JAIN DRM`;
-        const textMetrics = context.measureText(watermarkText);
-        const stepX = Math.max(textMetrics.width + 100, 420);
-        const stepY = Math.max(200, Math.round(180 * renderScale));
-
-        for (let y = -canvasEl.height; y < canvasEl.height * 2; y += stepY) {
-            const rowOffset = (Math.abs(Math.round(y / stepY)) % 2) * (stepX / 2);
-            for (let x = -canvasEl.width; x < canvasEl.width * 2; x += stepX) {
-                context.fillText(watermarkText, x + rowOffset, y);
-            }
+        if (textLayerEl) {
+            await renderTextZoomLayer(page, pageNum, textLayerEl, displayWidth, displayHeight);
         }
-        context.restore();
-    }, [pdfDoc, userEmail, getTargetPageDimensions]);
+    }, [pdfDoc, userEmail, getTargetPageDimensions, renderTextZoomLayer]);
 
-    // Realistic 180-Degree 3D Page Flip Engine
+    // Reliable Page Navigation & 3D Flip Engine (Single Page & Double Spread, Mobile / iPad / Desktop)
     const triggerPhysicalPageFlip = useCallback(async (direction) => {
-        if (!pdfDoc || isFlippingRef.current || loading) return;
+        if (!pdfDoc || loading || numPages <= 0) return;
 
-        const leftPg = bookSpreadMode
+        const currentAnchor = bookSpreadMode
             ? (pageNumber % 2 === 1 ? pageNumber : Math.max(1, pageNumber - 1))
             : pageNumber;
 
         const step = bookSpreadMode ? 2 : 1;
         const targetPage = direction === 'next'
-            ? Math.min(leftPg + step, numPages)
-            : Math.max(leftPg - step, 1);
+            ? Math.min(currentAnchor + step, numPages)
+            : Math.max(currentAnchor - step, 1);
 
-        if (targetPage === leftPg) return;
+        if (targetPage === currentAnchor) return;
+
+        if (flipTimeoutRef.current) {
+            clearTimeout(flipTimeoutRef.current);
+            flipTimeoutRef.current = null;
+        }
+
+        setHasTextOverflow(false);
+
+        if (isMobileViewport) {
+            isFlippingRef.current = false;
+            setFlipDirection(null);
+            setFlipAngle(0);
+            setPageNumber(targetPage);
+            return;
+        }
 
         isFlippingRef.current = true;
         setFlipDirection(direction);
@@ -734,14 +1078,12 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         try {
             if (bookSpreadMode) {
                 if (direction === 'next') {
-                    const currentRightPg = Math.min(leftPg + 1, numPages);
-                    const nextLeftPg = targetPage;
+                    const currentRightPg = Math.min(currentAnchor + 1, numPages);
                     if (flipFrontCanvasRef.current) await renderSingleCanvas(currentRightPg, flipFrontCanvasRef.current);
-                    if (flipBackCanvasRef.current) await renderSingleCanvas(nextLeftPg, flipBackCanvasRef.current);
+                    if (flipBackCanvasRef.current) await renderSingleCanvas(targetPage, flipBackCanvasRef.current);
                 } else {
-                    const currentLeftPg = leftPg;
                     const prevRightPg = Math.min(targetPage + 1, numPages);
-                    if (flipFrontCanvasRef.current) await renderSingleCanvas(currentLeftPg, flipFrontCanvasRef.current);
+                    if (flipFrontCanvasRef.current) await renderSingleCanvas(currentAnchor, flipFrontCanvasRef.current);
                     if (flipBackCanvasRef.current) await renderSingleCanvas(prevRightPg, flipBackCanvasRef.current);
                 }
             } else {
@@ -750,10 +1092,27 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             }
         } catch (e) { }
 
-        const duration = 600;
+        const duration = 420;
         let startTs = null;
+        let finished = false;
+
+        const finalizeFlip = () => {
+            if (finished) return;
+            finished = true;
+            if (flipTimeoutRef.current) {
+                clearTimeout(flipTimeoutRef.current);
+                flipTimeoutRef.current = null;
+            }
+            setPageNumber(targetPage);
+            setFlipDirection(null);
+            setFlipAngle(0);
+            isFlippingRef.current = false;
+        };
+
+        flipTimeoutRef.current = setTimeout(finalizeFlip, duration + 120);
 
         const animateFlip = (ts) => {
+            if (finished) return;
             if (!startTs) startTs = ts;
             const elapsed = ts - startTs;
             const t = Math.min(elapsed / duration, 1);
@@ -763,15 +1122,45 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             if (t < 1) {
                 requestAnimationFrame(animateFlip);
             } else {
-                setPageNumber(targetPage);
-                setFlipDirection(null);
-                setFlipAngle(0);
-                isFlippingRef.current = false;
+                finalizeFlip();
             }
         };
 
         requestAnimationFrame(animateFlip);
-    }, [pdfDoc, bookSpreadMode, pageNumber, numPages, loading, renderSingleCanvas]);
+    }, [pdfDoc, bookSpreadMode, pageNumber, numPages, loading, isMobileViewport, renderSingleCanvas]);
+
+    // Click handler for page surfaces in both Single Page & Double Spread modes
+    const handlePageSurfaceClick = (e, side) => {
+        if (touchGestureRef.current.moved) return;
+
+        if (!bookSpreadMode) {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const clickX = e.clientX - rect.left;
+            const isLeftHalf = clickX < rect.width * 0.35;
+            if (isLeftHalf && pageNumber > 1) {
+                triggerPhysicalPageFlip('prev');
+            } else if (pageNumber < numPages) {
+                triggerPhysicalPageFlip('next');
+            } else if (pageNumber > 1) {
+                triggerPhysicalPageFlip('prev');
+            }
+            return;
+        }
+
+        if (side === 'left') {
+            if (leftDisplayPage > 1) {
+                triggerPhysicalPageFlip('prev');
+            } else if (rightDisplayPage <= numPages) {
+                triggerPhysicalPageFlip('next');
+            }
+        } else {
+            if (rightDisplayPage <= numPages && leftDisplayPage + 2 <= numPages) {
+                triggerPhysicalPageFlip('next');
+            } else if (leftDisplayPage > 1) {
+                triggerPhysicalPageFlip('prev');
+            }
+        }
+    };
 
     // Draw Left & Right Open Book Pages
     useEffect(() => {
@@ -780,17 +1169,18 @@ function SecurePdfViewerModal({ book, user, onClose }) {
 
         const drawSpread = async () => {
             setRenderingPage(true);
+            setHasTextOverflow(false);
             try {
                 if (bookSpreadMode) {
                     const leftPg = pageNumber % 2 === 1 ? pageNumber : Math.max(1, pageNumber - 1);
                     const rightPg = leftPg + 1;
 
                     if (leftCanvasRef.current) {
-                        await renderSingleCanvas(leftPg, leftCanvasRef.current);
+                        await renderSingleCanvas(leftPg, leftCanvasRef.current, leftTextLayerRef.current);
                     }
                     if (!cancelled && rightCanvasRef.current) {
                         if (rightPg <= numPages) {
-                            await renderSingleCanvas(rightPg, rightCanvasRef.current);
+                            await renderSingleCanvas(rightPg, rightCanvasRef.current, rightTextLayerRef.current);
                         } else if (leftCanvasRef.current) {
                             rightCanvasRef.current.width = leftCanvasRef.current.width;
                             rightCanvasRef.current.height = leftCanvasRef.current.height;
@@ -798,11 +1188,19 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                             rightCanvasRef.current.style.height = leftCanvasRef.current.style.height;
                             const ctx = rightCanvasRef.current.getContext('2d');
                             ctx.clearRect(0, 0, rightCanvasRef.current.width, rightCanvasRef.current.height);
+                            if (rightTextLayerRef.current) {
+                                rightTextLayerRef.current.classList.remove('is-active');
+                                rightTextLayerRef.current.innerHTML = '';
+                            }
                         }
                     }
                 } else {
                     if (leftCanvasRef.current) {
-                        await renderSingleCanvas(pageNumber, leftCanvasRef.current);
+                        await renderSingleCanvas(pageNumber, leftCanvasRef.current, leftTextLayerRef.current);
+                    }
+                    if (rightTextLayerRef.current) {
+                        rightTextLayerRef.current.classList.remove('is-active');
+                        rightTextLayerRef.current.innerHTML = '';
                     }
                 }
                 if (!cancelled) setJumpPageInput(String(pageNumber));
@@ -817,7 +1215,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
 
         drawSpread();
         return () => { cancelled = true; };
-    }, [pdfDoc, pageNumber, zoomLevel, bookSpreadMode, sidebarOpen, numPages, renderSingleCanvas]);
+    }, [pdfDoc, pageNumber, zoomLevel, textZoomLevel, bookSpreadMode, sidebarOpen, numPages, viewportSize.width, viewportSize.height, renderSingleCanvas]);
 
     // DRM Anti-Copy, Print, DevTools & Keyboard Shortcuts
     useEffect(() => {
@@ -829,6 +1227,22 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             ) {
                 e.preventDefault();
                 e.stopPropagation();
+                return false;
+            }
+            if ((e.ctrlKey || e.metaKey) && e.altKey && (e.key === '+' || e.key === '=')) {
+                e.preventDefault();
+                setTextZoomLevel(prev => Math.min(Number((prev + 0.15).toFixed(2)), 2.0));
+                return false;
+            }
+            if ((e.ctrlKey || e.metaKey) && e.altKey && e.key === '-') {
+                e.preventDefault();
+                setTextZoomLevel(prev => Math.max(Number((prev - 0.15).toFixed(2)), 0.85));
+                return false;
+            }
+            if ((e.ctrlKey || e.metaKey) && e.altKey && e.key === '0') {
+                e.preventDefault();
+                setTextZoomLevel(1.0);
+                setHasTextOverflow(false);
                 return false;
             }
             if ((e.ctrlKey || e.metaKey) && (e.key === '+' || e.key === '=')) {
@@ -844,6 +1258,8 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             if ((e.ctrlKey || e.metaKey) && e.key === '0') {
                 e.preventDefault();
                 setZoomLevel(1.0);
+                setTextZoomLevel(1.0);
+                setHasTextOverflow(false);
                 setBookYaw(0);
                 setBookPitch(0);
                 return false;
@@ -1021,7 +1437,13 @@ function SecurePdfViewerModal({ book, user, onClose }) {
     const handleZoomOut = () => setZoomLevel(prev => Math.max(Number((prev - 0.2).toFixed(2)), 0.7));
     const handleZoomReset = () => setZoomLevel(1.0);
 
-    // 3D Rotation Step Helpers
+    const handleTextZoomIn = () => setTextZoomLevel(prev => Math.min(Number((prev + 0.15).toFixed(2)), 2.0));
+    const handleTextZoomOut = () => setTextZoomLevel(prev => Math.max(Number((prev - 0.15).toFixed(2)), 0.85));
+    const handleTextZoomReset = () => {
+        setTextZoomLevel(1.0);
+        setHasTextOverflow(false);
+    };
+
     const rotateLeft = () => setBookYaw(prev => Math.max(-24, prev - 6));
     const rotateRight = () => setBookYaw(prev => Math.min(24, prev + 6));
     const tiltUp = () => setBookPitch(prev => Math.min(16, prev + 4));
@@ -1074,17 +1496,20 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         ? (pageNumber % 2 === 1 ? pageNumber : Math.max(1, pageNumber - 1))
         : pageNumber;
     const rightDisplayPage = leftDisplayPage + 1;
-    const isZoomedIn = zoomLevel > 1.05;
+    const isZoomed = Math.abs(zoomLevel - 1.0) > 0.01;
+    const isTextZoomed = Math.abs(textZoomLevel - 1.0) > 0.01;
     const isRotated3D = bookYaw !== 0 || bookPitch !== 0;
+    const watermarkStamp = `${userEmail} • B. JAIN DRM`;
 
     return (
         <div
             onContextMenu={(e) => e.preventDefault()}
+            style={{ height: '100dvh' }}
             className="fixed inset-0 z-[100] flex flex-col select-none font-sans overflow-hidden bg-[#1a110a]">
 
             {/* TOP EDITORIAL READER HEADER BAR */}
-            <header className="h-14 bg-[#0b2240] text-white px-3 md:px-5 flex items-center justify-between border-b border-white/10 shrink-0 z-30 shadow-md gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
+            <header className="min-h-13 md:h-14 bg-[#0b2240] text-white px-2 sm:px-3 md:px-5 py-1 flex items-center justify-between border-b border-white/10 shrink-0 z-30 shadow-md gap-1.5 md:gap-2 overflow-x-auto">
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                     <button
                         type="button"
                         onClick={() => setSidebarOpen(prev => !prev)}
@@ -1093,18 +1518,18 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                         <i className="fa-solid fa-list-ul text-xs"></i>
                     </button>
 
-                    <div className="min-w-0">
-                        <h2 className="font-serif font-bold text-sm md:text-base leading-tight truncate text-white">
+                    <div className="min-w-0 max-w-[110px] sm:max-w-[200px] md:max-w-xs">
+                        <h2 className="font-serif font-bold text-xs sm:text-sm md:text-base leading-tight truncate text-white">
                             {bookTitle}
                         </h2>
-                        <p className="text-[10px] text-slate-300 truncate">
-                            {bookAuthor} • 3D Rotatable DRM Edition
+                        <p className="text-[10px] text-slate-300 truncate hidden sm:block">
+                            {bookAuthor} • {isMobileViewport ? 'Mobile DRM' : isTabletViewport ? 'iPad DRM' : '3D DRM Edition'}
                         </p>
                     </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
-                    {/* 3D BOOK ROTATION CONTROLS (Yaw Left/Right, Pitch Up/Down, Reset) */}
+                <div className="flex items-center gap-1 sm:gap-1.5 md:gap-2 shrink-0">
+                    {/* 3D BOOK ROTATION CONTROLS */}
                     <div className="hidden xl:flex items-center bg-[#132c4e] border border-white/15 rounded-lg px-1.5 py-1 gap-1 text-[11px] font-bold">
                         <span className="text-slate-300 px-1 flex items-center gap-1" title="Drag book cover or use buttons to rotate in 3D">
                             <i className="fa-solid fa-cube text-amber-400"></i> 3D:
@@ -1122,49 +1547,77 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                         </button>
                     </div>
 
-                    {/* 2-Page Physical Book vs 1-Page Toggle */}
+                    {/* 2-Page Spread vs Single-Page Toggle */}
                     <button
                         type="button"
                         onClick={() => setBookSpreadMode(prev => !prev)}
-                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer ${bookSpreadMode
-                                ? 'bg-amber-400/20 text-amber-300 border-amber-400/40'
-                                : 'bg-white/10 text-slate-200 border-white/15 hover:bg-white/20'
+                        title={bookSpreadMode ? 'Switch to Single Page' : 'Switch to Open Book Spread'}
+                        className={`flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold border transition cursor-pointer ${bookSpreadMode
+                            ? 'bg-amber-400/20 text-amber-300 border-amber-400/40'
+                            : 'bg-white/10 text-slate-200 border-white/15 hover:bg-white/20'
                             }`}>
                         <i className="fa-solid fa-book-open"></i>
-                        <span className="hidden sm:inline">{bookSpreadMode ? 'Open Book' : 'Single Page'}</span>
+                        <span className="hidden md:inline">{bookSpreadMode ? 'Open Book' : 'Single Page'}</span>
                     </button>
 
                     {/* Light / Sepia / Dark Theme Pill */}
                     <div className="hidden sm:flex items-center bg-[#061529] p-1 rounded-lg border border-white/10">
-                        <button type="button" onClick={() => setReaderTheme('light')} className={`px-2 py-0.5 rounded text-xs font-bold cursor-pointer ${readerTheme === 'light' ? 'bg-white text-[#0b2240]' : 'text-slate-300'}`}>Light</button>
-                        <button type="button" onClick={() => setReaderTheme('sepia')} className={`px-2 py-0.5 rounded text-xs font-bold cursor-pointer ${readerTheme === 'sepia' ? 'bg-[#f4ecd8] text-[#3d3222]' : 'text-slate-300'}`}>Sepia</button>
-                        <button type="button" onClick={() => setReaderTheme('dark')} className={`px-2 py-0.5 rounded text-xs font-bold cursor-pointer ${readerTheme === 'dark' ? 'bg-[#1e293b] text-white' : 'text-slate-300'}`}>Dark</button>
+                        <button type="button" onClick={() => setReaderTheme('light')} className={`px-1.5 md:px-2 py-0.5 rounded text-[11px] md:text-xs font-bold cursor-pointer ${readerTheme === 'light' ? 'bg-white text-[#0b2240]' : 'text-slate-300'}`}>Light</button>
+                        <button type="button" onClick={() => setReaderTheme('sepia')} className={`px-1.5 md:px-2 py-0.5 rounded text-[11px] md:text-xs font-bold cursor-pointer ${readerTheme === 'sepia' ? 'bg-[#f4ecd8] text-[#3d3222]' : 'text-slate-300'}`}>Sepia</button>
+                        <button type="button" onClick={() => setReaderTheme('dark')} className={`px-1.5 md:px-2 py-0.5 rounded text-[11px] md:text-xs font-bold cursor-pointer ${readerTheme === 'dark' ? 'bg-[#1e293b] text-white' : 'text-slate-300'}`}>Dark</button>
                     </div>
 
-                    {/* TRUE ZOOM CONTROLS */}
-                    <div className="flex items-center bg-[#132c4e] border border-white/15 rounded-lg px-2 py-1 gap-1 text-xs font-bold">
+                    {/* FULL BOOK / PAGE ZOOM CONTROLS */}
+                    <div className="flex items-center bg-[#132c4e] border border-white/15 rounded-lg px-1.5 py-1 gap-0.5 sm:gap-1 text-[11px] sm:text-xs font-bold">
                         <button
                             type="button"
                             onClick={handleZoomOut}
                             disabled={zoomLevel <= 0.7 || loading}
-                            title="Zoom Out"
-                            className="hover:text-emerald-300 disabled:opacity-40 cursor-pointer px-1.5 py-0.5 rounded hover:bg-white/10">
+                            title="Zoom Out Page"
+                            className="hover:text-emerald-300 disabled:opacity-40 cursor-pointer px-1 py-0.5 rounded hover:bg-white/10">
                             A-
                         </button>
                         <button
                             type="button"
                             onClick={handleZoomReset}
-                            title="Reset Zoom to 100%"
-                            className="text-amber-300 min-w-[40px] text-center cursor-pointer">
+                            title="Reset Page Zoom to 100%"
+                            className="text-amber-300 min-w-[34px] sm:min-w-[40px] text-center cursor-pointer">
                             {Math.round(zoomLevel * 100)}%
                         </button>
                         <button
                             type="button"
                             onClick={handleZoomIn}
                             disabled={zoomLevel >= 2.6 || loading}
-                            title="Zoom In"
-                            className="hover:text-emerald-300 disabled:opacity-40 cursor-pointer px-1.5 py-0.5 rounded hover:bg-white/10">
+                            title="Zoom In Page"
+                            className="hover:text-emerald-300 disabled:opacity-40 cursor-pointer px-1 py-0.5 rounded hover:bg-white/10">
                             A+
+                        </button>
+                    </div>
+
+                    {/* FORMAT-PRESERVING TEXT ZOOM CONTROLS */}
+                    <div className="flex items-center bg-[#0d3b36] border border-emerald-400/30 rounded-lg px-1.5 py-1 gap-0.5 sm:gap-1 text-[11px] sm:text-xs font-bold">
+                        <button
+                            type="button"
+                            onClick={handleTextZoomOut}
+                            disabled={textZoomLevel <= 0.85 || loading}
+                            title="Zoom Out Text (Clean Same Structure)"
+                            className="hover:text-emerald-300 disabled:opacity-40 cursor-pointer px-1 py-0.5 rounded hover:bg-white/10">
+                            T-
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleTextZoomReset}
+                            title="Reset Text Zoom"
+                            className={`min-w-[36px] sm:min-w-[46px] text-center cursor-pointer ${isTextZoomed ? 'text-emerald-300 underline' : 'text-slate-200'}`}>
+                            T {Math.round(textZoomLevel * 100)}%
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleTextZoomIn}
+                            disabled={textZoomLevel >= 2.0 || loading}
+                            title="Zoom In Text (Clean Same Structure; Overflow Moves to Next Page)"
+                            className="hover:text-emerald-300 disabled:opacity-40 cursor-pointer px-1 py-0.5 rounded hover:bg-white/10">
+                            T+
                         </button>
                     </div>
 
@@ -1172,10 +1625,11 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                     <button
                         type="button"
                         onClick={toggleBookmark}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${isCurrentPageBookmarked ? 'bg-amber-500 text-slate-950' : 'bg-[#0f8a5f] hover:bg-[#0c734f] text-white'
+                        title={isCurrentPageBookmarked ? 'Remove Bookmark' : 'Bookmark Page'}
+                        className={`px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition cursor-pointer ${isCurrentPageBookmarked ? 'bg-amber-500 text-slate-950' : 'bg-[#0f8a5f] hover:bg-[#0c734f] text-white'
                             }`}>
                         <i className={`fa-${isCurrentPageBookmarked ? 'solid' : 'regular'} fa-bookmark`}></i>
-                        <span className="hidden md:inline">{isCurrentPageBookmarked ? 'Bookmarked' : 'Bookmark'}</span>
+                        <span className="hidden lg:inline">{isCurrentPageBookmarked ? 'Bookmarked' : 'Bookmark'}</span>
                     </button>
 
                     {/* Close */}
@@ -1183,16 +1637,16 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                         type="button"
                         onClick={onClose}
                         title="Close Reader"
-                        className="w-8 h-8 rounded-full bg-white/10 hover:bg-[#be1e2d] border border-white/15 flex items-center justify-center text-white transition cursor-pointer">
+                        className="w-8 h-8 rounded-full bg-white/10 hover:bg-[#be1e2d] border border-white/15 flex items-center justify-center text-white transition cursor-pointer shrink-0">
                         <i className="fa-solid fa-xmark text-sm"></i>
                     </button>
                 </div>
             </header>
 
-            {/* MAIN BODY: WOODEN DESK TABLE + 3D ROTATABLE HARDCOVER OPEN BOOK */}
+            {/* MAIN BODY: CHAPTER DRAWER + SCROLLABLE DESK STAGE */}
             <div className="flex-1 flex overflow-hidden relative">
                 {sidebarOpen && (
-                    <aside className={`w-64 border-r shrink-0 flex flex-col overflow-y-auto z-20 ${themeConfig.sidebarBg}`}>
+                    <aside className={`w-64 sm:w-72 border-r shrink-0 flex flex-col overflow-y-auto z-20 ${themeConfig.sidebarBg}`}>
                         <div className="p-4">
                             <p className={`text-[10px] font-extrabold tracking-widest uppercase mb-3 ${themeConfig.sidebarSub}`}>
                                 SECTIONS & CHAPTERS
@@ -1205,7 +1659,10 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                                         <button
                                             key={idx}
                                             type="button"
-                                            onClick={() => setPageNumber(sec.page)}
+                                            onClick={() => {
+                                                setPageNumber(sec.page);
+                                                if (isMobileViewport) setSidebarOpen(false);
+                                            }}
                                             className={`w-full text-left px-3 py-2.5 rounded-xl transition cursor-pointer ${isActive ? 'bg-[#0b2240] text-white shadow-sm' : 'hover:bg-black/5'
                                                 }`}>
                                             <div className="text-xs font-bold leading-snug line-clamp-2">{sec.title}</div>
@@ -1227,7 +1684,10 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                                             <button
                                                 key={bm.page}
                                                 type="button"
-                                                onClick={() => setPageNumber(bm.page)}
+                                                onClick={() => {
+                                                    setPageNumber(bm.page);
+                                                    if (isMobileViewport) setSidebarOpen(false);
+                                                }}
                                                 className={`w-full text-left px-3 py-1.5 rounded-lg text-xs flex items-center justify-between cursor-pointer ${pageNumber === bm.page ? 'bg-emerald-700 text-white font-bold' : 'hover:bg-black/5'
                                                     }`}>
                                                 <span className="truncate pr-2">{bm.label}</span>
@@ -1241,147 +1701,200 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                     </aside>
                 )}
 
-                {/* WOODEN TABLE DESK STAGE */}
+                {/* WOODEN TABLE DESK STAGE (Clip-Free Scroll Container) */}
                 <main
                     ref={containerRef}
                     onWheel={handleWheelScroll}
-                    className={`flex-1 overflow-auto p-4 sm:p-6 md:p-8 flex ${isZoomedIn ? 'items-start justify-start md:justify-center' : 'items-center justify-center'} relative drm-wood-desk drm-book-perspective`}>
-                    {loading ? (
-                        <div className="m-auto bg-black/50 backdrop-blur-md px-6 py-5 rounded-2xl flex flex-col items-center gap-3 text-amber-100 border border-white/15 shadow-2xl">
-                            <i className="fa-solid fa-book-open fa-fade text-3xl text-amber-400"></i>
-                            <span className="text-xs font-bold uppercase tracking-wider">Opening 3D Hardcover DRM Edition...</span>
-                        </div>
-                    ) : errorMsg ? (
-                        <div className="m-auto bg-red-50 border border-red-300 text-red-800 p-5 rounded-2xl text-xs font-bold max-w-md text-center shadow-xl">
-                            ⚠️ {errorMsg}
-                        </div>
-                    ) : (
-                        /* 3D ROTATABLE WRAPPER (Drag border to tilt in 3D) */
-                        <div
-                            onMouseDown={handleCoverMouseDown}
-                            title="Drag the maroon cover border to rotate book in 3D"
-                            style={{
-                                transform: `rotateX(${bookPitch}deg) rotateY(${bookYaw}deg)`
-                            }}
-                            className={`relative shrink-0 drm-3d-rotatable-book cursor-grab active:cursor-grabbing ${dragRotateRef.current.active ? 'is-dragging' : ''} ${isBlurred ? 'blur-xl opacity-30' : ''}`}>
+                    onTouchStart={handleTouchStart}
+                    onTouchMove={handleTouchMove}
+                    onTouchEnd={handleTouchEnd}
+                    className="flex-1 overflow-auto relative drm-wood-desk drm-book-perspective">
+                    <div className="drm-desk-scroll-stage">
+                        {loading ? (
+                            <div className="m-auto bg-black/50 backdrop-blur-md px-6 py-5 rounded-2xl flex flex-col items-center gap-3 text-amber-100 border border-white/15 shadow-2xl">
+                                <i className="fa-solid fa-book-open fa-fade text-3xl text-amber-400"></i>
+                                <span className="text-xs font-bold uppercase tracking-wider">Opening 3D Hardcover DRM Edition...</span>
+                            </div>
+                        ) : errorMsg ? (
+                            <div className="m-auto bg-red-50 border border-red-300 text-red-800 p-5 rounded-2xl text-xs font-bold max-w-md text-center shadow-xl">
+                                ⚠️ {errorMsg}
+                            </div>
+                        ) : (
+                            /* 3D ROTATABLE WRAPPER */
+                            <div
+                                onMouseDown={handleCoverMouseDown}
+                                title="Drag cover border to rotate in 3D (or pinch with 2 fingers)"
+                                style={{
+                                    transform: `rotateX(${bookPitch}deg) rotateY(${bookYaw}deg)`
+                                }}
+                                className={`relative shrink-0 drm-3d-rotatable-book cursor-grab active:cursor-grabbing ${dragRotateRef.current.active ? 'is-dragging' : ''} ${isBlurred ? 'blur-xl opacity-30' : ''}`}>
 
-                            {/* MAROON HARDCOVER BOOK OUTER COVER */}
-                            <div className="relative drm-hardcover-board cursor-default">
+                                {/* MAROON HARDCOVER BOOK OUTER COVER */}
+                                <div className="relative drm-hardcover-board cursor-default">
 
-                                {/* STACKED PAPER THICKNESS (LEFT & RIGHT EDGES) */}
-                                <div className={`relative flex items-stretch ${bookSpreadMode ? 'drm-page-stack-left drm-page-stack-right' : 'rounded-lg'}`}>
+                                    {/* STACKED PAPER THICKNESS */}
+                                    <div className={`relative flex flex-col sm:flex-row items-stretch ${bookSpreadMode ? 'drm-page-stack-left drm-page-stack-right' : 'rounded-lg'}`}>
 
-                                    {/* LEFT OPEN PAGE */}
-                                    <div
-                                        onClick={() => leftDisplayPage > 1 && triggerPhysicalPageFlip('prev')}
-                                        title={leftDisplayPage > 1 ? "Click to flip previous page" : ""}
-                                        className={`drm-page-host drm-paper-leaf-left relative px-3.5 py-4 sm:px-6 sm:py-5 border-r border-slate-400/50 transition-colors ${leftDisplayPage > 1 ? 'cursor-pointer' : ''} ${themeConfig.paperBg}`}>
-
-                                        <div className="flex items-center justify-between text-[9px] sm:text-[10px] tracking-widest uppercase font-semibold opacity-55 pb-2 mb-2.5 border-b border-current/15">
-                                            <span>B. JAIN PUBLISHERS</span>
-                                            <span>PAGE {leftDisplayPage}</span>
-                                        </div>
-
-                                        <canvas
-                                            ref={leftCanvasRef}
-                                            style={{ filter: themeConfig.canvasFilter }}
-                                            className="block select-none pointer-events-none"
-                                        />
-
-                                        {leftDisplayPage > 1 && (
-                                            <div className="drm-page-curl-corner pointer-events-none absolute bottom-0 left-0 w-6 h-6 rounded-tr-lg"></div>
-                                        )}
-                                    </div>
-
-                                    {/* RIGHT OPEN PAGE */}
-                                    {bookSpreadMode && (
+                                        {/* LEFT / SINGLE OPEN PAGE */}
                                         <div
-                                            onClick={() => rightDisplayPage <= numPages && triggerPhysicalPageFlip('next')}
-                                            title={rightDisplayPage <= numPages ? "Click to flip next page" : ""}
-                                            className={`drm-page-host drm-paper-leaf-right relative px-3.5 py-4 sm:px-6 sm:py-5 transition-colors ${rightDisplayPage <= numPages ? 'cursor-pointer' : ''} ${themeConfig.paperBg}`}>
+                                            onClick={(e) => handlePageSurfaceClick(e, 'left')}
+                                            title={bookSpreadMode ? (leftDisplayPage > 1 ? "Click for Flip Back (Previous)" : "Click for Flip Next") : "Click right side for Next page or left side for Flip Back"}
+                                            className={`drm-page-host drm-paper-leaf-left relative px-3 py-3 sm:px-6 sm:py-5 ${bookSpreadMode ? 'sm:border-r border-slate-400/50' : ''} transition-colors cursor-pointer ${themeConfig.paperBg}`}>
 
-                                            <div className="flex items-center justify-between text-[9px] sm:text-[10px] tracking-widest uppercase font-semibold opacity-55 pb-2 mb-2.5 border-b border-current/15">
-                                                <span>{bookCategory}</span>
-                                                <span>{rightDisplayPage <= numPages ? `PAGE ${rightDisplayPage}` : 'END OF BOOK'}</span>
+                                            <div className="flex items-center justify-between text-[9px] sm:text-[10px] tracking-widest uppercase font-semibold opacity-60 pb-1.5 mb-2 border-b border-current/15">
+                                                <span>B. JAIN PUBLISHERS</span>
+                                                <span>PAGE {leftDisplayPage}</span>
                                             </div>
 
-                                            <canvas
-                                                ref={rightCanvasRef}
-                                                style={{ filter: themeConfig.canvasFilter }}
-                                                className="block select-none pointer-events-none"
-                                            />
+                                            <div ref={leftStageRef} className="relative inline-block overflow-hidden">
+                                                <canvas
+                                                    ref={leftCanvasRef}
+                                                    style={{ filter: themeConfig.canvasFilter }}
+                                                    className="block select-none pointer-events-none"
+                                                />
+                                                <div
+                                                    ref={leftTextLayerRef}
+                                                    className="drm-text-zoom-layer"
+                                                />
+                                                {/* Persistent Watermark Guard */}
+                                                <div className="drm-persistent-watermark-layer" aria-hidden="true">
+                                                    <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
+                                                    <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
+                                                    <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
+                                                    <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
+                                                    <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
+                                                    <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
+                                                </div>
+                                            </div>
 
-                                            {rightDisplayPage < numPages && (
-                                                <div className="drm-page-curl-corner pointer-events-none absolute bottom-0 right-0 w-6 h-6 rounded-tl-lg"></div>
+                                            {leftDisplayPage < numPages && (
+                                                <div className="drm-page-curl-corner pointer-events-none absolute bottom-0 right-0 w-5 h-5 sm:w-6 sm:h-6 rounded-tl-lg"></div>
                                             )}
                                         </div>
-                                    )}
 
-                                    {/* 3D ANIMATED TURNING PAPER LEAF (180° PHYSICAL PAGE TURN) */}
-                                    {flipDirection && (
-                                        <div
-                                            style={{
-                                                position: 'absolute',
-                                                top: 0,
-                                                bottom: 0,
-                                                left: bookSpreadMode ? 'calc(50% - 5.5px)' : '0',
-                                                width: bookSpreadMode ? 'calc(50% - 5.5px)' : '100%',
-                                                transformOrigin: 'left center',
-                                                transform: flipDirection === 'next'
-                                                    ? `rotateY(${-flipAngle}deg)`
-                                                    : `rotateY(${-(180 - flipAngle)}deg)`,
-                                                zIndex: 50,
-                                                pointerEvents: 'none'
-                                            }}
-                                            className="drm-flip-leaf">
+                                        {/* RIGHT OPEN PAGE */}
+                                        {bookSpreadMode && (
+                                            <div
+                                                onClick={(e) => handlePageSurfaceClick(e, 'right')}
+                                                title={rightDisplayPage <= numPages ? "Click to flip next page" : "Click to flip back"}
+                                                className={`drm-page-host drm-paper-leaf-right relative px-3 py-3 sm:px-6 sm:py-5 transition-colors cursor-pointer ${themeConfig.paperBg}`}>
 
-                                            <div className={`drm-flip-face drm-paper-leaf-right absolute inset-0 px-3.5 py-4 sm:px-6 sm:py-5 border-l border-slate-400/60 shadow-[0_20px_40px_rgba(0,0,0,0.45)] flex flex-col justify-center items-center ${themeConfig.paperBg}`}>
-                                                <canvas
-                                                    ref={flipFrontCanvasRef}
-                                                    style={{ filter: themeConfig.canvasFilter }}
-                                                    className="max-w-full max-h-full object-contain"
-                                                />
+                                                <div className="flex items-center justify-between text-[9px] sm:text-[10px] tracking-widest uppercase font-semibold opacity-60 pb-1.5 mb-2 border-b border-current/15">
+                                                    <span>{bookCategory}</span>
+                                                    <span>{rightDisplayPage <= numPages ? `PAGE ${rightDisplayPage}` : 'END OF BOOK'}</span>
+                                                </div>
+
+                                                <div ref={rightStageRef} className="relative inline-block overflow-hidden">
+                                                    <canvas
+                                                        ref={rightCanvasRef}
+                                                        style={{ filter: themeConfig.canvasFilter }}
+                                                        className="block select-none pointer-events-none"
+                                                    />
+                                                    <div
+                                                        ref={rightTextLayerRef}
+                                                        className="drm-text-zoom-layer"
+                                                    />
+                                                    {/* Persistent Watermark Guard */}
+                                                    <div className="drm-persistent-watermark-layer" aria-hidden="true">
+                                                        <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
+                                                        <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
+                                                        <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
+                                                        <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
+                                                        <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
+                                                        <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
+                                                    </div>
+                                                </div>
+
+                                                {rightDisplayPage < numPages && (
+                                                    <div className="drm-page-curl-corner pointer-events-none absolute bottom-0 right-0 w-5 h-5 sm:w-6 sm:h-6 rounded-tl-lg"></div>
+                                                )}
                                             </div>
+                                        )}
 
-                                            <div className={`drm-flip-face-back drm-paper-leaf-left absolute inset-0 px-3.5 py-4 sm:px-6 sm:py-5 border-r border-slate-400/60 shadow-[0_20px_40px_rgba(0,0,0,0.45)] flex flex-col justify-center items-center ${themeConfig.paperBg}`}>
-                                                <canvas
-                                                    ref={flipBackCanvasRef}
-                                                    style={{ filter: themeConfig.canvasFilter }}
-                                                    className="max-w-full max-h-full object-contain"
-                                                />
+                                        {/* 3D ANIMATED TURNING PAPER LEAF */}
+                                        {flipDirection && (
+                                            <div
+                                                style={{
+                                                    position: 'absolute',
+                                                    top: 0,
+                                                    bottom: 0,
+                                                    left: bookSpreadMode ? 'calc(50% - 4px)' : '0',
+                                                    width: bookSpreadMode ? 'calc(50% - 4px)' : '100%',
+                                                    transformOrigin: 'left center',
+                                                    transform: flipDirection === 'next'
+                                                        ? `rotateY(${-flipAngle}deg)`
+                                                        : `rotateY(${-(180 - flipAngle)}deg)`,
+                                                    zIndex: 50,
+                                                    pointerEvents: 'none'
+                                                }}
+                                                className="drm-flip-leaf">
+
+                                                <div className={`drm-flip-face drm-paper-leaf-right absolute inset-0 px-3 py-3 sm:px-6 sm:py-5 border-l border-slate-400/60 shadow-[0_20px_40px_rgba(0,0,0,0.45)] flex flex-col justify-center items-center ${themeConfig.paperBg}`}>
+                                                    <canvas
+                                                        ref={flipFrontCanvasRef}
+                                                        style={{ filter: themeConfig.canvasFilter }}
+                                                        className="max-w-full max-h-full object-contain"
+                                                    />
+                                                </div>
+
+                                                <div className={`drm-flip-face-back drm-paper-leaf-left absolute inset-0 px-3 py-3 sm:px-6 sm:py-5 border-r border-slate-400/60 shadow-[0_20px_40px_rgba(0,0,0,0.45)] flex flex-col justify-center items-center ${themeConfig.paperBg}`}>
+                                                    <canvas
+                                                        ref={flipBackCanvasRef}
+                                                        style={{ filter: themeConfig.canvasFilter }}
+                                                        className="max-w-full max-h-full object-contain"
+                                                    />
+                                                </div>
                                             </div>
-                                        </div>
-                                    )}
+                                        )}
+                                    </div>
                                 </div>
                             </div>
-                        </div>
-                    )}
+                        )}
+                    </div>
                 </main>
             </div>
 
             {/* BOTTOM NAVIGATION FOOTER BAR */}
-            <footer className={`h-12 border-t px-4 md:px-6 flex items-center justify-between shrink-0 z-30 ${themeConfig.footerBg}`}>
-                <div className="flex items-center gap-2 text-xs font-semibold">
+            <footer className={`min-h-12 border-t px-2 sm:px-4 md:px-6 py-1.5 flex items-center justify-between shrink-0 z-30 gap-2 ${themeConfig.footerBg}`}>
+                <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-semibold flex-wrap">
                     <span>
                         {bookSpreadMode && rightDisplayPage <= numPages
-                            ? <>Open Spread: Pages <strong>{leftDisplayPage}–{rightDisplayPage}</strong> of <strong>{numPages || '—'}</strong></>
+                            ? <>Pages <strong>{leftDisplayPage}–{rightDisplayPage}</strong> of <strong>{numPages || '—'}</strong></>
                             : <>Page <strong>{leftDisplayPage}</strong> of <strong>{numPages || '—'}</strong></>
                         }
                     </span>
+
+                    {hasTextOverflow && leftDisplayPage < numPages && (
+                        <button
+                            type="button"
+                            onClick={() => triggerPhysicalPageFlip('next')}
+                            className="text-[10px] bg-emerald-500 text-slate-950 hover:bg-emerald-400 px-2 py-0.5 rounded font-extrabold cursor-pointer">
+                            Zoom Overflow → Next Page
+                        </button>
+                    )}
+
                     {isRotated3D && (
                         <button
                             type="button"
                             onClick={reset3DRotation}
-                            className="ml-2 text-[10px] bg-amber-400/20 text-amber-300 border border-amber-400/40 px-2 py-0.5 rounded font-bold cursor-pointer">
+                            className="hidden sm:inline-block text-[10px] bg-amber-400/20 text-amber-300 border border-amber-400/40 px-2 py-0.5 rounded font-bold cursor-pointer">
                             Reset 3D ({bookYaw}°, {bookPitch}°)
                         </button>
                     )}
-                    {isZoomedIn && (
+                    {isZoomed && (
                         <button
                             type="button"
                             onClick={handleZoomReset}
-                            className="ml-1 text-[10px] bg-white/15 hover:bg-white/25 px-2 py-0.5 rounded font-bold cursor-pointer">
-                            Reset Zoom ({Math.round(zoomLevel * 100)}%)
+                            className="text-[10px] bg-white/15 hover:bg-white/25 px-2 py-0.5 rounded font-bold cursor-pointer">
+                            Reset {Math.round(zoomLevel * 100)}%
+                        </button>
+                    )}
+                    {isTextZoomed && (
+                        <button
+                            type="button"
+                            onClick={handleTextZoomReset}
+                            className="text-[10px] bg-emerald-500/25 text-emerald-200 border border-emerald-400/40 hover:bg-emerald-500/35 px-2 py-0.5 rounded font-bold cursor-pointer">
+                            Reset T {Math.round(textZoomLevel * 100)}%
                         </button>
                     )}
                 </div>
@@ -1401,20 +1914,20 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                 </form>
 
                 {/* ← Flip Back & Flip Next → Buttons */}
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                     <button
                         type="button"
                         disabled={leftDisplayPage <= 1 || loading}
                         onClick={() => triggerPhysicalPageFlip('prev')}
-                        className="px-3.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold disabled:opacity-35 transition cursor-pointer">
-                        ← Flip Back
+                        className="px-2.5 sm:px-3.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] sm:text-xs font-bold disabled:opacity-35 transition cursor-pointer">
+                        ← <span className="hidden sm:inline">Flip </span>Back
                     </button>
                     <button
                         type="button"
                         disabled={(bookSpreadMode ? rightDisplayPage >= numPages : leftDisplayPage >= numPages) || loading}
                         onClick={() => triggerPhysicalPageFlip('next')}
-                        className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold disabled:opacity-35 transition cursor-pointer shadow">
-                        Flip Next →
+                        className="px-3 sm:px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] sm:text-xs font-extrabold disabled:opacity-35 transition cursor-pointer shadow">
+                        <span className="hidden sm:inline">Flip </span>Next →
                     </button>
                 </div>
             </footer>
@@ -2291,15 +2804,19 @@ function App() {
     };
 
     const [viewingCustomerFullProfile, setViewingCustomerFullProfile] = useState(null);
+    const [selectedCustomerForProfile, setSelectedCustomerForProfile] = useState(null);
     const [isLoadingCustomerFullProfile, setIsLoadingCustomerFullProfile] = useState(false);
 
     const handleOpenCustomerFullProfile = async (custRaw) => {
-        const targetId = custRaw?.id || custRaw?.Id;
-        if (!targetId) return;
+        const targetId = custRaw?.id || custRaw?.Id || custRaw?.custId || custRaw?.CustId;
+        if (!targetId) {
+            triggerToast("Customer ID nahi mili.", "error");
+            return;
+        }
 
         setIsLoadingCustomerFullProfile(true);
         try {
-            const res = await fetch(`/api/admin/admin/customer-full-profile/${targetId}`);
+            const res = await fetch(`/api/admin/admin/customer-full-profile/${encodeURIComponent(targetId)}`);
             if (res.ok) {
                 const data = await window.safeJsonParse(res);
                 setViewingCustomerFullProfile(data);
@@ -2311,6 +2828,10 @@ function App() {
         } finally {
             setIsLoadingCustomerFullProfile(false);
         }
+    };
+    const handleOpenCustomerProfileView = (item) => {
+        const rawObj = item?.raw || item || {};
+        setSelectedCustomerForProfile(rawObj);
     };
 
     const [editingBook, setEditingBook] = useState(null);
@@ -2566,6 +3087,7 @@ function App() {
             setSelectedMasterIds(allIds);
         } else {
             setSelectedMasterIds([]);
+            setSelectedCustomerForProfile(null);
         }
     };
 
@@ -3836,11 +4358,11 @@ function App() {
                             <button
                                 type="button"
                                 onClick={() => {
-                                    if (user.isLoggedIn && !isAdmin) changeNavState({ activeTab: 'user-plans' });
-                                    else scrollToHomeSection('plans');
+                                    scrollToHomeSection('plans');
                                 }}
-                                className={`transition cursor-pointer ${activeTab === 'user-plans' ? 'text-emeraldPrimary font-bold' : 'hover:text-emeraldPrimary'}`}>
-                                Plans & Pricing
+                                className="transition cursor-pointer hover:text-emeraldPrimary"
+                            >
+                                Plans &amp; Pricing
                             </button>
                             <button type="button" onClick={() => scrollToHomeSection('services')} className="hover:text-emeraldPrimary transition cursor-pointer">Services</button>
                             <button type="button" onClick={() => scrollToHomeSection('contact')} className="hover:text-emeraldPrimary transition cursor-pointer">Contact Us</button>
@@ -3931,12 +4453,27 @@ function App() {
                                                         className="w-full text-left px-4 py-2.5 hover:bg-emeraldLight text-slate-800 font-bold flex items-center gap-2 cursor-pointer">
                                                         <i className="fa-solid fa-user text-emeraldPrimary"></i> My Profile & Library
                                                     </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => { setProfileDropdown(false); changeNavState({ activeTab: 'user-plans' }); }}
-                                                        className="w-full text-left px-4 py-2.5 hover:bg-emeraldLight text-slate-800 font-bold flex items-center gap-2 border-b border-slate-100 cursor-pointer">
-                                                        <i className="fa-solid fa-crown text-goldAccent"></i> Subscription Plans
-                                                    </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setProfileDropdown(false);
+                                                                changeNavState({ activeTab: 'reader-profile', profileSection: 'subscription' });
+                                                                setTimeout(() => {
+                                                                    if (typeof window.openSubscriptionPlansFullScreen === 'function') {
+                                                                        window.openSubscriptionPlansFullScreen();
+                                                                    } else {
+                                                                        window.dispatchEvent(
+                                                                            new CustomEvent('bjain:open-profile-section', {
+                                                                                detail: { section: 'subscription', fullScreen: true }
+                                                                            })
+                                                                        );
+                                                                    }
+                                                                }, 0);
+                                                            }}
+                                                            className="w-full text-left px-4 py-2.5 hover:bg-emeraldLight text-slate-800 font-bold flex items-center gap-2 border-b border-slate-100 cursor-pointer"
+                                                        >
+                                                            <i className="fa-solid fa-crown text-goldAccent"></i> Subscription Plans
+                                                        </button>
                                                 </>
                                             )}
                                             {isAdmin && (
@@ -4345,10 +4882,6 @@ function App() {
                                         </div>
                                         <BulkLanguageGridContainer onSuccess={async (msg) => { triggerToast(msg); await fetchLanguagesMaster(); changeNavState({ languagePageMode: 'list' }); }} onCancel={() => changeNavState({ languagePageMode: 'list' })} />
                                     </div>
-                                ) : selectedMaster === 'authors' && authorPageMode === 'add-author-page' ? (
-                                    AddAuthorFormComp ? <AddAuthorFormComp onSuccess={(msg) => { triggerToast(msg); fetchAuthorsMaster(); window.history.back(); }} onCancel={() => window.history.back()} /> : null
-                                ) : selectedMaster === 'authors' && authorPageMode === 'edit-author-page' ? (
-                                    ExternalEditAuthorFormComp ? <ExternalEditAuthorFormComp editingAuthor={editingAuthor} onSuccess={(msg) => { triggerToast(msg); setEditingAuthor(null); fetchAuthorsMaster(); window.history.back(); }} onCancel={() => { setEditingAuthor(null); window.history.back(); }} /> : null
                                 ) : selectedMaster === 'authors' && authorPageMode === 'bulk-author-grid-page' ? (
                                     <div className="w-full bg-white p-4 sm:p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
                                         <div className="flex items-center gap-3 border-b pb-3">
@@ -4357,8 +4890,43 @@ function App() {
                                         </div>
                                         <BulkAuthorGridContainer onSuccess={async (msg) => { triggerToast(msg); await fetchAuthorsMaster(); changeNavState({ authorPageMode: 'list' }); }} onCancel={() => changeNavState({ authorPageMode: 'list' })} />
                                     </div>
-                                ) : (
-                                    /* RESPONSIVE DATA LIST (MOBILE CARDS + DESKTOP STICKY TABLE) */
+                                ) : selectedMaster === 'customers' && selectedCustomerForProfile ? (() => {
+                                    const ReaderProfileComp = window.EmbeddedReaderProfile;
+                                    return (
+                                        <div className="space-y-3">
+                                            <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-xl px-4 py-3">
+                                                <div className="text-xs sm:text-sm font-semibold text-slate-700">
+                                                    Admin View • Customer Profile:{' '}
+                                                    <span className="text-[#0b5d3b] font-bold">
+                                                        {selectedCustomerForProfile.custName || selectedCustomerForProfile.fullName || selectedCustomerForProfile.name || 'Customer'}
+                                                    </span>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSelectedCustomerForProfile(null)}
+                                                    className="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer">
+                                                    ← Back to Customers Table
+                                                </button>
+                                            </div>
+
+                                            {typeof ReaderProfileComp === 'function' && (
+                                                <ReaderProfileComp
+                                                    user={user}
+                                                    targetCustomer={selectedCustomerForProfile}
+                                                    onCloseAdminView={() => setSelectedCustomerForProfile(null)}
+                                                    triggerToast={triggerToast}
+                                                    onOpenBook={(bookObj) => {
+                                                        saveReadingProgressToBackend(bookObj, bookObj?.initialPage || 1);
+                                                        window.history.pushState({ modal: 'reader' }, '');
+                                                        setSelectedBookForDrm(bookObj);
+                                                    }}
+                                                    onGoHome={() => setSelectedCustomerForProfile(null)}
+                                                    onLogout={() => setSelectedCustomerForProfile(null)}
+                                                />
+                                            )}
+                                        </div>
+                                    );
+                                })() : (
                                     <div className="w-full bg-white p-4 sm:p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
                                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                                             <h3 className="text-sm sm:text-base font-black text-[#0B1325] capitalize flex items-center gap-2">
@@ -4373,7 +4941,12 @@ function App() {
                                         {/* MOBILE CARD VIEW */}
                                         <div className="grid grid-cols-1 gap-3 md:hidden">
                                             {paginatedData.map((item, idx) => (
-                                                <div key={idx} className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
+                                                <div
+                                                    key={idx}
+                                                    onClick={() => {
+                                                        if (selectedMaster === 'customers') handleOpenCustomerProfileView(item);
+                                                    }}
+                                                    className={`p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5 ${selectedMaster === 'customers' ? 'cursor-pointer hover:border-[#00A884]' : ''}`}>
                                                     <div className="flex items-start justify-between gap-2">
                                                         <div>
                                                             <span className="text-[10px] font-mono font-bold text-indigo-600 block truncate max-w-[200px]">{item.id}</span>
@@ -4382,21 +4955,23 @@ function App() {
                                                         <input
                                                             type="checkbox"
                                                             checked={selectedMasterIds.includes(item.id)}
+                                                            onClick={e => e.stopPropagation()}
                                                             onChange={() => handleSelectSingleMasterRow(item.id)}
                                                             className="w-4 h-4 accent-[#00A884]"
                                                         />
                                                     </div>
                                                     <p className="text-xs text-slate-600 line-clamp-2">{item.desc}</p>
-                                                    <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-end gap-3 text-xs font-bold">
+                                                    <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-end gap-3 text-xs font-bold" onClick={e => e.stopPropagation()}>
                                                         {selectedMaster === 'items' && item.raw && (
                                                             <>
-                                                                <button onClick={() => handleOpenPdfModal(item.raw)} className="text-purple-700"><i className="fa-solid fa-file-pdf text-red-600 mr-1"></i>PDF</button>
+                                                                <button type="button" onClick={() => handleOpenPdfModal(item.raw)} className="text-purple-700"><i className="fa-solid fa-file-pdf text-red-600 mr-1"></i>PDF</button>
                                                                 {!item.isPublished && (
-                                                                    <button onClick={() => handleApproveBook(item.raw, item.name)} className="text-emerald-700"><i className="fa-solid fa-check mr-1"></i>Approve</button>
+                                                                    <button type="button" onClick={() => handleApproveBook(item.raw, item.name)} className="text-emerald-700"><i className="fa-solid fa-check mr-1"></i>Approve</button>
                                                                 )}
                                                             </>
                                                         )}
                                                         <button
+                                                            type="button"
                                                             onClick={() => setDeleteConfirmModal({ show: true, id: item.id, ids: [], title: item.name, type: selectedMaster })}
                                                             className="text-red-600">
                                                             <i className="fa-solid fa-trash mr-1"></i>Delete
@@ -4416,20 +4991,20 @@ function App() {
                                                         </th>
                                                         <th className="p-3 whitespace-nowrap">Code / ID</th>
                                                         <th className="p-3 whitespace-nowrap">Name</th>
-                                                                                                                                {selectedMaster === 'messages' ? (
-                                                                                                                                    <>
-                                                                                                                                        <th className="p-3">Email Address</th>
-                                                                                                                                        <th className="p-3">Category</th>
-                                                                                                                                        <th className="p-3">Message</th>
-                                                                                                                                        <th className="p-3">Date</th>
-                                                                                                                                        <th className="p-3">Status</th>
-                                                                                                                                    </>
-                                                                                                                                ) : selectedMaster === 'customers' ? (
-                                                                                                                                    <>
-                                                                                                                                        <th className="p-3">Mobile</th>
-                                                                                                                                        <th className="p-3">Email</th>
-                                                                                                                                        <th className="p-3">State</th>
-                                                                                                                                    </>
+                                                        {selectedMaster === 'messages' ? (
+                                                            <>
+                                                                <th className="p-3">Email Address</th>
+                                                                <th className="p-3">Category</th>
+                                                                <th className="p-3">Message</th>
+                                                                <th className="p-3">Date</th>
+                                                                <th className="p-3">Status</th>
+                                                            </>
+                                                        ) : selectedMaster === 'customers' ? (
+                                                            <>
+                                                                <th className="p-3">Mobile</th>
+                                                                <th className="p-3">Email</th>
+                                                                <th className="p-3">State</th>
+                                                            </>
                                                         ) : selectedMaster === 'items' ? (
                                                             <>
                                                                 <th className="p-3">Category</th>
@@ -4459,7 +5034,7 @@ function App() {
                                                                     else if (selectedMaster === 'languages' && item.raw) handleOpenEditLanguagePage(item.raw);
                                                                     else if (selectedMaster === 'keywords' && item.raw) handleOpenEditKeyword(item.raw);
                                                                     else if (selectedMaster === 'authors' && item.raw) handleOpenEditAuthorPage(item.raw);
-                                                                    else if (selectedMaster === 'customers' && item.raw) handleOpenCustomerFullProfile(item.raw);
+                                                                    else if (selectedMaster === 'customers') handleOpenCustomerProfileView(item);
                                                                 }}
                                                                 className={`hover:bg-emerald-50/50 cursor-pointer transition ${isChecked ? 'bg-amber-50/60' : 'bg-white'}`}>
                                                                 <td className="p-3 text-center" onClick={e => e.stopPropagation()}>
@@ -4514,11 +5089,11 @@ function App() {
                                                                 <td className="p-3 text-right whitespace-nowrap sticky right-0 bg-white shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.08)] space-x-2" onClick={e => e.stopPropagation()}>
                                                                     {selectedMaster === 'items' && item.raw && (
                                                                         <>
-                                                                            <button onClick={() => handleOpenPdfModal(item.raw)} className="text-purple-600 hover:underline font-bold cursor-pointer">
+                                                                            <button type="button" onClick={() => handleOpenPdfModal(item.raw)} className="text-purple-600 hover:underline font-bold cursor-pointer">
                                                                                 <i className="fa-solid fa-file-pdf text-red-600 mr-1"></i>PDF
                                                                             </button>
                                                                             {!item.isPublished && (
-                                                                                <button onClick={() => handleApproveBook(item.raw, item.name)} className="text-emerald-600 hover:underline font-bold cursor-pointer">
+                                                                                <button type="button" onClick={() => handleApproveBook(item.raw, item.name)} className="text-emerald-600 hover:underline font-bold cursor-pointer">
                                                                                     <i className="fa-solid fa-check mr-1"></i>Approve
                                                                                 </button>
                                                                             )}
@@ -4581,16 +5156,22 @@ function App() {
 
                 {activeTab === 'reader-profile' && user.isLoggedIn && (
                     window.EmbeddedReaderProfile ? (
-                        <window.EmbeddedReaderProfile
+                        <EmbeddedReaderProfile
                             user={user}
                             forceProfileOnboarding={forceProfileOnboarding}
                             onOnboardingDone={() => setForceProfileOnboarding(false)}
                             triggerToast={triggerToast}
-                            onOpenBook={(bookObj) => {
-                                saveReadingProgressToBackend(bookObj, bookObj.initialPage || 1);
-                                window.history.pushState({ modal: 'reader' }, '');
-                                setSelectedBookForDrm(bookObj);
+                            onOpenBook={handleReadAccess}
+                            onOpenBookCheckout={(bk) => {
+                                if (typeof handleOpenSingleBookCheckoutWithSuggestion === 'function') {
+                                    handleOpenSingleBookCheckoutWithSuggestion(bk);
+                                } else {
+                                    setPendingBookForPlan(bk);
+                                    changeNavState({ activeTab: 'user-plans' });
+                                }
                             }}
+                            onGoHome={() => changeNavState({ activeTab: 'home' })}
+                            onLogout={handleLogout}
                         />
                     ) : <div className="p-6 text-center font-bold">Loading Reader Profile...</div>
                 )}

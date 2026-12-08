@@ -1,14 +1,22 @@
 ﻿(() => {
     const EmbeddedReaderProfile = ({
         user,
+        initialSection = 'overview',
         forceProfileOnboarding = false,
         onOnboardingDone,
         triggerToast,
         onOpenBook,
+        onOpenBookCheckout,
         onGoHome,
         onLogout
     }) => {
-        const [activeSection, setActiveSection] = React.useState('overview');
+        const resolveInitialSection = (sec) => {
+            const val = String(sec || 'overview').toLowerCase();
+            if (val === 'subscriptions' || val === 'plan' || val === 'plans') return 'subscription';
+            return val || 'overview';
+        };
+
+        const [activeSection, setActiveSection] = React.useState(() => resolveInitialSection(initialSection));
         const [isEditingProfile, setIsEditingProfile] = React.useState(false);
         const [savingProfile, setSavingProfile] = React.useState(false);
         const [previewTier, setPreviewTier] = React.useState('free');
@@ -19,10 +27,38 @@
         const [categoriesMap, setCategoriesMap] = React.useState({});
         const [freeBooks, setFreeBooks] = React.useState([]);
         const [activePlanInfo, setActivePlanInfo] = React.useState(null);
+        const [purchasedPlansList, setPurchasedPlansList] = React.useState([]);
         const [myShelfBooks, setMyShelfBooks] = React.useState([]);
         const [allPlans, setAllPlans] = React.useState([]);
+        const [selectedPlanFilterKey, setSelectedPlanFilterKey] = React.useState(null);
         const [subscribingPlanId, setSubscribingPlanId] = React.useState(null);
+        const [planTierFilter, setPlanTierFilter] = React.useState('all');
+        const [planBookSearch, setPlanBookSearch] = React.useState('');
+        const [expandedPlanCardId, setExpandedPlanCardId] = React.useState(null);
         const [checkingBookId, setCheckingBookId] = React.useState(null);
+
+        React.useEffect(() => {
+            if (initialSection) {
+                setActiveSection(resolveInitialSection(initialSection));
+            }
+        }, [initialSection]);
+
+        React.useEffect(() => {
+            const handleSectionEvent = (event) => {
+                const detail = event?.detail || {};
+                const nextSec = detail.section || detail.tab || detail.view || 'subscription';
+                setIsEditingProfile(false);
+                setMobileNavOpen(false);
+                setActiveSection(resolveInitialSection(nextSec));
+            };
+
+            window.addEventListener('bjain:open-profile-section', handleSectionEvent);
+            window.addEventListener('bjain:open-subscription-plans', handleSectionEvent);
+            return () => {
+                window.removeEventListener('bjain:open-profile-section', handleSectionEvent);
+                window.removeEventListener('bjain:open-subscription-plans', handleSectionEvent);
+            };
+        }, []);
 
         const userKey = (user?.email || user?.id || 'guest').toLowerCase();
         const doneFlagKey = `bjain_reader_profile_done_${userKey}`;
@@ -179,7 +215,6 @@
             return Number.isFinite(num) && num > 0 ? num : 50;
         };
 
-        // Home page catalog is the single source of truth for book prices
         const catalogPriceMap = React.useMemo(() => {
             const byKey = new Map();
             const byTitle = new Map();
@@ -216,6 +251,144 @@
 
             return { byKey, byTitle };
         }, [catalogBooks, journalItems]);
+
+        const catalogLookupMap = React.useMemo(() => {
+            const map = new Map();
+            const allPool = [
+                ...(Array.isArray(catalogBooks) ? catalogBooks : []),
+                ...(Array.isArray(journalItems) ? journalItems : []),
+                ...(Array.isArray(freeBooks) ? freeBooks : [])
+            ];
+
+            allPool.forEach((item) => {
+                if (!item || typeof item !== 'object') return;
+                const b = item.raw || item;
+                const keys = [
+                    b.id,
+                    b.Id,
+                    b.bookId,
+                    b.BookId,
+                    b.itemNo,
+                    b.ItemNo,
+                    item.id,
+                    item.Id,
+                    item.bookId,
+                    item.BookId
+                ]
+                    .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
+                    .map((v) => String(v).trim().toLowerCase());
+
+                keys.forEach((k) => map.set(k, b));
+
+                const tKey = normalizeTitleKey(
+                    b.itemName || b.ItemName || b.title || b.Title || b.name || b.Name
+                );
+                if (tKey && !map.has(`title:${tKey}`)) {
+                    map.set(`title:${tKey}`, b);
+                }
+            });
+
+            return map;
+        }, [catalogBooks, journalItems, freeBooks]);
+
+        const resolveBooksFromPlanRaw = React.useCallback((rawPlan) => {
+            if (!rawPlan || typeof rawPlan !== 'object') return [];
+            const rawDirect =
+                rawPlan.books ||
+                rawPlan.Books ||
+                rawPlan.includedBooks ||
+                rawPlan.IncludedBooks ||
+                rawPlan.planBooks ||
+                rawPlan.PlanBooks ||
+                [];
+
+            const rawIds =
+                rawPlan.bookIds ||
+                rawPlan.BookIds ||
+                rawPlan.selectedBookIds ||
+                rawPlan.SelectedBookIds ||
+                [];
+
+            const result = [];
+            const seen = new Set();
+
+            const pushEntry = (entry) => {
+                if (!entry) return;
+                const isObj = typeof entry === 'object';
+                const rawObj = isObj ? (entry.raw || entry) : null;
+
+                const idVal = isObj
+                    ? String(
+                        rawObj?.id ??
+                        rawObj?.Id ??
+                        rawObj?.bookId ??
+                        rawObj?.BookId ??
+                        rawObj?.itemNo ??
+                        rawObj?.ItemNo ??
+                        entry.id ??
+                        entry.Id ??
+                        ''
+                    ).trim()
+                    : String(entry).trim();
+
+                const idKey = idVal.toLowerCase();
+                const rawTitle = isObj
+                    ? (rawObj?.itemName || rawObj?.ItemName || rawObj?.title || rawObj?.Title || rawObj?.name || '')
+                    : String(entry);
+
+                const matched =
+                    (idKey && catalogLookupMap.get(idKey)) ||
+                    (rawTitle && catalogLookupMap.get(`title:${normalizeTitleKey(rawTitle)}`)) ||
+                    null;
+
+                const mergedBook = {
+                    ...(matched || {}),
+                    ...(rawObj || {}),
+                    id: idVal || matched?.id || matched?.Id || `book-${result.length + 1}`,
+                    bookId: idVal || matched?.bookId || matched?.id || `book-${result.length + 1}`,
+                    itemName:
+                        rawObj?.itemName ||
+                        rawObj?.ItemName ||
+                        rawObj?.title ||
+                        rawObj?.Title ||
+                        rawObj?.name ||
+                        matched?.itemName ||
+                        matched?.ItemName ||
+                        matched?.title ||
+                        rawTitle ||
+                        'Untitled Edition',
+                    authorName:
+                        rawObj?.authorName ||
+                        rawObj?.AuthorName ||
+                        rawObj?.author ||
+                        matched?.authorName ||
+                        matched?.AuthorName ||
+                        'B. Jain Publishers',
+                    image:
+                        rawObj?.image ||
+                        rawObj?.Image ||
+                        rawObj?.coverImage ||
+                        rawObj?.coverImagePath ||
+                        rawObj?.CoverImagePath ||
+                        matched?.image ||
+                        matched?.Image ||
+                        matched?.coverImage ||
+                        matched?.coverImagePath ||
+                        '/images/default-cover.png',
+                    price: extractNumericPrice(rawObj) ?? extractNumericPrice(matched) ?? 0
+                };
+
+                const dedupKey = idKey || `title:${normalizeTitleKey(mergedBook.itemName)}`;
+                if (!dedupKey || seen.has(dedupKey)) return;
+                seen.add(dedupKey);
+                result.push(mergedBook);
+            };
+
+            if (Array.isArray(rawDirect)) rawDirect.forEach(pushEntry);
+            if (Array.isArray(rawIds)) rawIds.forEach(pushEntry);
+
+            return result;
+        }, [catalogLookupMap]);
 
         const getBookPrice = (bk) => {
             if (!bk) return 0;
@@ -399,25 +572,198 @@
             };
         }, [activityStats, readingProgressMap]);
 
+        const planRowsWithBooks = React.useMemo(() => {
+            const rows = [];
+            const seenRowKeys = new Set();
+
+            const pushPlanRow = (pl, kind = 'purchased') => {
+                if (!pl || typeof pl !== 'object') return;
+                const pName = pl.planName || pl.PlanName || pl.name || pl.Name || '';
+                const pId = String(pl.id || pl.Id || pl.planId || pl.PlanId || '').trim();
+                const rowKey = `${pId.toLowerCase()}|${String(pName).trim().toLowerCase()}`;
+                if (!pName || seenRowKeys.has(rowKey)) return;
+                seenRowKeys.add(rowKey);
+
+                const resolvedBooks = resolveBooksFromPlanRaw(pl);
+                const fallbackBooks =
+                    resolvedBooks.length > 0
+                        ? resolvedBooks
+                        : (kind === 'free' && Array.isArray(freeBooks) && freeBooks.length > 0
+                            ? freeBooks
+                            : (Array.isArray(myShelfBooks) ? myShelfBooks : []));
+
+                const priceVal =
+                    pl.priceIncludingTax ??
+                    pl.PriceIncludingTax ??
+                    pl.price ??
+                    pl.amount ??
+                    (kind === 'free' ? 0 : null);
+
+                const expiryVal =
+                    pl.expiresAt ||
+                    pl.expiryDate ||
+                    pl.validTill ||
+                    pl.endDate ||
+                    pl.subscriptionEndDate ||
+                    null;
+
+                const daysVal =
+                    pl.durationDays ??
+                    pl.validityDays ??
+                    pl.validityInDays ??
+                    null;
+
+                const periodVal = pl.billingPeriod || pl.BillingPeriod || '';
+
+                let formattedExpiry = '';
+                if (expiryVal) {
+                    const dt = new Date(expiryVal);
+                    if (!Number.isNaN(dt.getTime())) {
+                        formattedExpiry = dt.toLocaleDateString('en-IN', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric'
+                        });
+                    }
+                }
+
+                rows.push({
+                    rowKey,
+                    id: pId || rowKey,
+                    planName: pName,
+                    kind,
+                    price: priceVal,
+                    validityText: formattedExpiry
+                        ? `${daysVal ? `${daysVal} Days • ` : ''}Valid till ${formattedExpiry}`
+                        : (daysVal ? `${daysVal} Days` : periodVal),
+                    status: pl.isActive === false ? 'Expired' : (kind === 'free' ? 'Free Plan' : 'Purchased / Active'),
+                    books: fallbackBooks,
+                    bookCount: fallbackBooks.length
+                });
+            };
+
+            const freePlanFromCatalog = (allPlans || []).find((p) => {
+                const nm = String(p.planName || p.PlanName || '').toLowerCase();
+                const pr = Number(p.priceIncludingTax ?? p.PriceIncludingTax ?? p.price ?? 0);
+                return nm.includes('free') || pr <= 0;
+            });
+
+            if (freePlanFromCatalog) {
+                pushPlanRow(freePlanFromCatalog, 'free');
+            } else {
+                pushPlanRow(
+                    {
+                        id: 'free-starter-plan',
+                        planName: 'Free Starter Plan',
+                        priceIncludingTax: 0,
+                        books: freeBooks
+                    },
+                    'free'
+                );
+            }
+
+            (purchasedPlansList || []).forEach((pl) => pushPlanRow(pl, 'purchased'));
+
+            return rows;
+        }, [allPlans, purchasedPlansList, freeBooks, myShelfBooks, resolveBooksFromPlanRaw]);
+
+        const selectedPlanRow = React.useMemo(() => {
+            if (!selectedPlanFilterKey) return null;
+            return planRowsWithBooks.find((r) => r.rowKey === selectedPlanFilterKey) || null;
+        }, [selectedPlanFilterKey, planRowsWithBooks]);
+
+        const displayedShelfBooks = React.useMemo(() => {
+            if (selectedPlanRow && Array.isArray(selectedPlanRow.books) && selectedPlanRow.books.length > 0) {
+                return selectedPlanRow.books;
+            }
+            return myShelfBooks;
+        }, [selectedPlanRow, myShelfBooks]);
+
         const unlockedBookIdSet = React.useMemo(() => {
             const set = new Set();
-            myShelfBooks.forEach((b) => {
-                const id = getBookId(b).toLowerCase();
-                if (id) set.add(id);
-            });
-            freeBooks.forEach((b) => {
-                const id = getBookId(b).toLowerCase();
-                if (id) set.add(id);
+            const addBookKeys = (b) => {
+                if (!b || typeof b !== 'object') return;
+                const keys = [b.id, b.Id, b.bookId, b.BookId, b.itemNo, b.ItemNo]
+                    .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
+                    .map((v) => String(v).trim().toLowerCase());
+                keys.forEach((k) => set.add(k));
+                const titleKey = normalizeTitleKey(b.itemName || b.ItemName || b.name || b.Name || b.title || b.Title);
+                if (titleKey) set.add(`title:${titleKey}`);
+            };
+
+            myShelfBooks.forEach(addBookKeys);
+            freeBooks.forEach(addBookKeys);
+            planRowsWithBooks.forEach((r) => {
+                (r.books || []).forEach(addBookKeys);
             });
             return set;
-        }, [myShelfBooks, freeBooks]);
+        }, [myShelfBooks, freeBooks, planRowsWithBooks]);
+
+        const handleSelectPlanRowToShelf = (planRow) => {
+            if (!planRow) return;
+            const isSame = selectedPlanFilterKey === planRow.rowKey;
+            if (isSame) {
+                setSelectedPlanFilterKey(null);
+                if (typeof triggerToast === 'function') {
+                    triggerToast('Showing all books in Your B. Jain Digital Shelf.');
+                }
+                return;
+            }
+
+            setSelectedPlanFilterKey(planRow.rowKey);
+            setActiveSection('overview');
+
+            if (Array.isArray(planRow.books) && planRow.books.length > 0) {
+                setMyShelfBooks((prev) => {
+                    const existingKeys = new Set();
+                    prev.forEach((item) => {
+                        const k = getBookId(item).toLowerCase();
+                        const tk = normalizeTitleKey(getBookTitle(item));
+                        if (k) existingKeys.add(k);
+                        if (tk) existingKeys.add(`t:${tk}`);
+                    });
+
+                    const additions = [];
+                    planRow.books.forEach((bk) => {
+                        const k = getBookId(bk).toLowerCase();
+                        const tk = normalizeTitleKey(getBookTitle(bk));
+                        if ((!k || !existingKeys.has(k)) && (!tk || !existingKeys.has(`t:${tk}`))) {
+                            if (k) existingKeys.add(k);
+                            if (tk) existingKeys.add(`t:${tk}`);
+                            additions.push({
+                                ...bk,
+                                sourcePlan: planRow.planName
+                            });
+                        }
+                    });
+
+                    return additions.length > 0 ? [...additions, ...prev] : prev;
+                });
+            }
+
+            if (typeof triggerToast === 'function') {
+                triggerToast(`${planRow.planName}: ${planRow.bookCount} book(s) loaded into Your B. Jain Digital Shelf.`);
+            }
+        };
 
         const isBookUnlocked = (bk) => {
             if (!bk) return false;
             if (isAdminUser) return true;
-            if (bk.isUnlocked === true || bk.unlocked === true || bk.hasAccess === true) return true;
-            const id = getBookId(bk).toLowerCase();
-            return id ? unlockedBookIdSet.has(id) : false;
+
+            const candidateIds = [bk.id, bk.Id, bk.bookId, bk.BookId, bk.itemNo, bk.ItemNo]
+                .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
+                .map((v) => String(v).trim().toLowerCase());
+
+            if (candidateIds.some((id) => unlockedBookIdSet.has(id))) {
+                return true;
+            }
+
+            const titleKey = normalizeTitleKey(getBookTitle(bk));
+            if (titleKey && unlockedBookIdSet.has(`title:${titleKey}`)) {
+                return true;
+            }
+
+            return false;
         };
 
         const isBookmarked = (bk) => {
@@ -551,6 +897,33 @@
             return false;
         };
 
+        const openLockedBookDetailsPage = (bk) => {
+            const id = getBookId(bk);
+            const bookPayload = {
+                ...bk,
+                id,
+                bookId: id,
+                title: getBookTitle(bk),
+                itemName: getBookTitle(bk),
+                authorName: getBookAuthor(bk),
+                image: getBookCover(bk),
+                coverImage: getBookCover(bk),
+                price: getBookPrice(bk)
+            };
+
+            if (typeof triggerToast === 'function') {
+                triggerToast("You don't have this book in your bundle and Subscription plane .", 'error');
+            }
+
+            if (typeof onOpenBookCheckout === 'function') {
+                onOpenBookCheckout(bookPayload);
+            } else if (typeof window.handleOpenSingleBookCheckoutWithSuggestion === 'function') {
+                window.handleOpenSingleBookCheckoutWithSuggestion(bookPayload);
+            } else {
+                setActiveSection('subscription');
+            }
+        };
+
         const handleReadBook = async (bk) => {
             const id = getBookId(bk);
             if (!id) return;
@@ -559,11 +932,8 @@
             try {
                 const allowed = await verifyItemAccess(bk);
                 if (!allowed) {
-                    if (user?.isLoggedIn && typeof triggerToast === 'function') {
-                        triggerToast(`"${getBookTitle(bk)}" is locked. Please purchase a plan or book to read.`, 'error');
-                    }
                     if (user?.isLoggedIn) {
-                        setActiveSection('subscription');
+                        openLockedBookDetailsPage(bk);
                     }
                     return;
                 }
@@ -592,14 +962,11 @@
         const handleBuyBookAction = async (bk) => {
             const allowed = await verifyItemAccess(bk);
             if (allowed) {
-                handleReadBook(bk);
+                await handleReadBook(bk);
                 return;
             }
             if (!user?.isLoggedIn) return;
-            if (typeof triggerToast === 'function') {
-                triggerToast(`Select a plan or checkout to unlock "${getBookTitle(bk)}" (₹${getBookPrice(bk)}).`);
-            }
-            setActiveSection('subscription');
+            openLockedBookDetailsPage(bk);
         };
 
         const loadStoreCatalogAndJournals = React.useCallback(async (isMountedRef = { current: true }) => {
@@ -684,82 +1051,132 @@
                     }
                 }
 
-                if (memRes && memRes.ok) {
-                    const memData = await memRes.json().catch(() => null);
-                    if (!isMountedRef.current || !memData) return;
+                const memData = memRes && memRes.ok ? await memRes.json().catch(() => null) : null;
+                if (!isMountedRef.current) return;
 
-                    const collectedBooks = [];
-                    const seenIds = new Set();
+                const collectedPlans = [];
+                const seenPlanKeys = new Set();
 
-                    (memData?.plans || []).forEach((pl) => {
-                        if (pl.isActive === false) return;
-                        (pl.books || []).forEach((bk) => {
-                            const bKey = getBookId(bk).toLowerCase();
-                            if (bKey && !seenIds.has(bKey)) {
-                                seenIds.add(bKey);
-                                collectedBooks.push({
-                                    ...bk,
-                                    isUnlocked: true,
-                                    hasAccess: true,
-                                    sourcePlan: pl.planName || 'Active Plan'
-                                });
-                            }
-                        });
-                    });
+                const pushPlanEntry = (rawPlan, fallbackStatus = 'Active Plan') => {
+                    if (!rawPlan || typeof rawPlan !== 'object') return;
+                    const pName =
+                        rawPlan.planName ||
+                        rawPlan.PlanName ||
+                        rawPlan.name ||
+                        rawPlan.Name ||
+                        '';
+                    const pId = String(rawPlan.id || rawPlan.Id || rawPlan.planId || rawPlan.PlanId || '').trim();
+                    const key = `${pId.toLowerCase()}|${String(pName).trim().toLowerCase()}`;
+                    if (!pName || seenPlanKeys.has(key)) return;
+                    seenPlanKeys.add(key);
 
-                    (memData?.bundles || []).forEach((bnd) => {
-                        (bnd.books || []).forEach((bk) => {
-                            const bKey = getBookId(bk).toLowerCase();
-                            if (bKey && !seenIds.has(bKey)) {
-                                seenIds.add(bKey);
-                                collectedBooks.push({
-                                    ...bk,
-                                    isUnlocked: true,
-                                    hasAccess: true,
-                                    sourcePlan: bnd.bundleName || 'Bundle'
-                                });
-                            }
-                        });
-                    });
+                    const priceVal =
+                        rawPlan.priceIncludingTax ??
+                        rawPlan.PriceIncludingTax ??
+                        rawPlan.price ??
+                        rawPlan.amount ??
+                        null;
 
-                    if (collectedBooks.length === 0) {
-                        const allPlansRes = await fetch('/api/plan/get-all', { headers }).catch(() => null);
-                        if (allPlansRes && allPlansRes.ok) {
-                            const allPlansData = await allPlansRes.json().catch(() => null);
-                            if (isMountedRef.current && Array.isArray(allPlansData)) {
-                                setAllPlans(allPlansData);
-                            }
-                            const activeName = (subData?.planName || 'Free Starter Plan').toLowerCase();
-                            const matchedPlanObj = (Array.isArray(allPlansData) ? allPlansData : []).find((p) => {
-                                const pn = String(p.planName || p.PlanName || '').toLowerCase();
-                                const price = Number(p.priceIncludingTax ?? p.PriceIncludingTax ?? -1);
-                                return (activeName && pn.includes(activeName)) || price === 0 || pn.includes('free starter');
-                            });
+                    const expiryVal =
+                        rawPlan.expiresAt ||
+                        rawPlan.expiryDate ||
+                        rawPlan.validTill ||
+                        rawPlan.endDate ||
+                        rawPlan.subscriptionEndDate ||
+                        null;
 
-                            const fallbackBooks = matchedPlanObj?.includedBooks || matchedPlanObj?.IncludedBooks || [];
-                            fallbackBooks.forEach((bk, i) => {
-                                const rawId = String(bk.bookId || bk.id || bk.itemName || i).trim();
-                                const bKey = rawId.toLowerCase();
-                                if (bKey && !seenIds.has(bKey)) {
-                                    seenIds.add(bKey);
-                                    collectedBooks.push({
-                                        id: rawId,
-                                        bookId: rawId,
-                                        itemName: bk.itemName || bk.ItemName || 'Book',
-                                        authorName: bk.authorName || bk.AuthorName || 'Dr. Gita Singh',
-                                        coverImage: bk.coverImage || bk.CoverImage || '/images/default-cover.png',
-                                        isUnlocked: true,
-                                        hasAccess: true,
-                                        sourcePlan: matchedPlanObj?.planName || 'Free Starter Plan'
-                                    });
-                                }
+                    const daysVal =
+                        rawPlan.durationDays ??
+                        rawPlan.validityDays ??
+                        rawPlan.validityInDays ??
+                        null;
+
+                    const periodVal =
+                        rawPlan.billingPeriod ||
+                        rawPlan.BillingPeriod ||
+                        '';
+
+                    let formattedExpiry = '';
+                    if (expiryVal) {
+                        const dt = new Date(expiryVal);
+                        if (!Number.isNaN(dt.getTime())) {
+                            formattedExpiry = dt.toLocaleDateString('en-IN', {
+                                day: '2-digit',
+                                month: 'short',
+                                year: 'numeric'
                             });
                         }
                     }
 
-                    if (isMountedRef.current) {
-                        setMyShelfBooks(collectedBooks);
-                    }
+                    collectedPlans.push({
+                        ...rawPlan,
+                        id: pId || key,
+                        planName: pName,
+                        price: priceVal,
+                        validityText: formattedExpiry
+                            ? `${daysVal ? `${daysVal} Days • ` : ''}Valid till ${formattedExpiry}`
+                            : (daysVal ? `${daysVal} Days` : periodVal),
+                        status: rawPlan.isActive === false ? 'Expired' : fallbackStatus
+                    });
+                };
+
+                if (memData) {
+                    (memData?.plans || []).forEach((pl) => pushPlanEntry(pl, 'Purchased / Active'));
+                    (memData?.subscriptions || memData?.userPlans || []).forEach((pl) => pushPlanEntry(pl, 'Purchased / Active'));
+                }
+
+                if (subData?.hasActivePlan && subData?.planName) {
+                    pushPlanEntry(
+                        {
+                            ...subData,
+                            id: subData.planId || subData.id,
+                            planName: subData.planName,
+                            priceIncludingTax: subData.priceIncludingTax ?? subData.price,
+                            durationDays: subData.durationDays ?? subData.validityDays ?? subData.validityInDays,
+                            billingPeriod: subData.billingPeriod,
+                            expiresAt: subData.expiresAt || subData.expiryDate || subData.validTill || subData.endDate
+                        },
+                        'Active Plan'
+                    );
+                }
+
+                setPurchasedPlansList(collectedPlans);
+
+                if (memData) {
+                    const collectedBooks = [];
+                    const seenIds = new Set();
+
+                    const addCollected = (bk, sourceLabel) => {
+                        const rawId = getBookId(bk);
+                        const bKey = rawId.toLowerCase();
+                        const titleKey = normalizeTitleKey(getBookTitle(bk));
+                        if ((!bKey || seenIds.has(bKey)) && (!titleKey || seenIds.has(`t:${titleKey}`))) {
+                            return;
+                        }
+                        if (bKey) seenIds.add(bKey);
+                        if (titleKey) seenIds.add(`t:${titleKey}`);
+                        collectedBooks.push({
+                            ...bk,
+                            id: rawId || bk.id || bk.bookId,
+                            bookId: rawId || bk.bookId || bk.id,
+                            sourcePlan: sourceLabel
+                        });
+                    };
+
+                    (memData?.plans || []).forEach((pl) => {
+                        if (pl.isActive === false) return;
+                        (pl.books || []).forEach((bk) => addCollected(bk, pl.planName || 'Active Plan'));
+                    });
+
+                    (memData?.bundles || []).forEach((bnd) => {
+                        (bnd.books || []).forEach((bk) => addCollected(bk, bnd.bundleName || 'Bundle'));
+                    });
+
+                    (memData?.purchasedBooks || memData?.books || memData?.singleBooks || []).forEach((bk) => {
+                        addCollected(bk, 'Purchased Edition');
+                    });
+
+                    setMyShelfBooks(collectedBooks);
                 }
             } catch (err) {
                 console.error('Membership load error:', err);
@@ -1073,8 +1490,8 @@
                                     type="button"
                                     onClick={() => toggleBookmark(bk)}
                                     className={`px-2 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${bookmarked
-                                            ? 'bg-[#0b5d3b] text-white border-[#0b5d3b]'
-                                            : 'bg-white/95 text-slate-800 border-slate-300 hover:bg-slate-100'
+                                        ? 'bg-[#0b5d3b] text-white border-[#0b5d3b]'
+                                        : 'bg-white/95 text-slate-800 border-slate-300 hover:bg-slate-100'
                                         }`}
                                 >
                                     {bookmarked ? '★ Saved' : '☆ Bookmark'}
@@ -1095,8 +1512,8 @@
                                 <span className="px-2 py-0.5 rounded bg-emerald-50 text-[#0b5d3b]">{pages} Pages</span>
                                 <span
                                     className={`px-2 py-0.5 rounded ${unlocked
-                                            ? 'bg-emerald-100 text-[#0b5d3b]'
-                                            : 'bg-amber-100 text-amber-800'
+                                        ? 'bg-emerald-100 text-[#0b5d3b]'
+                                        : 'bg-amber-100 text-amber-800'
                                         }`}
                                 >
                                     {unlocked ? 'Unlocked' : 'Locked'}
@@ -1148,8 +1565,8 @@
                                 disabled={isChecking}
                                 onClick={() => handleReadBook(bk)}
                                 className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-50 cursor-pointer ${unlocked
-                                        ? 'bg-slate-900 hover:bg-slate-800 text-white'
-                                        : 'bg-amber-100 hover:bg-amber-200 text-amber-900'
+                                    ? 'bg-slate-900 hover:bg-slate-800 text-white'
+                                    : 'bg-amber-100 hover:bg-amber-200 text-amber-900'
                                     }`}
                             >
                                 {isChecking ? 'Checking...' : (unlocked ? (showProgress ? 'Continue' : 'Read') : '🔒 Read')}
@@ -1230,9 +1647,370 @@
             </div>
         );
 
+        const renderSubscriptionFullScreenView = () => {
+            const formatPlanCurrency = (val) => {
+                const num = Number(val);
+                if (!Number.isFinite(num) || num <= 0) return '₹0';
+                return `₹${num.toLocaleString('en-IN')}`;
+            };
+
+            const normalizedPlanCards = (Array.isArray(allPlans) ? allPlans : []).map((pl, idx) => {
+                const pId = String(pl.id || pl.Id || `plan-${idx}`);
+                const pName = pl.planName || pl.PlanName || `Plan ${idx + 1}`;
+                const pPrice = Number(
+                    pl.priceIncludingTax ??
+                    pl.PriceIncludingTax ??
+                    pl.price ??
+                    pl.Price ??
+                    0
+                );
+                const pDays = Number(
+                    pl.durationDays ??
+                    pl.validityDays ??
+                    pl.validityInDays ??
+                    365
+                );
+                const pPeriod = pl.billingPeriod || pl.BillingPeriod || '';
+                const validityBadge =
+                    pPeriod ||
+                    (pDays >= 1000
+                        ? `${pDays} DAYS VALIDITY • 3 YEARS`
+                        : pDays >= 700
+                            ? `${pDays} DAYS VALIDITY • 2 YEARS`
+                            : `${pDays} DAYS VALIDITY • YEARLY`);
+
+                const isFreeTier =
+                    pPrice <= 0 || String(pName).toLowerCase().includes('free');
+
+                const resolvedBooks = resolveBooksFromPlanRaw(pl).map((bk, bIdx) => ({
+                    id: getBookId(bk) || `${pId}-bk-${bIdx}`,
+                    title: getBookTitle(bk),
+                    author: getBookAuthor(bk),
+                    cover: getBookCover(bk),
+                    price: getBookPrice(bk)
+                }));
+
+                const totalIncluded = Number(
+                    pl.includedBooksCount ?? resolvedBooks.length
+                );
+                const basicLimit = Number(
+                    pl.basicBooksLimit ??
+                    pl.BasicBooksLimit ??
+                    Math.max(0, totalIncluded - (pl.royaltyBooksLimit ?? 0))
+                );
+                const royaltyLimit = Number(
+                    pl.royaltyBooksLimit ??
+                    pl.RoyaltyBooksLimit ??
+                    resolvedBooks.filter((b) => b.price >= 2000).length
+                );
+
+                const isCurrent = Boolean(
+                    activePlanInfo?.planName &&
+                    pName.toLowerCase() === String(activePlanInfo.planName).toLowerCase()
+                );
+                const isPopular =
+                    Boolean(pl.isPopular) || String(pName).toLowerCase() === 'basic';
+
+                return {
+                    raw: pl,
+                    id: pId,
+                    planName: pName,
+                    price: pPrice,
+                    isFreeTier,
+                    validityBadge,
+                    description:
+                        pl.description ||
+                        pl.Description ||
+                        (isFreeTier
+                            ? 'Complimentary starter plan with selected free books.'
+                            : 'Digital library access plan with curated editions.'),
+                    totalIncluded,
+                    basicLimit,
+                    royaltyLimit,
+                    books: resolvedBooks,
+                    isCurrent,
+                    isPopular
+                };
+            });
+
+            const queryText = planBookSearch.trim().toLowerCase();
+            const visiblePlans = normalizedPlanCards
+                .filter((p) => {
+                    if (planTierFilter === 'free') return p.isFreeTier;
+                    if (planTierFilter === 'paid') return !p.isFreeTier;
+                    return true;
+                })
+                .map((p) => {
+                    if (!queryText) return { ...p, filteredBooks: p.books };
+                    const matches = p.books.filter(
+                        (b) =>
+                            b.title.toLowerCase().includes(queryText) ||
+                            b.author.toLowerCase().includes(queryText)
+                    );
+                    return { ...p, filteredBooks: matches };
+                })
+                .filter((p) => {
+                    if (!queryText) return true;
+                    return (
+                        p.planName.toLowerCase().includes(queryText) ||
+                        p.description.toLowerCase().includes(queryText) ||
+                        p.filteredBooks.length > 0
+                    );
+                });
+
+            return (
+                <div className="w-full max-w-none min-h-screen bg-slate-50 px-3 sm:px-6 lg:px-10 py-5 sm:py-7 space-y-6">
+                    <div className="w-full rounded-2xl bg-gradient-to-r from-[#072138] via-[#0a2f47] to-[#0b5d3b] text-white p-5 sm:p-7 lg:p-8 shadow-md">
+                        <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+                            <div className="space-y-2">
+                                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-400 text-slate-950 text-[10px] sm:text-xs font-extrabold tracking-wider uppercase">
+                                    <span>STEP 1 OF 2</span>
+                                    <span>•</span>
+                                    <span>UNLOCK READING ACCESS</span>
+                                </div>
+                                <h2 className="text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight flex items-center gap-2.5">
+                                    <span className="text-amber-300">👑</span>
+                                    <span>Choose Your Subscription Plan</span>
+                                </h2>
+                                <p className="text-xs sm:text-sm text-slate-200 max-w-4xl">
+                                    Free plan auto-assigned on login/register (if eligible); select any paid plan below to purchase &amp; unlock.
+                                </p>
+                            </div>
+
+                            <div className="flex items-center gap-3 flex-wrap shrink-0">
+                                <div className="rounded-xl bg-white/10 border border-white/15 px-4 py-2.5 text-xs">
+                                    <div className="text-emerald-200 font-semibold text-[10px] uppercase tracking-wide">
+                                        Current Plan Timing
+                                    </div>
+                                    <div className="font-bold text-white mt-0.5">
+                                        {getPlanTimingSummary.timingText}
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveSection('overview')}
+                                    className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white text-xs font-semibold transition cursor-pointer"
+                                >
+                                    ← Back to Profile
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="w-full bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                        <div className="flex items-center gap-2 flex-wrap">
+                            {[
+                                { key: 'all', label: `All Plans (${normalizedPlanCards.length})` },
+                                { key: 'free', label: 'Free Starter' },
+                                { key: 'paid', label: 'Paid Plans' }
+                            ].map((tab) => (
+                                <button
+                                    key={tab.key}
+                                    type="button"
+                                    onClick={() => setPlanTierFilter(tab.key)}
+                                    className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition cursor-pointer ${planTierFilter === tab.key
+                                            ? 'bg-[#0b5d3b] text-white'
+                                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                                        }`}
+                                >
+                                    {tab.label}
+                                </button>
+                            ))}
+                        </div>
+
+                        <input
+                            type="text"
+                            value={planBookSearch}
+                            onChange={(e) => setPlanBookSearch(e.target.value)}
+                            placeholder="Search book or author in plans..."
+                            className="w-full sm:w-80 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:border-[#0b5d3b]"
+                        />
+                    </div>
+
+                    {visiblePlans.length > 0 ? (
+                        <div className="w-full grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-6 items-stretch">
+                            {visiblePlans.map((pl) => {
+                                const isExpanded = expandedPlanCardId === pl.id;
+                                const booksToShow = isExpanded
+                                    ? pl.filteredBooks
+                                    : pl.filteredBooks.slice(0, 5);
+
+                                return (
+                                    <div
+                                        key={pl.id}
+                                        className={`rounded-2xl bg-white border p-5 sm:p-6 flex flex-col justify-between gap-5 transition ${pl.isPopular
+                                                ? 'border-[#0b5d3b] ring-2 ring-[#0b5d3b]/15 shadow-md'
+                                                : 'border-slate-200 hover:border-emerald-300 shadow-sm'
+                                            }`}
+                                    >
+                                        <div className="space-y-4">
+                                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                    <span className="px-2.5 py-1 rounded-md bg-indigo-50 text-indigo-700 text-[10px] font-bold uppercase tracking-wide">
+                                                        {pl.validityBadge}
+                                                    </span>
+                                                    {pl.isFreeTier && (
+                                                        <span className="px-2.5 py-1 rounded-md bg-emerald-100 text-[#0b5d3b] text-[10px] font-extrabold uppercase">
+                                                            FREE STARTER
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                {pl.isCurrent && (
+                                                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-[#0b5d3b] text-[10px] font-bold">
+                                                        Active
+                                                    </span>
+                                                )}
+                                            </div>
+
+                                            <div>
+                                                <h3 className="text-lg sm:text-xl font-extrabold text-slate-900">
+                                                    {pl.planName}
+                                                </h3>
+                                                <p className="text-xs text-slate-500 mt-1">
+                                                    {pl.description}
+                                                </p>
+                                            </div>
+
+                                            <div className="flex items-baseline gap-2">
+                                                <span className="text-2xl sm:text-3xl font-black text-slate-950">
+                                                    {pl.isFreeTier ? 'FREE (₹0)' : formatPlanCurrency(pl.price)}
+                                                </span>
+                                                {!pl.isFreeTier && (
+                                                    <span className="text-xs text-slate-500">Incl. Tax</span>
+                                                )}
+                                            </div>
+
+                                            <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-1.5 text-xs">
+                                                <div className="flex items-center justify-between">
+                                                    <span className="text-slate-600">Included Books:</span>
+                                                    <span className="font-bold text-indigo-700">{pl.totalIncluded} Books</span>
+                                                </div>
+                                                <div className="flex items-center justify-between">
+                                                    <span className="text-slate-600">Basic Books Limit:</span>
+                                                    <span className="font-bold text-[#0b5d3b]">{pl.basicLimit} Books</span>
+                                                </div>
+                                                <div className="flex items-center justify-between">
+                                                    <span className="text-slate-600">Royalty Books Limit:</span>
+                                                    <span className="font-bold text-indigo-700">{pl.royaltyLimit} Books</span>
+                                                </div>
+                                            </div>
+
+                                            <div className="space-y-2">
+                                                <div className="flex items-center justify-between text-xs">
+                                                    <span className="font-bold text-slate-800">
+                                                        Included Books ({pl.filteredBooks.length}):
+                                                    </span>
+                                                    <span className="font-semibold text-[#0b5d3b]">
+                                                        In This Plan
+                                                    </span>
+                                                </div>
+
+                                                {booksToShow.length > 0 ? (
+                                                    <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                                                        {booksToShow.map((bk) => (
+                                                            <div
+                                                                key={bk.id}
+                                                                className="flex items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2"
+                                                            >
+                                                                <div className="flex items-center gap-2.5 min-w-0">
+                                                                    <img
+                                                                        src={bk.cover}
+                                                                        alt={bk.title}
+                                                                        onError={(e) => {
+                                                                            e.currentTarget.src = '/images/default-cover.png';
+                                                                        }}
+                                                                        className="w-8 h-11 object-cover rounded border border-slate-200 shrink-0"
+                                                                    />
+                                                                    <div className="min-w-0">
+                                                                        <div
+                                                                            className="text-xs font-bold text-slate-900 truncate"
+                                                                            title={bk.title}
+                                                                        >
+                                                                            {bk.title}
+                                                                        </div>
+                                                                        <div className="text-[11px] text-slate-500 truncate">
+                                                                            by {bk.author}
+                                                                        </div>
+                                                                    </div>
+                                                                </div>
+                                                                <span className="text-xs font-extrabold text-slate-900 shrink-0">
+                                                                    {formatPlanCurrency(bk.price)}
+                                                                </span>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                ) : (
+                                                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-center text-xs text-slate-400">
+                                                        No books found for this filter.
+                                                    </div>
+                                                )}
+
+                                                {pl.filteredBooks.length > 5 && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            setExpandedPlanCardId(isExpanded ? null : pl.id)
+                                                        }
+                                                        className="w-full text-center text-xs font-bold text-[#0b5d3b] hover:underline pt-1 cursor-pointer"
+                                                    >
+                                                        {isExpanded
+                                                            ? 'Show Less'
+                                                            : `Show All ${pl.filteredBooks.length} Books`}
+                                                    </button>
+                                                )}
+                                            </div>
+
+                                            <div className="pt-2 border-t border-slate-100 flex items-center gap-2">
+                                                <span className="w-5 h-5 rounded-full bg-emerald-100 text-[#0b5d3b] flex items-center justify-center text-xs font-bold shrink-0">
+                                                    ✓
+                                                </span>
+                                                <div>
+                                                    <div className="text-xs font-bold text-slate-900">
+                                                        Standard E-Book Reading Mode
+                                                    </div>
+                                                    <div className="text-[10px] text-slate-500">
+                                                        Included
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            disabled={subscribingPlanId === pl.id}
+                                            onClick={() => handleSubscribePlan(pl.raw)}
+                                            className={`w-full py-3 px-4 rounded-xl text-xs sm:text-sm font-extrabold text-white shadow transition flex items-center justify-center gap-1.5 disabled:opacity-60 cursor-pointer ${pl.isCurrent
+                                                    ? 'bg-emerald-700 hover:bg-emerald-800'
+                                                    : 'bg-[#dc2626] hover:bg-[#b91c1c]'
+                                                }`}
+                                        >
+                                            <span>⚡</span>
+                                            <span>
+                                                {subscribingPlanId === pl.id
+                                                    ? 'Activating...'
+                                                    : pl.isCurrent
+                                                        ? 'Active Plan'
+                                                        : pl.isFreeTier
+                                                            ? 'Activate Free Plan'
+                                                            : `Subscribe Now • ${formatPlanCurrency(pl.price)}`}
+                                            </span>
+                                        </button>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    ) : (
+                        <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-8 text-sm text-slate-500 text-center">
+                            No subscription plans available right now.
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
         if (isEditingProfile) {
             return (
-                <div className="w-full min-h-[calc(100vh-140px)] bg-slate-50 px-4 sm:px-8 lg:px-12 py-6">
+                <div className="w-full min-h-[calc(100vh-120px)] bg-slate-50 px-3 sm:px-6 lg:px-10 py-5">
                     <div className="w-full max-w-none bg-white rounded-2xl border border-slate-200 overflow-hidden">
                         <div className="bg-[#0b5d3b] text-white px-6 sm:px-10 py-6 flex flex-wrap items-center justify-between gap-4">
                             <div>
@@ -1362,8 +2140,8 @@
                                                 type="button"
                                                 onClick={() => toggleInterest(item)}
                                                 className={`px-4 py-1.5 rounded-lg text-sm border transition cursor-pointer ${active
-                                                        ? 'bg-[#0b5d3b] text-white border-[#0b5d3b]'
-                                                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                                                    ? 'bg-[#0b5d3b] text-white border-[#0b5d3b]'
+                                                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
                                                     }`}
                                             >
                                                 {item}
@@ -1396,9 +2174,13 @@
             );
         }
 
+        if (activeSection === 'subscription') {
+            return renderSubscriptionFullScreenView();
+        }
+
         return (
-            <div className="w-full min-h-[calc(100vh-140px)] bg-slate-50 px-3 sm:px-6 lg:px-10 py-4 sm:py-6">
-                <div className="w-full max-w-none bg-white rounded-2xl border border-slate-200 overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[640px]">
+            <div className="w-full max-w-none min-h-[calc(100vh-110px)] bg-slate-50 px-3 sm:px-5 lg:px-8 py-4 sm:py-6">
+                <div className="w-full max-w-none bg-white rounded-2xl border border-slate-200 overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[680px]">
                     <div className="lg:hidden flex items-center justify-between px-4 py-3 bg-[#f3f7f5] border-b border-slate-200">
                         <span className="text-xs font-bold tracking-wider uppercase text-[#0b5d3b]">
                             Digital Library Menu
@@ -1414,7 +2196,7 @@
 
                     <aside
                         className={`${mobileNavOpen ? 'block' : 'hidden'
-                            } lg:flex lg:col-span-3 xl:col-span-2 bg-[#f3f7f5] border-r border-slate-200 p-4 flex-col justify-between lg:sticky lg:top-0 lg:self-start lg:min-h-[640px]`}
+                            } lg:flex lg:col-span-3 xl:col-span-2 bg-[#f3f7f5] border-r border-slate-200 p-4 flex-col justify-between lg:sticky lg:top-0 lg:self-start lg:min-h-[680px]`}
                     >
                         <div className="space-y-5">
                             <div>
@@ -1429,8 +2211,8 @@
                                         type="button"
                                         onClick={() => selectNavSection('overview')}
                                         className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium flex items-center gap-2.5 cursor-pointer ${activeSection === 'overview'
-                                                ? 'bg-[#e3efe8] text-[#0b5d3b] font-semibold'
-                                                : 'text-slate-700 hover:bg-white/70'
+                                            ? 'bg-[#e3efe8] text-[#0b5d3b] font-semibold'
+                                            : 'text-slate-700 hover:bg-white/70'
                                             }`}
                                     >
                                         <span>⌂</span>
@@ -1440,8 +2222,8 @@
                                         type="button"
                                         onClick={() => selectNavSection('continue-reading')}
                                         className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium flex items-center gap-2.5 cursor-pointer ${activeSection === 'continue-reading'
-                                                ? 'bg-[#e3efe8] text-[#0b5d3b] font-semibold'
-                                                : 'text-slate-700 hover:bg-white/70'
+                                            ? 'bg-[#e3efe8] text-[#0b5d3b] font-semibold'
+                                            : 'text-slate-700 hover:bg-white/70'
                                             }`}
                                     >
                                         <span>📖</span>
@@ -1451,8 +2233,8 @@
                                         type="button"
                                         onClick={() => selectNavSection('bookmarks')}
                                         className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium flex items-center justify-between cursor-pointer ${activeSection === 'bookmarks'
-                                                ? 'bg-[#e3efe8] text-[#0b5d3b] font-semibold'
-                                                : 'text-slate-700 hover:bg-white/70'
+                                            ? 'bg-[#e3efe8] text-[#0b5d3b] font-semibold'
+                                            : 'text-slate-700 hover:bg-white/70'
                                             }`}
                                     >
                                         <span className="flex items-center gap-2.5">
@@ -1465,8 +2247,8 @@
                                         type="button"
                                         onClick={() => selectNavSection('journals')}
                                         className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium flex items-center justify-between cursor-pointer ${activeSection === 'journals'
-                                                ? 'bg-[#e3efe8] text-[#0b5d3b] font-semibold'
-                                                : 'text-slate-700 hover:bg-white/70'
+                                            ? 'bg-[#e3efe8] text-[#0b5d3b] font-semibold'
+                                            : 'text-slate-700 hover:bg-white/70'
                                             }`}
                                     >
                                         <span className="flex items-center gap-2.5">
@@ -1507,10 +2289,7 @@
                                     <button
                                         type="button"
                                         onClick={() => selectNavSection('subscription')}
-                                        className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium flex items-center gap-2.5 cursor-pointer ${activeSection === 'subscription'
-                                                ? 'bg-[#e3efe8] text-[#0b5d3b] font-semibold'
-                                                : 'text-slate-700 hover:bg-white/70'
-                                            }`}
+                                        className="w-full text-left px-3 py-2 rounded-lg text-sm font-medium text-slate-700 hover:bg-white/70 flex items-center gap-2.5 cursor-pointer"
                                     >
                                         <span>💳</span>
                                         <span>Subscription Plan</span>
@@ -1519,8 +2298,8 @@
                                         type="button"
                                         onClick={() => selectNavSection('profile-details')}
                                         className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium flex items-center gap-2.5 cursor-pointer ${activeSection === 'profile-details'
-                                                ? 'bg-[#e3efe8] text-[#0b5d3b] font-semibold'
-                                                : 'text-slate-700 hover:bg-white/70'
+                                            ? 'bg-[#e3efe8] text-[#0b5d3b] font-semibold'
+                                            : 'text-slate-700 hover:bg-white/70'
                                             }`}
                                     >
                                         <span>🪪</span>
@@ -1564,8 +2343,8 @@
                                     type="button"
                                     onClick={() => setPreviewTier('paid')}
                                     className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${previewTier === 'paid'
-                                            ? 'bg-[#0b5d3b] text-white'
-                                            : 'bg-white text-slate-700 border border-slate-300'
+                                        ? 'bg-[#0b5d3b] text-white'
+                                        : 'bg-white text-slate-700 border border-slate-300'
                                         }`}
                                 >
                                     Paid ₹1,999
@@ -1574,17 +2353,17 @@
                                     type="button"
                                     onClick={() => setPreviewTier('free')}
                                     className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${previewTier === 'free'
-                                            ? 'bg-[#0b5d3b] text-white'
-                                            : 'bg-white text-slate-700 border border-slate-300'
+                                        ? 'bg-[#0b5d3b] text-white'
+                                        : 'bg-white text-slate-700 border border-slate-300'
                                         }`}
                                 >
-                                    Unlocked ({myShelfBooks.length || freeBooks.length || 2} Books)
+                                    Unlocked ({myShelfBooks.length || freeBooks.length || 0} Books)
                                 </button>
                             </div>
                         </div>
                     </aside>
 
-                    <main className="lg:col-span-9 xl:col-span-10 p-4 sm:p-6 lg:p-8 space-y-6">
+                    <main className="lg:col-span-9 xl:col-span-10 w-full max-w-none p-4 sm:p-6 lg:p-8 space-y-6">
                         <div className="flex flex-wrap items-center justify-between gap-4">
                             <div>
                                 <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-slate-900">
@@ -1770,76 +2549,6 @@
                             </div>
                         )}
 
-                        {activeSection === 'subscription' && (
-                            <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 space-y-4">
-                                <div>
-                                    <h2 className="text-lg font-bold text-slate-900">Subscription Plans & Timing</h2>
-                                    <p className="text-xs text-slate-500">
-                                        Current Plan Timing: <strong className="text-[#0b5d3b]">{getPlanTimingSummary.timingText}</strong>
-                                    </p>
-                                </div>
-
-                                {allPlans.length > 0 ? (
-                                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                                        {allPlans.map((pl, idx) => {
-                                            const pId = pl.id || pl.Id || idx;
-                                            const pName = pl.planName || pl.PlanName || 'Plan';
-                                            const pPrice = Number(pl.priceIncludingTax ?? pl.PriceIncludingTax ?? 0);
-                                            const pPeriod = pl.billingPeriod || pl.BillingPeriod || 'Monthly';
-                                            const pDays = pl.durationDays ?? pl.validityDays ?? pl.validityInDays ?? null;
-                                            const pDesc = pl.description || pl.Description || 'Digital library access plan.';
-                                            const pBooks = pl.includedBooks || pl.IncludedBooks || [];
-                                            const isCurrent = activePlanInfo?.planName &&
-                                                pName.toLowerCase() === String(activePlanInfo.planName).toLowerCase();
-
-                                            return (
-                                                <div
-                                                    key={pId}
-                                                    className="border border-slate-200 rounded-xl p-5 bg-slate-50/50 flex flex-col justify-between gap-4"
-                                                >
-                                                    <div className="space-y-2">
-                                                        <div className="flex items-center justify-between gap-2">
-                                                            <span className="text-sm font-bold text-slate-900">{pName}</span>
-                                                            {isCurrent && (
-                                                                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-emerald-100 text-[#0b5d3b]">
-                                                                    Active
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                        <div className="text-xl font-bold text-[#0b5d3b]">
-                                                            {pPrice <= 0 ? 'Free (₹0)' : `₹${pPrice}`}
-                                                            <span className="text-xs font-normal text-slate-500">
-                                                                {' '}• {pDays ? `${pDays} Days` : pPeriod}
-                                                            </span>
-                                                        </div>
-                                                        <p className="text-xs text-slate-600">{pDesc}</p>
-                                                        <div className="text-[11px] font-medium text-slate-700">
-                                                            Includes {pBooks.length} book{pBooks.length === 1 ? '' : 's'}
-                                                        </div>
-                                                    </div>
-
-                                                    <button
-                                                        type="button"
-                                                        disabled={subscribingPlanId === String(pId)}
-                                                        onClick={() => handleSubscribePlan(pl)}
-                                                        className="w-full py-2 px-4 rounded-lg bg-[#0b5d3b] hover:bg-[#094a2f] text-white text-xs font-semibold disabled:opacity-60 cursor-pointer"
-                                                    >
-                                                        {subscribingPlanId === String(pId)
-                                                            ? 'Activating...'
-                                                            : (isCurrent ? 'Active Plan' : (pPrice <= 0 ? 'Activate Free Plan' : 'Subscribe / Purchase'))}
-                                                    </button>
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
-                                ) : (
-                                    <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-8 text-sm text-slate-500">
-                                        No subscription plans available right now.
-                                    </div>
-                                )}
-                            </div>
-                        )}
-
                         {activeSection === 'overview' && (
                             <div className="space-y-6">
                                 <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
@@ -1855,19 +2564,37 @@
                                             </button>
                                         </div>
 
-                                        <div className="bg-white border border-slate-200 rounded-xl p-5">
-                                            <div className="flex items-center justify-between mb-3">
-                                                <div className="text-sm font-bold text-slate-900">Your B. Jain Digital Shelf</div>
-                                                {myShelfBooks.length > 0 && (
-                                                    <span className="text-xs font-semibold text-[#0b5d3b]">
-                                                        {myShelfBooks.length} Book{myShelfBooks.length > 1 ? 's' : ''} Unlocked
-                                                    </span>
-                                                )}
+                                        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <div>
+                                                    <div className="text-sm font-bold text-slate-900">Your B. Jain Digital Shelf</div>
+                                                    {selectedPlanRow && (
+                                                        <div className="text-[11px] font-semibold text-[#0b5d3b] mt-0.5">
+                                                            Showing books from &ldquo;{selectedPlanRow.planName}&rdquo; ({selectedPlanRow.bookCount} Books)
+                                                        </div>
+                                                    )}
+                                                </div>
+                                                <div className="flex items-center gap-2">
+                                                    {selectedPlanRow && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setSelectedPlanFilterKey(null)}
+                                                            className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                                                        >
+                                                            Show All Shelf ({myShelfBooks.length})
+                                                        </button>
+                                                    )}
+                                                    {displayedShelfBooks.length > 0 && (
+                                                        <span className="text-xs font-semibold text-[#0b5d3b]">
+                                                            {displayedShelfBooks.length} Book{displayedShelfBooks.length > 1 ? 's' : ''} Unlocked
+                                                        </span>
+                                                    )}
+                                                </div>
                                             </div>
 
-                                            {myShelfBooks.length > 0 ? (
+                                            {displayedShelfBooks.length > 0 ? (
                                                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                                                    {myShelfBooks.map((bk, idx) =>
+                                                    {displayedShelfBooks.map((bk, idx) =>
                                                         renderHomeStyleBookCard(bk, idx)
                                                     )}
                                                 </div>
@@ -1909,6 +2636,91 @@
                                                 <p className="text-xs text-slate-500">No bookmarks saved yet.</p>
                                             )}
                                         </div>
+
+                                        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <div>
+                                                    <h3 className="text-sm font-bold text-slate-900">Free &amp; Purchased Plans</h3>
+                                                    <p className="text-[11px] text-slate-500">Click a plan row to view its books in Digital Shelf</p>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setActiveSection('subscription')}
+                                                    className="text-xs font-semibold text-[#0b5d3b] hover:underline cursor-pointer"
+                                                >
+                                                    Manage ({planRowsWithBooks.length})
+                                                </button>
+                                            </div>
+
+                                            <div className="space-y-2">
+                                                {planRowsWithBooks.map((pl, pIdx) => {
+                                                    const isSelectedRow = selectedPlanFilterKey === pl.rowKey;
+                                                    return (
+                                                        <div
+                                                            key={pl.id || pIdx}
+                                                            role="button"
+                                                            tabIndex={0}
+                                                            onClick={() => handleSelectPlanRowToShelf(pl)}
+                                                            onKeyDown={(e) => {
+                                                                if (e.key === 'Enter' || e.key === ' ') {
+                                                                    e.preventDefault();
+                                                                    handleSelectPlanRowToShelf(pl);
+                                                                }
+                                                            }}
+                                                            className={`rounded-xl border p-3 transition cursor-pointer ${isSelectedRow
+                                                                ? 'border-[#0b5d3b] bg-emerald-50 ring-1 ring-[#0b5d3b]'
+                                                                : 'border-emerald-200/80 bg-emerald-50/40 hover:bg-emerald-50/80'
+                                                                }`}
+                                                        >
+                                                            <div className="flex items-start justify-between gap-2">
+                                                                <div className="min-w-0">
+                                                                    <div className="text-xs font-bold text-slate-900 truncate">
+                                                                        {pl.planName}
+                                                                    </div>
+                                                                    <div className="text-[11px] font-semibold text-[#0b5d3b] mt-0.5">
+                                                                        {pl.bookCount} Book{pl.bookCount === 1 ? '' : 's'} included • Click to load in Shelf
+                                                                    </div>
+                                                                    {pl.validityText && (
+                                                                        <div className="text-[10px] text-slate-600 mt-0.5">
+                                                                            {pl.validityText}
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                                <div className="text-right shrink-0">
+                                                                    {pl.price !== null && pl.price !== undefined && (
+                                                                        <div className="text-xs font-bold text-[#0b5d3b]">
+                                                                            {Number(pl.price) <= 0 ? 'FREE' : `₹${Number(pl.price)}`}
+                                                                        </div>
+                                                                    )}
+                                                                    <span className="inline-block text-[10px] font-semibold text-slate-600 mt-0.5">
+                                                                        {isSelectedRow ? 'Active in Shelf' : pl.status}
+                                                                    </span>
+                                                                </div>
+                                                            </div>
+
+                                                            {pl.books.length > 0 && (
+                                                                <div className="mt-2 pt-2 border-t border-emerald-200/70 flex flex-wrap gap-1">
+                                                                    {pl.books.slice(0, 4).map((bk, bIdx) => (
+                                                                        <span
+                                                                            key={getBookId(bk) || bIdx}
+                                                                            className="text-[10px] bg-white border border-slate-200 text-slate-700 px-2 py-0.5 rounded truncate max-w-[140px]"
+                                                                            title={getBookTitle(bk)}
+                                                                        >
+                                                                            {getBookTitle(bk)}
+                                                                        </span>
+                                                                    ))}
+                                                                    {pl.books.length > 4 && (
+                                                                        <span className="text-[10px] font-semibold text-[#0b5d3b] px-1.5 py-0.5">
+                                                                            +{pl.books.length - 4} more
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
 
@@ -1920,7 +2732,7 @@
                                             </div>
                                             <h3 className="text-base font-bold text-slate-900">Catalog Publications</h3>
                                             <p className="text-xs text-slate-500">
-                                                Unlocked books open directly in Reader; locked books show Buy & lock until purchased.
+                                                Unlocked books open directly in Reader; locked books show Buy &amp; lock until purchased.
                                             </p>
                                         </div>
                                         <span className="text-xs font-semibold text-slate-600">

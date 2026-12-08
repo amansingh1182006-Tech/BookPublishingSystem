@@ -1,5 +1,6 @@
 ﻿function UserPlansPage({ user, pendingBook, triggerToast, onCompleteAccess }) {
     const [plans, setPlans] = React.useState([]);
+    const [catalogBooks, setCatalogBooks] = React.useState([]);
     const [loading, setLoading] = React.useState(true);
     const [purchasingId, setPurchasingId] = React.useState(null);
     const [step, setStep] = React.useState('plans');
@@ -22,12 +23,153 @@
         return token ? { Authorization: `Bearer ${token}` } : {};
     };
 
+    const extractIdKey = (entry) => {
+        if (!entry) return '';
+        if (typeof entry === 'string' || typeof entry === 'number') {
+            return String(entry).trim().toLowerCase();
+        }
+        const raw = entry.raw || entry;
+        const val =
+            raw.id ??
+            raw.Id ??
+            raw.bookId ??
+            raw.BookId ??
+            raw.itemNo ??
+            raw.ItemNo ??
+            entry.id ??
+            entry.Id ??
+            entry.bookId ??
+            entry.BookId;
+        return val ? String(val).trim().toLowerCase() : '';
+    };
+
+    const resolvePlanBooks = React.useCallback((plan, booksPool = []) => {
+        const directList =
+            plan?.includedBooks ||
+            plan?.IncludedBooks ||
+            plan?.books ||
+            plan?.Books ||
+            plan?.planBooks ||
+            plan?.PlanBooks ||
+            [];
+
+        const idList =
+            plan?.bookIds ||
+            plan?.BookIds ||
+            plan?.selectedBookIds ||
+            plan?.SelectedBookIds ||
+            [];
+
+        const poolMap = new Map();
+        (booksPool || []).forEach((item) => {
+            const b = item?.raw || item;
+            const keys = [
+                extractIdKey(item),
+                b?.id,
+                b?.Id,
+                b?.bookId,
+                b?.BookId,
+                b?.itemNo,
+                b?.ItemNo
+            ]
+                .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
+                .map((v) => String(v).trim().toLowerCase());
+            keys.forEach((k) => poolMap.set(k, b));
+        });
+
+        const resolved = [];
+        const seen = new Set();
+
+        const appendEntry = (entry) => {
+            if (!entry) return;
+            const isObj = typeof entry === 'object';
+            const raw = isObj ? (entry.raw || entry) : null;
+            const idKey = extractIdKey(entry);
+            const matched = idKey ? poolMap.get(idKey) : null;
+
+            const bookItem = {
+                ...(matched || {}),
+                ...(raw || {}),
+                id: (raw?.id ?? raw?.Id ?? matched?.id ?? matched?.Id ?? idKey) || '',
+                title:
+                    raw?.itemName ||
+                    raw?.ItemName ||
+                    raw?.title ||
+                    raw?.Title ||
+                    raw?.name ||
+                    matched?.itemName ||
+                    matched?.ItemName ||
+                    matched?.title ||
+                    (typeof entry === 'string' ? entry : 'Untitled Book'),
+                author:
+                    raw?.authorName ||
+                    raw?.AuthorName ||
+                    raw?.author ||
+                    matched?.authorName ||
+                    matched?.AuthorName ||
+                    'B. Jain Author',
+                cover:
+                    raw?.coverImage ||
+                    raw?.CoverImage ||
+                    raw?.image ||
+                    raw?.Image ||
+                    raw?.coverImagePath ||
+                    raw?.CoverImagePath ||
+                    matched?.coverImage ||
+                    matched?.CoverImage ||
+                    matched?.image ||
+                    matched?.Image ||
+                    matched?.coverImagePath ||
+                    '/images/default-cover.png',
+                price:
+                    raw?.price ??
+                    raw?.Price ??
+                    matched?.price ??
+                    matched?.Price ??
+                    0,
+                isRoyalty: Boolean(raw?.isRoyalty ?? raw?.IsRoyalty ?? matched?.isRoyalty ?? matched?.IsRoyalty)
+            };
+
+            const dedupKey = String(bookItem.id || bookItem.title).trim().toLowerCase();
+            if (!dedupKey || seen.has(dedupKey)) return;
+            seen.add(dedupKey);
+            resolved.push(bookItem);
+        };
+
+        if (Array.isArray(directList)) directList.forEach(appendEntry);
+        if (Array.isArray(idList)) idList.forEach(appendEntry);
+
+        return resolved;
+    }, []);
+
     React.useEffect(() => {
-        fetch('/api/plan/get-all')
-            .then(res => res.ok ? res.json() : [])
-            .then(data => {
-                const activePlans = (data || []).filter(p => (p.isActive ?? p.IsActive) !== false);
+        Promise.all([
+            fetch('/api/plan/get-all').then(res => res.ok ? res.json() : []).catch(() => []),
+            fetch('/api/reader/catalog/all-books', { headers: getAuthHeaders() })
+                .then(res => res.ok ? res.json() : [])
+                .catch(() => []),
+            fetch('/api/journal/all', { headers: getAuthHeaders() })
+                .then(res => res.ok ? res.json() : [])
+                .catch(() => [])
+        ])
+            .then(([plansData, booksData, journalsData]) => {
+                const activePlans = (plansData || []).filter(p => (p.isActive ?? p.IsActive) !== false);
                 setPlans(activePlans);
+
+                const mappedJournals = (Array.isArray(journalsData) ? journalsData : [])
+                    .filter(j => j && j.isActive !== false)
+                    .map(j => ({
+                        id: j.id,
+                        itemName: j.name ? `[Journal] ${j.name}` : 'Untitled Journal',
+                        authorName: j.publisherName || 'B. Jain Publishers',
+                        image: j.coverImagePath || '/images/default-cover.png',
+                        price: j.price || 0
+                    }));
+
+                setCatalogBooks([
+                    ...(Array.isArray(booksData) ? booksData : []),
+                    ...mappedJournals
+                ]);
             })
             .catch(err => console.error("Error loading plans:", err))
             .finally(() => setLoading(false));
@@ -283,7 +425,7 @@
                         const pDays = plan.validityInDays || plan.ValidityInDays || 30;
                         const basicLimit = plan.basicBookLimit ?? plan.BasicBookLimit ?? 0;
                         const royaltyLimit = plan.royaltyBookLimit ?? plan.RoyaltyBookLimit ?? 0;
-                        const includedBooks = plan.includedBooks || plan.IncludedBooks || [];
+                        const planBooks = resolvePlanBooks(plan, catalogBooks);
                         const pFeatures = plan.features || plan.Features || [];
 
                         return (
@@ -312,7 +454,7 @@
                                     <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2 text-xs">
                                         <div className="flex justify-between font-bold text-slate-700">
                                             <span>Included Books:</span>
-                                            <span className="text-blue-700">{includedBooks.length} Books</span>
+                                            <span className="text-blue-700">{planBooks.length} Books</span>
                                         </div>
                                         <div className="flex justify-between font-bold text-slate-700">
                                             <span>Basic Books Limit:</span>
@@ -324,8 +466,45 @@
                                         </div>
                                     </div>
 
+                                    {planBooks.length > 0 && (
+                                        <div className="space-y-2 text-xs border-t pt-3">
+                                            <div className="flex items-center justify-between font-bold text-slate-700">
+                                                <span>Included Books ({planBooks.length}):</span>
+                                                <span className="text-[10px] text-[#0b5d3b] font-extrabold">In This Plan</span>
+                                            </div>
+                                            <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                                                {planBooks.map((bk, bIdx) => (
+                                                    <div
+                                                        key={bk.id || bIdx}
+                                                        className="flex items-center justify-between gap-2 p-2 rounded-lg border border-slate-200 bg-slate-50/80"
+                                                    >
+                                                        <div className="flex items-center gap-2 min-w-0">
+                                                            <img
+                                                                src={bk.cover}
+                                                                alt={bk.title}
+                                                                onError={(e) => { e.currentTarget.src = '/images/default-cover.png'; }}
+                                                                className="w-8 h-11 object-cover rounded border border-slate-200 bg-white shrink-0"
+                                                            />
+                                                            <div className="min-w-0">
+                                                                <div className="font-bold text-slate-900 text-[11px] truncate" title={bk.title}>
+                                                                    {bk.title}
+                                                                </div>
+                                                                <div className="text-[10px] text-slate-500 truncate">
+                                                                    by {bk.author}
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                        <span className="text-[11px] font-bold text-slate-800 shrink-0">
+                                                            ₹{Number(bk.price) || 0}
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+
                                     {pFeatures.length > 0 && (
-                                        <div className="space-y-2 text-xs pt-1">
+                                        <div className="space-y-2 text-xs pt-1 border-t">
                                             {pFeatures.map((f, idx) => (
                                                 <div key={idx} className="flex items-start gap-2 text-slate-700">
                                                     <i className="fa-solid fa-circle-check text-emerald-500 mt-0.5"></i>

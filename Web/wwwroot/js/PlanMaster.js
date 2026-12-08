@@ -71,6 +71,111 @@
         }
     };
 
+    const resolvePlanIncludedBooks = (plan, catalogPool = []) => {
+        const rawIncluded =
+            plan?.includedBooks ||
+            plan?.IncludedBooks ||
+            plan?.books ||
+            plan?.Books ||
+            plan?.planBooks ||
+            plan?.PlanBooks ||
+            [];
+
+        const rawIds =
+            plan?.bookIds ||
+            plan?.BookIds ||
+            plan?.selectedBookIds ||
+            plan?.SelectedBookIds ||
+            [];
+
+        const poolMap = new Map();
+        (catalogPool || []).forEach((item) => {
+            const b = item?.raw || item;
+            const keys = [
+                extractBookId(item),
+                b?.id,
+                b?.Id,
+                b?.bookId,
+                b?.BookId,
+                b?.itemNo,
+                b?.ItemNo
+            ]
+                .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
+                .map((v) => String(v).trim().toLowerCase());
+            keys.forEach((k) => poolMap.set(k, b));
+        });
+
+        const mergedList = [];
+        const seen = new Set();
+
+        const pushBook = (entry) => {
+            if (!entry) return;
+            const isObj = typeof entry === 'object';
+            const rawObj = isObj ? (entry.raw || entry) : null;
+            const idKey = isObj ? extractBookId(entry) : String(entry).trim().toLowerCase();
+            const matched = idKey ? poolMap.get(idKey) : null;
+
+            const finalObj = {
+                ...(matched || {}),
+                ...(rawObj || {}),
+                id: (rawObj?.id ?? rawObj?.Id ?? matched?.id ?? matched?.Id ?? idKey) || '',
+                itemName:
+                    rawObj?.itemName ||
+                    rawObj?.ItemName ||
+                    rawObj?.title ||
+                    rawObj?.Title ||
+                    rawObj?.name ||
+                    matched?.itemName ||
+                    matched?.ItemName ||
+                    matched?.title ||
+                    'Untitled Book',
+                authorName:
+                    rawObj?.authorName ||
+                    rawObj?.AuthorName ||
+                    rawObj?.author ||
+                    matched?.authorName ||
+                    matched?.AuthorName ||
+                    'B. Jain Author',
+                coverImage:
+                    rawObj?.coverImage ||
+                    rawObj?.CoverImage ||
+                    rawObj?.image ||
+                    rawObj?.Image ||
+                    rawObj?.coverImagePath ||
+                    rawObj?.CoverImagePath ||
+                    matched?.coverImage ||
+                    matched?.CoverImage ||
+                    matched?.image ||
+                    matched?.Image ||
+                    matched?.coverImagePath ||
+                    '/images/default-cover.png',
+                price:
+                    rawObj?.price ??
+                    rawObj?.Price ??
+                    matched?.price ??
+                    matched?.Price ??
+                    0,
+                isRoyalty:
+                    Boolean(rawObj?.isRoyalty ?? rawObj?.IsRoyalty ?? matched?.isRoyalty ?? matched?.IsRoyalty) ||
+                    Boolean(idKey && royaltyRulesMap[idKey]?.isRoyalty)
+            };
+
+            const dedupKey = String(finalObj.id || finalObj.itemName).trim().toLowerCase();
+            if (!dedupKey || seen.has(dedupKey)) return;
+            seen.add(dedupKey);
+            mergedList.push(finalObj);
+        };
+
+        if (Array.isArray(rawIncluded)) {
+            rawIncluded.forEach(pushBook);
+        }
+        if (Array.isArray(rawIds)) {
+            rawIds.forEach(pushBook);
+        }
+
+        return mergedList;
+    };
+
     const fetchPlans = async () => {
         setLoading(true);
         try {
@@ -874,7 +979,7 @@
                         const pPrice = plan.priceIncludingTax ?? plan.PriceIncludingTax ?? 0;
                         const pAutoFree = Boolean(plan.isAutoAssignedDefault ?? plan.IsAutoAssignedDefault ?? false) && pPrice <= 0;
                         const pFeatures = plan.features || plan.Features || [];
-                        const includedBooks = plan.includedBooks || plan.IncludedBooks || [];
+                        const includedBooks = resolvePlanIncludedBooks(plan, availableBooks);
                         const mappedCount = includedBooks.length || (plan.bookIds || plan.BookIds || []).length;
                         const isPopular = pName.toLowerCase().includes('advance') || pName.toLowerCase().includes('gold') || pName.toLowerCase().includes('vip');
 
@@ -938,11 +1043,11 @@
                                             <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
                                                 {includedBooks.map((bk, idx) => {
                                                     const bkId = extractBookId(bk);
-                                                    const isRoyalty = (bk.isRoyalty ?? bk.IsRoyalty) || (royaltyRulesMap[bkId]?.isRoyalty);
-                                                    const cover = bk.coverImage || bk.CoverImage || '/images/default-cover.png';
-                                                    const title = bk.itemName || bk.ItemName || 'Book';
-                                                    const author = bk.authorName || bk.AuthorName || 'B. Jain Author';
-                                                    const price = bk.price ?? bk.Price ?? 0;
+                                                    const isRoyalty = Boolean(bk.isRoyalty) || Boolean(royaltyRulesMap[bkId]?.isRoyalty);
+                                                    const cover = bk.coverImage || '/images/default-cover.png';
+                                                    const title = bk.itemName || 'Book';
+                                                    const author = bk.authorName || 'B. Jain Author';
+                                                    const price = bk.price ?? 0;
 
                                                     return (
                                                         <div key={bkId || idx} className="flex items-center justify-between gap-2.5 p-2 rounded-lg border border-slate-200 bg-slate-50/70 hover:bg-white transition">
@@ -950,6 +1055,7 @@
                                                                 <img
                                                                     src={cover}
                                                                     alt={title}
+                                                                    onError={(e) => { e.currentTarget.src = '/images/default-cover.png'; }}
                                                                     className="w-9 h-12 object-cover rounded border border-slate-300 shrink-0 shadow-xs"
                                                                 />
                                                                 <div className="min-w-0">
