@@ -35,6 +35,10 @@ namespace Application.Interfaces
          DbSet<VendorRoyaltyTransaction> VendorRoyaltyTransactions { get; set; }
          DbSet<Journal> Journals { get; set; }
          DbSet<ContactMessage> ContactMessages { get; set; }
+        
+         DbSet<SavedPaymentMethod> SavedPaymentMethods { get; set; }
+         DbSet<SubscriptionOrderIntent> SubscriptionOrderIntents { get; set; }
+        DbSet<SubscriptionPaymentTransaction> SubscriptionPaymentTransactions { get; set; }
 
         Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
     }

@@ -3095,6 +3095,7 @@ function App() {
     const [custAddressInput, setCustAddressInput] = useState('');
 
     const [selectedBookForDrm, setSelectedBookForDrm] = useState(null);
+    const [selectedCheckoutPlan, setSelectedCheckoutPlan] = useState(null);
     const [pendingBookForPlan, setPendingBookForPlan] = useState(null);
     const [hasEverPurchasedPlan, setHasEverPurchasedPlan] = useState(false);
 
@@ -5494,6 +5495,11 @@ function App() {
                             user={user}
                             pendingBook={pendingBookForPlan}
                             triggerToast={triggerToast}
+                            onOpenCheckout={(planObj) => {
+                                setSelectedCheckoutPlan(planObj || null);
+                                changeNavState({ activeTab: 'subscription-checkout' });
+                            }}
+                            onOpenSubscriptionManagement={() => changeNavState({ activeTab: 'subscription-management' })}
                             onCompleteAccess={(bookToOpen) => {
                                 setHasEverPurchasedPlan(true);
                                 setPendingBookForPlan(null);
@@ -5505,6 +5511,60 @@ function App() {
                             }}
                         />
                     ) : <div className="p-6 text-center font-bold">Loading Plans Component...</div>
+                )}
+
+                {activeTab === 'subscription-checkout' && (
+                    typeof window.SubscriptionCheckoutPage === 'function' ? (
+                        <window.SubscriptionCheckoutPage
+                            user={user}
+                            selectedPlanInput={selectedCheckoutPlan}
+                            triggerToast={triggerToast}
+                            onBackToStore={() => changeNavState({ activeTab: 'store' })}
+                            onOpenManageSubscription={() => changeNavState({ activeTab: 'subscription-management' })}
+                            onSubscriptionActivated={() => {
+                                setHasEverPurchasedPlan(true);
+                                const bookToOpen = pendingBookForPlan;
+                                setPendingBookForPlan(null);
+                                if (bookToOpen) {
+                                    saveReadingProgressToBackend(bookToOpen, 1);
+                                    setSelectedBookForDrm(bookToOpen);
+                                    changeNavState({ activeTab: 'store' });
+                                }
+                            }}
+                        />
+                    ) : <div className="p-6 text-center font-bold">Loading Checkout...</div>
+                )}
+                {activeTab === 'subscription-checkout' && (
+                    typeof window.SubscriptionCheckoutPage === 'function' ? (
+                        <window.SubscriptionCheckoutPage
+                            user={user}
+                            selectedPlanInput={selectedCheckoutPlan}
+                            triggerToast={triggerToast}
+                            onBackToStore={() => changeNavState({ activeTab: 'store' })}
+                            onOpenManageSubscription={() => changeNavState({ activeTab: 'subscription-management' })}
+                            onSubscriptionActivated={() => {
+                                setHasEverPurchasedPlan(true);
+                                const bookToOpen = pendingBookForPlan;
+                                setPendingBookForPlan(null);
+                                if (bookToOpen) {
+                                    saveReadingProgressToBackend(bookToOpen, 1);
+                                    setSelectedBookForDrm(bookToOpen);
+                                    changeNavState({ activeTab: 'store' });
+                                }
+                            }}
+                        />
+                    ) : <div className="p-6 text-center font-bold">Loading Checkout...</div>
+                )}
+
+                {activeTab === 'subscription-management' && (
+                    typeof window.SubscriptionManagementPage === 'function' ? (
+                        <window.SubscriptionManagementPage
+                            user={user}
+                            triggerToast={triggerToast}
+                            onChangeOrUpgradePlan={() => changeNavState({ activeTab: 'subscription-checkout' })}
+                            onBackToStore={() => changeNavState({ activeTab: 'store' })}
+                        />
+                    ) : <div className="p-6 text-center font-bold">Loading Subscription Management...</div>
                 )}
                 {activeTab === 'auth' && (
                     window.AuthPortalPage ? (

@@ -10,6 +10,8 @@
         onGoHome,
         onLogout
     }) => {
+        const [checkoutPlan, setCheckoutPlan] = React.useState(null);
+        const [showSubMgmt, setShowSubMgmt] = React.useState(false);
         const resolveInitialSection = (sec) => {
             const val = String(sec || 'overview').toLowerCase();
             if (val === 'subscriptions' || val === 'plan' || val === 'plans') return 'subscription';
@@ -1646,8 +1648,53 @@
                 </div>
             </div>
         );
+        const getPurchasedPlanSet = (userObj = {}, extraPlans = []) => {
+            const set = new Set();
+            const addPlanRef = (p) => {
+                if (!p) return;
+                const raw = p.raw || p;
+                const id = String(raw.id || raw.planId || raw.PlanId || p.id || p.planId || '').trim().toLowerCase();
+                const name = String(raw.planName || raw.PlanName || p.planName || p.name || '').trim().toLowerCase();
+                if (id) set.add(id);
+                if (name) set.add(name);
+            };
 
+            try {
+                const userKey = (userObj?.email || 'guest').toLowerCase();
+                const rawHist = localStorage.getItem(`bjain_subscription_history_${userKey}`);
+                const rawActive = localStorage.getItem(`bjain_active_subscription_${userKey}`);
+                if (rawActive) {
+                    const act = JSON.parse(rawActive);
+                    if (!act.paymentStatus || act.paymentStatus === 'SUCCESS') addPlanRef(act);
+                }
+                if (rawHist) {
+                    const hist = JSON.parse(rawHist) || [];
+                    hist.forEach((item) => {
+                        if (!item.paymentStatus || item.paymentStatus === 'SUCCESS') addPlanRef(item);
+                    });
+                }
+            } catch (_) { }
+
+            if (Array.isArray(extraPlans)) {
+                extraPlans.forEach(addPlanRef);
+            }
+            return set;
+        };
+
+        const isPlanPurchased = (plan, purchasedSet) => {
+            if (!plan || !purchasedSet) return false;
+            const raw = plan.raw || plan;
+            const id = String(raw.id || raw.planId || raw.PlanId || plan.id || '').trim().toLowerCase();
+            const name = String(raw.planName || raw.PlanName || plan.planName || plan.name || '').trim().toLowerCase();
+            return Boolean((id && purchasedSet.has(id)) || (name && purchasedSet.has(name)));
+        };
         const renderSubscriptionFullScreenView = () => {
+            const extraOwnedPlans = [
+                ...(Array.isArray(purchasedPlansList) ? purchasedPlansList : []),
+                ...(Array.isArray(planRowsWithBooks) ? planRowsWithBooks : []),
+                ...(activePlanInfo?.hasActivePlan && activePlanInfo?.planName ? [activePlanInfo] : [])
+            ];
+            const purchasedSet = getPurchasedPlanSet(user, extraOwnedPlans);
             const formatPlanCurrency = (val) => {
                 const num = Number(val);
                 if (!Number.isFinite(num) || num <= 0) return '₹0';
@@ -1655,6 +1702,7 @@
             };
 
             const normalizedPlanCards = (Array.isArray(allPlans) ? allPlans : []).map((pl, idx) => {
+                const alreadyOwned = isPlanPurchased(pl, purchasedSet);
                 const pId = String(pl.id || pl.Id || `plan-${idx}`);
                 const pName = pl.planName || pl.PlanName || `Plan ${idx + 1}`;
                 const pPrice = Number(
@@ -1830,6 +1878,7 @@
                     {visiblePlans.length > 0 ? (
                         <div className="w-full grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-6 items-stretch">
                             {visiblePlans.map((pl) => {
+                                const alreadyOwned = isPlanPurchased(pl, purchasedSet);
                                 const isExpanded = expandedPlanCardId === pl.id;
                                 const booksToShow = isExpanded
                                     ? pl.filteredBooks
@@ -1839,8 +1888,8 @@
                                     <div
                                         key={pl.id}
                                         className={`rounded-2xl bg-white border p-5 sm:p-6 flex flex-col justify-between gap-5 transition ${pl.isPopular
-                                                ? 'border-[#0b5d3b] ring-2 ring-[#0b5d3b]/15 shadow-md'
-                                                : 'border-slate-200 hover:border-emerald-300 shadow-sm'
+                                            ? 'border-[#0b5d3b] ring-2 ring-[#0b5d3b]/15 shadow-md'
+                                            : 'border-slate-200 hover:border-emerald-300 shadow-sm'
                                             }`}
                                     >
                                         <div className="space-y-4">
@@ -1855,8 +1904,8 @@
                                                         </span>
                                                     )}
                                                 </div>
-                                                {pl.isCurrent && (
-                                                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-[#0b5d3b] text-[10px] font-bold">
+                                                {(pl.isCurrent || alreadyOwned) && (
+                                                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700">
                                                         Active
                                                     </span>
                                                 )}
@@ -1959,7 +2008,6 @@
                                                     </button>
                                                 )}
                                             </div>
-
                                             <div className="pt-2 border-t border-slate-100 flex items-center gap-2">
                                                 <span className="w-5 h-5 rounded-full bg-emerald-100 text-[#0b5d3b] flex items-center justify-center text-xs font-bold shrink-0">
                                                     ✓
@@ -1975,26 +2023,37 @@
                                             </div>
                                         </div>
 
-                                        <button
-                                            type="button"
-                                            disabled={subscribingPlanId === pl.id}
-                                            onClick={() => handleSubscribePlan(pl.raw)}
-                                            className={`w-full py-3 px-4 rounded-xl text-xs sm:text-sm font-extrabold text-white shadow transition flex items-center justify-center gap-1.5 disabled:opacity-60 cursor-pointer ${pl.isCurrent
-                                                    ? 'bg-emerald-700 hover:bg-emerald-800'
-                                                    : 'bg-[#dc2626] hover:bg-[#b91c1c]'
-                                                }`}
-                                        >
-                                            <span>⚡</span>
-                                            <span>
-                                                {subscribingPlanId === pl.id
-                                                    ? 'Activating...'
-                                                    : pl.isCurrent
-                                                        ? 'Active Plan'
+                                        {alreadyOwned ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    if (typeof triggerToast === 'function') {
+                                                        triggerToast(`${pl.planName || 'Plan'} is already Active on your account.`);
+                                                    }
+                                                }}
+                                                className="w-full py-2.5 px-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                                            >
+                                                <span>✓ Active Plan</span>
+                                            </button>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                disabled={subscribingPlanId === pl.id}
+                                                onClick={() => {
+                                                    setShowSubMgmt(false);
+                                                    setCheckoutPlan(pl.raw || pl);
+                                                }}
+                                                className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-900 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                                            >
+                                                <span>
+                                                    {subscribingPlanId === pl.id
+                                                        ? 'Activating...'
                                                         : pl.isFreeTier
-                                                            ? 'Activate Free Plan'
-                                                            : `Subscribe Now • ${formatPlanCurrency(pl.price)}`}
-                                            </span>
-                                        </button>
+                                                            ? '⚡ Activate Free Plan'
+                                                            : `⚡ Subscribe Now • ${formatPlanCurrency(pl.price)}`}
+                                                </span>
+                                            </button>
+                                        )}
                                     </div>
                                 );
                             })}
@@ -2171,6 +2230,51 @@
                         </form>
                     </div>
                 </div>
+            );
+        }
+        if (showSubMgmt && typeof window.SubscriptionManagementPage === 'function') {
+            const SubMgmtComp = window.SubscriptionManagementPage;
+            return (
+                <SubMgmtComp
+                    user={user}
+                    triggerToast={triggerToast}
+                    onChangeOrUpgradePlan={() => {
+                        setShowSubMgmt(false);
+                        setCheckoutPlan(checkoutPlan || true);
+                    }}
+                    onBackToStore={() => {
+                        setShowSubMgmt(false);
+                        setCheckoutPlan(null);
+                        setActiveSection('overview');
+                    }}
+                />
+            );
+        }
+
+        if (checkoutPlan && typeof window.SubscriptionCheckoutPage === 'function') {
+            const CheckoutComp = window.SubscriptionCheckoutPage;
+            const selectedPlanObj = typeof checkoutPlan === 'object' ? checkoutPlan : null;
+            return (
+                <CheckoutComp
+                    user={user}
+                    selectedPlanInput={selectedPlanObj}
+                    availablePlans={selectedPlanObj ? [selectedPlanObj] : []}
+                    triggerToast={triggerToast}
+                    onBackToStore={() => {
+                        setCheckoutPlan(null);
+                        setActiveSection('subscription');
+                    }}
+                    onOpenManageSubscription={() => {
+                        setCheckoutPlan(null);
+                        setShowSubMgmt(true);
+                    }}
+                    onSubscriptionActivated={async () => {
+                        setHasActiveSubscription(true);
+                        if (typeof fetchPlansAndSubscription === 'function') {
+                            await fetchPlansAndSubscription();
+                        }
+                    }}
+                />
             );
         }
 

@@ -42,11 +42,37 @@ namespace Infrastructure.Persistence
         public DbSet<Journal> Journals { get; set; }
         public DbSet<ContactMessage> ContactMessages { get; set; }
         public DbSet<PlanBook> PlanBooks { get; set; }
+       
+        public DbSet<SavedPaymentMethod> SavedPaymentMethods { get; set; }
+        public DbSet<SubscriptionOrderIntent> SubscriptionOrderIntents { get; set; }
+        public DbSet<SubscriptionPaymentTransaction> SubscriptionPaymentTransactions { get; set; }
 
         protected override void OnModelCreating(ModelBuilder builder)
         {
            
             base.OnModelCreating(builder);
+            builder.Entity<PaymentOrder>(entity =>
+            {
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.Amount).HasColumnType("decimal(18,2)");
+                entity.Property(e => e.Currency).HasMaxLength(10);
+                entity.Property(e => e.OrderType).HasMaxLength(32);
+                entity.Property(e => e.Status).HasMaxLength(32);
+                entity.Property(e => e.GatewayOrderId).HasMaxLength(128);
+                entity.Property(e => e.GatewayPaymentId).HasMaxLength(128);
+
+                entity.HasIndex(e => e.GatewayOrderId).IsUnique();
+                entity.HasIndex(e => new { e.UserId, e.Status });
+            });
+
+            builder.Entity<ProcessedWebhookEvent>(entity =>
+            {
+                entity.HasKey(e => e.Id);
+                entity.Property(e => e.EventId).HasMaxLength(128);
+                entity.Property(e => e.EventType).HasMaxLength(64);
+
+                entity.HasIndex(e => e.EventId).IsUnique();
+            });
 
             builder.Entity<ApplicationUser>(entity =>
             {

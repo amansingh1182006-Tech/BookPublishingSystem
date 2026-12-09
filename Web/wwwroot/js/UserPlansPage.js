@@ -195,8 +195,15 @@
     }, [user]);
 
     const handleSubscribeNow = async (plan) => {
+        if (!plan) return;
+
+        if (typeof onOpenCheckout === 'function') {
+            onOpenCheckout(plan);
+            return;
+        }
+
         const pId = plan.id || plan.Id;
-        const pName = plan.planName || plan.PlanName;
+        const planDisplayName = plan.planName || plan.PlanName || plan.name || 'Subscription Plan';
 
         setPurchasingId(pId);
         try {
@@ -214,8 +221,8 @@
 
             const data = await res.json();
             if (res.ok && data.success) {
-                setPurchasedPlanName(pName);
-                if (triggerToast) triggerToast(data.message || `${pName} Activated!`);
+                setPurchasedPlanName(planDisplayName);
+                if (triggerToast) triggerToast(data.message || `${planDisplayName} Activated!`);
 
                 const statusRes = await fetch('/api/plan/my-subscription-status', { headers: getAuthHeaders() });
                 const statusData = statusRes.ok ? await statusRes.json() : null;
@@ -226,10 +233,10 @@
                     setStep('profile');
                 }
             } else {
-                alert(data.message || "Plan activation failed.");
+                alert(data.message || 'Plan activation failed.');
             }
         } catch (err) {
-            alert("Connection error: " + err.message);
+            alert('Connection error: ' + err.message);
         } finally {
             setPurchasingId(null);
         }
