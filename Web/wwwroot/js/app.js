@@ -130,42 +130,39 @@ window.smoothScrollToY = function (targetY, duration = 750) {
         .banner-progress-paused {
             animation-play-state: paused !important;
         }
-        /* ================================================================
-           FULL-BLEED 3D SCENE BACKGROUND + 10 AUTO-SCROLLING BANNERS
-           ================================================================ */
-        .hero-3d-stage {
-            perspective: 1700px;
-            transform-style: preserve-3d;
-        }
-        .hero-bg-scene-layer {
-            transform-style: preserve-3d;
-            transition: transform 0.9s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.8s ease;
-            will-change: transform, opacity;
-        }
-        .hero-banner-3d-card {
-            transform-style: preserve-3d;
-            transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.45s ease;
-            will-change: transform, opacity;
-        }
-        .hero-3d-layer-back {
-            transform: translateZ(-45px) scale(1.04);
-        }
-        .hero-3d-layer-mid {
-            transform: translateZ(20px);
-        }
-        .hero-3d-layer-front {
-            transform: translateZ(48px);
-        }
-        @keyframes bannerProgressFill {
-            from { width: 0%; }
-            to { width: 100%; }
-        }
-        .banner-progress-bar {
-            animation: bannerProgressFill 4.5s linear forwards;
-        }
-        .banner-progress-paused {
-            animation-play-state: paused !important;
-        }
+       /* ================================================================
+   BALANCED HOMEOPATHY BOOK LIBRARY THEME & 10-BANNER AUTO CAROUSEL
+   ================================================================ */
+.homeo-lib-shell {
+    background-color: #FAF7F2;
+    color: #1E293B;
+}
+.homeo-lib-surface {
+    background-color: #FFFFFF;
+    border-color: #E5DEC9;
+}
+.homeo-lib-accent-btn {
+    background-color: #1B5E4B;
+    color: #FFFFFF;
+}
+.homeo-lib-accent-btn:hover {
+    background-color: #144839;
+}
+.homeo-lib-gold-badge {
+    background-color: #FDF6E7;
+    color: #9A6518;
+    border-color: #E8CFA0;
+}
+@keyframes homeoBannerFill {
+    from { width: 0%; }
+    to { width: 100%; }
+}
+.homeo-banner-progress {
+    animation: homeoBannerFill 4.2s linear forwards;
+}
+.homeo-banner-paused {
+    animation-play-state: paused !important;
+}
     `;
     document.head.appendChild(style);
 })();
@@ -411,19 +408,16 @@ function InternalEditAuthorForm({ editingAuthor, onSuccess, onCancel }) {
 }
 
 function SecurePdfViewerModal({ book, user, onClose }) {
-    const leftCanvasRef = useRef(null);
-    const rightCanvasRef = useRef(null);
-    const leftTextLayerRef = useRef(null);
-    const rightTextLayerRef = useRef(null);
-    const leftStageRef = useRef(null);
-    const rightStageRef = useRef(null);
-    const flipFrontCanvasRef = useRef(null);
-    const flipBackCanvasRef = useRef(null);
+    const continuousContainerRef = useRef(null);
+    const pageCanvasRefs = useRef({});
+    const pageTextLayerRefs = useRef({});
+    const pageCardRefs = useRef({});
+    const renderedPagesRef = useRef(new Set());
     const containerRef = useRef(null);
-    const isFlippingRef = useRef(false);
-    const flipTimeoutRef = useRef(null);
-    const dragRotateRef = useRef({ active: false, startX: 0, startY: 0, baseYaw: 0, basePitch: 0 });
-    const touchGestureRef = useRef({ mode: null, startX: 0, startY: 0, baseYaw: 0, basePitch: 0, startDist: 0, baseZoom: 1.0, moved: false });
+    const touchGestureRef = useRef({ mode: null, startX: 0, startY: 0, startDist: 0, baseZoom: 1.0, moved: false });
+    const isProgrammaticScrollRef = useRef(false);
+    const scrollRafRef = useRef(null);
+    const zoomAnchorRef = useRef(null);
 
     const [loading, setLoading] = useState(true);
     const [renderingPage, setRenderingPage] = useState(false);
@@ -433,6 +427,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
     const [pageNumber, setPageNumber] = useState(1);
     const [jumpPageInput, setJumpPageInput] = useState('1');
     const [pdfDoc, setPdfDoc] = useState(null);
+    const [defaultPageAspect, setDefaultPageAspect] = useState(1.38);
 
     const [viewportSize, setViewportSize] = useState(() => ({
         width: typeof window !== 'undefined' ? window.innerWidth : 1280,
@@ -440,34 +435,30 @@ function SecurePdfViewerModal({ book, user, onClose }) {
     }));
 
     const isMobileViewport = viewportSize.width < 640;
-    const isTabletViewport = viewportSize.width >= 640 && viewportSize.width <= 1100;
 
-    // Full Book / Page Zoom Scale (0.7 = 70%, 1.0 = Fit 100%, up to 2.6 = 260%)
+    // Page Zoom Scale (0.7 = 70%, 1.0 = Full-Width Cover 100%, up to 2.6 = 260%)
     const [zoomLevel, setZoomLevel] = useState(1.0);
 
-    // Clean Format-Preserving Text Zoom Scale (0.85 = 85%, 1.0 = 100%, up to 2.0 = 200%)
+    // PDF Text Scale (0.85 = 85%, 1.0 = 100%, up to 2.0 = 200%)
     const [textZoomLevel, setTextZoomLevel] = useState(1.0);
 
-    // Overflow indicator when zoomed text exceeds page height
-    const [hasTextOverflow, setHasTextOverflow] = useState(false);
+    // Continuous PDF Page Scroll Mode
+    const [continuousScrollMode, setContinuousScrollMode] = useState(true);
 
-    // 3D Book Rotation Angles (Degrees)
-    const [bookYaw, setBookYaw] = useState(0);
-    const [bookPitch, setBookPitch] = useState(0);
+    // Active chapter range when user clicks a chapter in TOC
+    const [activeChapterRange, setActiveChapterRange] = useState(null);
 
-    // 2-Page Spread vs Single-Page Mode
-    const [bookSpreadMode, setBookSpreadMode] = useState(() =>
+    // Normal eReader UI States
+    const [readerTheme, setReaderTheme] = useState('light');
+    const [sidebarOpen, setSidebarOpen] = useState(() =>
         typeof window !== 'undefined' ? window.innerWidth >= 768 : true
     );
-    const [flipDirection, setFlipDirection] = useState(null);
-    const [flipAngle, setFlipAngle] = useState(0);
-
-    // Editorial UI States
-    const [readerTheme, setReaderTheme] = useState('light');
-    const [sidebarOpen, setSidebarOpen] = useState(false);
+    const [sidebarTab, setSidebarTab] = useState('toc'); // 'toc' | 'index'
+    const [tocSearch, setTocSearch] = useState('');
     const [tocSections, setTocSections] = useState([]);
     const [bookmarks, setBookmarks] = useState([]);
     const [isBlurred, setIsBlurred] = useState(false);
+    const [isBrowserFullscreen, setIsBrowserFullscreen] = useState(false);
 
     const realId = typeof book === 'object' && book !== null
         ? (book.id || book.Id || book.itemNo || book.ItemNo || book.bookId)
@@ -475,26 +466,41 @@ function SecurePdfViewerModal({ book, user, onClose }) {
 
     const bookTitle = book?.itemName || book?.ItemName || book?.title || "Secured Book View";
     const bookAuthor = book?.authorName || book?.AuthorName || book?.author || "B. Jain Publishers";
-    const bookCategory = book?.categoryName || book?.CategoryName || book?.categoryCode || "Clinical Edition";
+    const bookCoverUrl = book?.coverImage || book?.coverUrl || book?.imageUrl || book?.thumbnailUrl || '';
     const userEmail = user?.email || user?.Email || "reader@bjain.com";
     const bookmarkStorageKey = `bjain_drm_bookmarks_${realId || 'default'}`;
 
     useEffect(() => {
         return () => {
-            if (flipTimeoutRef.current) clearTimeout(flipTimeoutRef.current);
-            isFlippingRef.current = false;
+            if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
         };
     }, []);
 
-    // Track Mobile / iPad / Desktop viewport & orientation changes
+    // Track Fullscreen State
+    useEffect(() => {
+        const onFsChange = () => {
+            setIsBrowserFullscreen(Boolean(document.fullscreenElement));
+        };
+        document.addEventListener('fullscreenchange', onFsChange);
+        return () => document.removeEventListener('fullscreenchange', onFsChange);
+    }, []);
+
+    const toggleFullscreenMode = useCallback(() => {
+        try {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen?.().catch(() => { });
+            } else {
+                document.exitFullscreen?.().catch(() => { });
+            }
+        } catch (e) { }
+    }, []);
+
+    // Track Mobile / Tablet / Desktop viewport & orientation changes
     useEffect(() => {
         const handleResize = () => {
             const w = window.innerWidth;
             const h = window.innerHeight;
             setViewportSize({ width: w, height: h });
-            if (w < 700) {
-                setBookSpreadMode(false);
-            }
         };
         window.addEventListener('resize', handleResize);
         window.addEventListener('orientationchange', handleResize);
@@ -504,7 +510,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         };
     }, []);
 
-    // Inject Studio-Grade Hardcover Book, Watermark & Clean Text Zoom Styles
+    // Inject Smooth Full-Width Continuous PDF Page Scroll, Text Layer & Watermark Styles
     useEffect(() => {
         const oldStyle = document.getElementById('bjain-physical-book-flip-css');
         if (oldStyle) oldStyle.remove();
@@ -512,130 +518,37 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         const st = document.createElement('style');
         st.id = 'bjain-physical-book-flip-css';
         st.innerHTML = `
-            .drm-wood-desk {
-                background-color: #9e764c;
-                background-image:
-                    radial-gradient(ellipse at center, rgba(255,245,230,0.16) 0%, rgba(32,18,6,0.52) 100%),
-                    repeating-linear-gradient(0deg, rgba(65,38,14,0.13) 0px, rgba(65,38,14,0.13) 2px, transparent 2px, transparent 14px),
-                    linear-gradient(90deg, #8b633b 0%, #a98054 32%, #986f45 68%, #7e5832 100%);
+            .drm-reader-canvas-stage {
+                background-color: #e5e7eb;
                 -webkit-overflow-scrolling: touch;
+                overflow-anchor: none;
             }
-            .drm-desk-scroll-stage {
+            .drm-reader-canvas-stage.theme-sepia {
+                background-color: #dfd4be;
+            }
+            .drm-reader-canvas-stage.theme-dark {
+                background-color: #090f1a;
+            }
+            .drm-pdf-scroll-stack {
                 display: flex;
-                min-width: 100%;
+                flex-direction: column;
+                align-items: stretch;
+                gap: 12px;
+                padding: 8px;
                 min-height: 100%;
-                width: max-content;
-                align-items: center;
-                justify-content: center;
-                padding: 16px;
+                width: 100%;
+                box-sizing: border-box;
+                overflow-anchor: none;
             }
-            @media (min-width: 640px) {
-                .drm-desk-scroll-stage {
-                    padding: 24px 32px;
-                }
-            }
-            .drm-book-perspective {
-                perspective: 2200px;
-            }
-            .drm-3d-rotatable-book {
-                transform-style: preserve-3d;
-                transition: transform 0.2s ease-out;
-                will-change: transform;
-                touch-action: pan-x pan-y;
-            }
-            .drm-3d-rotatable-book.is-dragging {
-                transition: none;
-            }
-            .drm-hardcover-board {
-                background: linear-gradient(180deg, #6e1418 0%, #8b1c21 50%, #590e12 100%);
-                padding: 6px 8px 9px 8px;
-                border-radius: 10px;
-                transform-style: preserve-3d;
-                box-shadow:
-                    0 24px 50px -12px rgba(18, 9, 2, 0.72),
-                    0 10px 20px -6px rgba(0, 0, 0, 0.45),
-                    inset 0 1px 1px rgba(255, 255, 255, 0.22);
-            }
-            @media (min-width: 768px) {
-                .drm-hardcover-board {
-                    padding: 8px 10px 11px 10px;
-                    box-shadow:
-                        0 32px 65px -12px rgba(18, 9, 2, 0.72),
-                        0 12px 24px -6px rgba(0, 0, 0, 0.45),
-                        inset 0 1px 1px rgba(255, 255, 255, 0.22);
-                }
-            }
-            .drm-page-stack-left {
-                padding-left: 8px;
-                background: repeating-linear-gradient(
-                    90deg,
-                    #d6d1c7 0px,
-                    #f5f2eb 1.5px,
-                    #c8c2b6 3px
-                );
-                border-radius: 8px 0 0 8px;
-                box-shadow: inset 3px 0 6px rgba(0,0,0,0.18);
-            }
-            .drm-page-stack-right {
-                padding-right: 8px;
-                background: repeating-linear-gradient(
-                    270deg,
-                    #d6d1c7 0px,
-                    #f5f2eb 1.5px,
-                    #c8c2b6 3px
-                );
-                border-radius: 0 8px 8px 0;
-                box-shadow: inset -3px 0 6px rgba(0,0,0,0.18);
-            }
-            @media (min-width: 768px) {
-                .drm-page-stack-left { padding-left: 11px; }
-                .drm-page-stack-right { padding-right: 11px; }
-            }
-            .drm-paper-leaf-left {
-                border-radius: 6px 14px 10px 4px / 10px 18px 8px 4px;
-                background-image: linear-gradient(
-                    90deg,
-                    rgba(0,0,0,0.06) 0%,
-                    rgba(255,255,255,0) 7%,
-                    rgba(255,255,255,0.25) 75%,
-                    rgba(15,23,42,0.07) 93%,
-                    rgba(15,23,42,0.26) 100%
-                );
-                box-shadow: inset -12px 0 22px -10px rgba(0,0,0,0.28);
-            }
-            .drm-paper-leaf-right {
-                border-radius: 14px 6px 4px 10px / 18px 10px 4px 8px;
-                background-image: linear-gradient(
-                    270deg,
-                    rgba(0,0,0,0.06) 0%,
-                    rgba(255,255,255,0) 7%,
-                    rgba(255,255,255,0.25) 75%,
-                    rgba(15,23,42,0.06) 93%,
-                    rgba(15,23,42,0.24) 100%
-                );
-                box-shadow: inset 12px 0 22px -10px rgba(0,0,0,0.25);
-            }
-            .drm-flip-leaf {
-                transform-style: preserve-3d;
-                will-change: transform;
-            }
-            .drm-flip-face {
-                backface-visibility: hidden;
-                -webkit-backface-visibility: hidden;
-            }
-            .drm-flip-face-back {
-                transform: rotateY(180deg);
-                backface-visibility: hidden;
-                -webkit-backface-visibility: hidden;
-            }
-            .drm-page-curl-corner {
-                background: linear-gradient(135deg, transparent 50%, rgba(15,23,42,0.12) 54%, rgba(255,255,255,0.95) 62%, rgba(203,213,225,0.9) 100%);
-                box-shadow: -3px -3px 10px rgba(0,0,0,0.18);
-                transition: width 0.22s ease, height 0.22s ease;
-            }
-            .drm-page-host:hover .drm-page-curl-corner {
-                width: 42px;
-                height: 42px;
+            .drm-pdf-page-sheet {
+                width: 100%;
+                border-radius: 4px;
+                box-shadow: 0 2px 10px rgba(15, 23, 42, 0.1);
+                border: 1px solid rgba(100, 116, 139, 0.22);
+                overflow: hidden;
+                flex-shrink: 0;
+                box-sizing: border-box;
+                overflow-anchor: none;
             }
             /* Persistent Non-Removable DRM Watermark Guard */
             .drm-persistent-watermark-layer {
@@ -655,46 +568,29 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                 font-size: 11px;
                 font-weight: 800;
                 letter-spacing: 0.04em;
-                color: rgba(190, 30, 45, 0.20);
+                color: rgba(190, 30, 45, 0.22);
                 transform: rotate(-28deg);
                 white-space: nowrap;
                 user-select: none;
                 pointer-events: none;
             }
-            /* Clean Same-Structure Text Zoom Reader Overlay */
-            .drm-text-zoom-layer {
+            /* PDF.js Text Layer aligned directly over each page */
+            .drm-pdf-text-layer {
                 position: absolute;
-                inset: 0;
-                overflow-y: auto;
-                overflow-x: hidden;
-                -webkit-overflow-scrolling: touch;
+                left: 0;
+                top: 0;
+                overflow: hidden;
+                opacity: 0.22;
+                line-height: 1;
                 pointer-events: none;
                 z-index: 15;
-                box-sizing: border-box;
+                transform-origin: 0 0;
             }
-            .drm-text-zoom-layer.is-active {
-                pointer-events: auto;
-            }
-            .drm-text-zoom-sheet {
-                width: 100%;
-                min-height: 100%;
-                padding: 12px 14px;
-                box-sizing: border-box;
-                font-family: Georgia, 'Times New Roman', serif;
-                letter-spacing: normal;
-                word-spacing: normal;
-            }
-            .drm-text-zoom-line {
-                margin: 0 0 0.42em 0;
-                max-width: 100%;
-                overflow-wrap: break-word;
-                word-break: normal;
-            }
-            .drm-text-zoom-heading {
-                font-weight: 700;
-                margin: 0.65em 0 0.35em 0;
-                max-width: 100%;
-                overflow-wrap: break-word;
+            .drm-pdf-text-layer > span {
+                color: transparent;
+                position: absolute;
+                white-space: pre;
+                transform-origin: 0% 0%;
             }
         `;
         document.head.appendChild(st);
@@ -704,44 +600,55 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         }
     }, []);
 
-    // Drag-to-Rotate 3D Book Handler (Mouse)
-    useEffect(() => {
-        const onMouseMove = (e) => {
-            if (!dragRotateRef.current.active) return;
-            const dx = e.clientX - dragRotateRef.current.startX;
-            const dy = e.clientY - dragRotateRef.current.startY;
-            const nextYaw = Math.max(-24, Math.min(24, Number((dragRotateRef.current.baseYaw + dx * 0.14).toFixed(1))));
-            const nextPitch = Math.max(-16, Math.min(16, Number((dragRotateRef.current.basePitch - dy * 0.12).toFixed(1))));
-            setBookYaw(nextYaw);
-            setBookPitch(nextPitch);
-        };
+    // Stable page list for current chapter or default batch
+    const visiblePages = useMemo(() => {
+        if (!numPages || numPages <= 0) return [];
+        if (!continuousScrollMode) return [pageNumber];
 
-        const onMouseUp = () => {
-            if (dragRotateRef.current.active) {
-                dragRotateRef.current.active = false;
-            }
-        };
+        if (activeChapterRange && activeChapterRange.start && activeChapterRange.end) {
+            const s = Math.max(1, Math.min(numPages, activeChapterRange.start));
+            const e = Math.max(s, Math.min(numPages, activeChapterRange.end));
+            const arr = [];
+            for (let p = s; p <= e; p++) arr.push(p);
+            return arr;
+        }
 
-        window.addEventListener('mousemove', onMouseMove);
-        window.addEventListener('mouseup', onMouseUp);
-        return () => {
-            window.removeEventListener('mousemove', onMouseMove);
-            window.removeEventListener('mouseup', onMouseUp);
-        };
-    }, []);
+        const batchStart = Math.max(1, startPage - 5);
+        const batchEnd = Math.min(numPages, batchStart + 39);
+        const pages = [];
+        for (let p = batchStart; p <= batchEnd; p++) pages.push(p);
+        return pages;
+    }, [numPages, continuousScrollMode, activeChapterRange, pageNumber, startPage]);
 
-    const handleCoverMouseDown = (e) => {
-        if (e.target.closest('.drm-page-host')) return;
-        dragRotateRef.current = {
-            active: true,
-            startX: e.clientX,
-            startY: e.clientY,
-            baseYaw: bookYaw,
-            basePitch: bookPitch
-        };
-    };
+    // Capture current visible page & vertical offset before zoom changes so page doesn't jump up/down
+    const captureZoomAnchor = useCallback((nextZoom) => {
+        const scrollRoot = containerRef.current;
+        const cardEl = pageCardRefs.current[pageNumber];
+        if (!scrollRoot || !cardEl) {
+            zoomAnchorRef.current = null;
+            return;
+        }
+        const rootRect = scrollRoot.getBoundingClientRect();
+        const cardRect = cardEl.getBoundingClientRect();
+        const offsetInsideCard = Math.max(0, rootRect.top - cardRect.top);
+        const ratioInsideCard = cardRect.height > 0 ? offsetInsideCard / cardRect.height : 0;
 
-    // Touch Support for Mobile & iPad (1-finger 3D cover tilt, 2-finger pinch zoom, tap detection)
+        zoomAnchorRef.current = {
+            page: pageNumber,
+            ratioInsideCard,
+            prevZoom: zoomLevel,
+            nextZoom
+        };
+    }, [pageNumber, zoomLevel]);
+
+    const applyZoomChange = useCallback((nextZoom) => {
+        const clamped = Math.max(0.7, Math.min(2.6, Number(nextZoom.toFixed(2))));
+        if (clamped === zoomLevel) return;
+        captureZoomAnchor(clamped);
+        setZoomLevel(clamped);
+    }, [zoomLevel, captureZoomAnchor]);
+
+    // Touch Support for Mobile & Tablet (2-finger pinch zoom)
     const handleTouchStart = (e) => {
         if (e.touches.length === 2) {
             const dx = e.touches[0].clientX - e.touches[1].clientX;
@@ -753,13 +660,10 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                 moved: true
             };
         } else if (e.touches.length === 1) {
-            const isCover = !e.target.closest('.drm-page-host');
             touchGestureRef.current = {
-                mode: isCover ? 'rotate' : 'tap',
+                mode: 'scroll',
                 startX: e.touches[0].clientX,
                 startY: e.touches[0].clientY,
-                baseYaw: bookYaw,
-                basePitch: bookPitch,
                 moved: false
             };
         } else {
@@ -778,18 +682,12 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             const dist = Math.hypot(dx, dy) || g.startDist;
             const ratio = dist / g.startDist;
             const nextZoom = Math.max(0.7, Math.min(2.6, Number((g.baseZoom * ratio).toFixed(2))));
-            setZoomLevel(nextZoom);
+            applyZoomChange(nextZoom);
         } else if (e.touches.length === 1) {
             const dx = e.touches[0].clientX - g.startX;
             const dy = e.touches[0].clientY - g.startY;
             if (Math.hypot(dx, dy) > 8) {
                 g.moved = true;
-            }
-            if (g.mode === 'rotate' && g.moved) {
-                const nextYaw = Math.max(-24, Math.min(24, Number((g.baseYaw + dx * 0.16).toFixed(1))));
-                const nextPitch = Math.max(-16, Math.min(16, Number((g.basePitch - dy * 0.14).toFixed(1))));
-                setBookYaw(nextYaw);
-                setBookPitch(nextPitch);
             }
         }
     };
@@ -834,151 +732,53 @@ function SecurePdfViewerModal({ book, user, onClose }) {
 
     const isCurrentPageBookmarked = bookmarks.some(b => b.page === pageNumber);
 
-    // Safe Page Dimensions that never clip top/bottom/sides on mobile, iPad, or desktop
+    // Full-Width Cover Dimensions
     const getTargetPageDimensions = useCallback((page) => {
         const baseViewport = page.getViewport({ scale: 1 });
         const availW = containerRef.current ? containerRef.current.clientWidth : viewportSize.width;
-        const availH = containerRef.current ? containerRef.current.clientHeight : (viewportSize.height - 104);
 
-        const isNarrow = availW < 640;
-        const hPad = isNarrow ? 44 : (bookSpreadMode ? 140 : 100);
-        const vPad = isNarrow ? 96 : 124;
+        const sheetSidePad = availW < 640 ? 24 : 44;
+        const fullWidthAvailable = Math.max(240, availW - sheetSidePad);
 
-        const maxSingleW = bookSpreadMode
-            ? Math.max(180, (availW - hPad) / 2)
-            : Math.max(220, availW - hPad);
-        const maxSingleH = Math.max(220, availH - vPad);
-
-        const fitScale = Math.min(maxSingleW / baseViewport.width, maxSingleH / baseViewport.height);
-        const displayWidth = Math.max(160, Math.round(baseViewport.width * fitScale * zoomLevel));
-        const displayHeight = Math.max(200, Math.round(baseViewport.height * fitScale * zoomLevel));
+        const widthCoverScale = fullWidthAvailable / baseViewport.width;
+        const displayWidth = Math.max(240, Math.round(baseViewport.width * widthCoverScale * zoomLevel));
+        const displayHeight = Math.max(300, Math.round(baseViewport.height * widthCoverScale * zoomLevel));
 
         const dpr = Math.min(window.devicePixelRatio || 1.5, 2.5);
-        const renderScale = Math.max(fitScale * zoomLevel * dpr, 0.5);
+        const renderScale = Math.max(widthCoverScale * zoomLevel * dpr, 0.5);
 
         return { displayWidth, displayHeight, renderScale };
-    }, [bookSpreadMode, zoomLevel, viewportSize.width, viewportSize.height]);
+    }, [zoomLevel, viewportSize.width]);
 
-    // Group PDF text items into clean reading lines in original order without overlap or horizontal clipping
-    const renderTextZoomLayer = useCallback(async (page, pageNum, textLayerEl, displayWidth, displayHeight) => {
-        if (!textLayerEl) return;
+    // Pre-allocated placeholder height
+    const estimatedPageHeight = useMemo(() => {
+        const availW = containerRef.current ? containerRef.current.clientWidth : viewportSize.width;
+        const sheetSidePad = availW < 640 ? 24 : 44;
+        const fullWidthAvailable = Math.max(240, availW - sheetSidePad);
+        return Math.max(320, Math.round(fullWidthAvailable * defaultPageAspect * zoomLevel));
+    }, [viewportSize.width, defaultPageAspect, zoomLevel]);
 
+    // Render PDF.js Text Layer with T+ / T- Font Scale
+    const renderPdfTextLayer = useCallback(async (page, textLayerEl, displayWidth, displayHeight) => {
+        if (!textLayerEl || !window.pdfjsLib?.renderTextLayer) return;
+
+        textLayerEl.innerHTML = '';
         textLayerEl.style.width = `${displayWidth}px`;
         textLayerEl.style.height = `${displayHeight}px`;
 
-        const isTextZoomActive = Math.abs(textZoomLevel - 1.0) > 0.01 && pageNum >= 1 && pageNum <= (pdfDoc?.numPages || 0);
-
-        if (!isTextZoomActive) {
-            textLayerEl.classList.remove('is-active');
-            textLayerEl.innerHTML = '';
-            setHasTextOverflow(false);
-            return;
-        }
-
         try {
             const textContent = await page.getTextContent();
-            const rawItems = Array.isArray(textContent?.items)
-                ? textContent.items.filter(it => typeof it.str === 'string' && it.str.trim().length > 0)
-                : [];
+            const textViewport = page.getViewport({ scale: (displayWidth / page.getViewport({ scale: 1 }).width) * textZoomLevel });
 
-            if (rawItems.length === 0) {
-                textLayerEl.classList.remove('is-active');
-                textLayerEl.innerHTML = '';
-                setHasTextOverflow(false);
-                return;
-            }
-
-            const baseViewport = page.getViewport({ scale: 1 });
-            const pageViewport = page.getViewport({ scale: displayWidth / baseViewport.width });
-
-            const positioned = rawItems.map((item) => {
-                const tx = window.pdfjsLib.Util.transform(pageViewport.transform, item.transform);
-                const fontSize = Math.max(9, Math.hypot(tx[2], tx[3]));
-                return {
-                    str: item.str.trim(),
-                    x: tx[4],
-                    y: tx[5],
-                    fontSize
-                };
+            const task = window.pdfjsLib.renderTextLayer({
+                textContentSource: textContent,
+                container: textLayerEl,
+                viewport: textViewport,
+                textDivs: []
             });
-
-            positioned.sort((a, b) => {
-                const dy = a.y - b.y;
-                if (Math.abs(dy) > Math.min(a.fontSize, b.fontSize) * 0.55) return dy;
-                return a.x - b.x;
-            });
-
-            const lines = [];
-            for (const p of positioned) {
-                const lastLine = lines[lines.length - 1];
-                const yTol = Math.max(4, p.fontSize * 0.55);
-                if (lastLine && Math.abs(lastLine.y - p.y) <= yTol) {
-                    const prevToken = lastLine.tokens[lastLine.tokens.length - 1];
-                    const needSpace = prevToken && !prevToken.endsWith('-') && !p.str.startsWith(',') && !p.str.startsWith('.');
-                    lastLine.text = `${lastLine.text}${needSpace ? ' ' : ''}${p.str}`;
-                    lastLine.tokens.push(p.str);
-                    lastLine.maxFont = Math.max(lastLine.maxFont, p.fontSize);
-                } else {
-                    lines.push({
-                        y: p.y,
-                        text: p.str,
-                        tokens: [p.str],
-                        maxFont: p.fontSize
-                    });
-                }
-            }
-
-            const solidBgMap = {
-                light: '#faf8f3',
-                sepia: '#f4ebd7',
-                dark: '#131d31'
-            };
-            const colorMap = {
-                light: '#1e293b',
-                sepia: '#3d3222',
-                dark: '#e2e8f0'
-            };
-
-            const boxBg = solidBgMap[readerTheme] || solidBgMap.light;
-            const textColor = colorMap[readerTheme] || colorMap.light;
-
-            const escapeHtml = (s) => s
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;');
-
-            const baseBodyFont = Math.max(11, Math.min(15, displayWidth / 34));
-            const scaledFontPx = Number((baseBodyFont * textZoomLevel).toFixed(1));
-            const lineHeightRatio = 1.48;
-
-            const linesHtml = lines.map((ln) => {
-                const isHeading = ln.maxFont > 12.5 && ln.text.length <= 90;
-                const itemSize = isHeading
-                    ? Number((scaledFontPx * 1.15).toFixed(1))
-                    : scaledFontPx;
-                const cls = isHeading ? 'drm-text-zoom-heading' : 'drm-text-zoom-line';
-                return `<p class="${cls}" style="font-size:${itemSize}px;line-height:${lineHeightRatio};color:${textColor};">${escapeHtml(ln.text)}</p>`;
-            }).join('');
-
-            textLayerEl.classList.add('is-active');
-            textLayerEl.innerHTML = `
-                <div
-                    class="drm-text-zoom-sheet"
-                    style="background-color:${boxBg};"
-                    onClick="event.stopPropagation()"
-                >
-                    ${linesHtml}
-                </div>
-            `;
-
-            const estimatedContentHeight = lines.length * scaledFontPx * lineHeightRatio + 36;
-            const overflows = textZoomLevel > 1.02 && estimatedContentHeight > displayHeight * 0.98;
-            setHasTextOverflow(prev => prev || overflows);
-        } catch (e) {
-            textLayerEl.classList.remove('is-active');
-            textLayerEl.innerHTML = '';
-        }
-    }, [textZoomLevel, pdfDoc, readerTheme]);
+            if (task?.promise) await task.promise;
+        } catch (e) { }
+    }, [textZoomLevel]);
 
     // Draw Diagonal DRM Watermark Grid Across Canvas
     const drawWatermarkOnCanvas = (canvasEl, renderScale, email) => {
@@ -990,7 +790,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         const safeScale = Math.max(0.65, renderScale || 1);
         const fontSize = Math.max(15, Math.round(15 * safeScale));
         ctx.font = `900 ${fontSize}px 'Segoe UI', Arial, sans-serif`;
-        ctx.fillStyle = "rgba(190, 30, 45, 0.24)";
+        ctx.fillStyle = "rgba(190, 30, 45, 0.22)";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.rotate((-28 * Math.PI) / 180);
@@ -1010,213 +810,189 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         ctx.restore();
     };
 
-    const renderSingleCanvas = useCallback(async (pageNum, canvasEl, textLayerEl = null) => {
-        if (!pdfDoc || !canvasEl) return;
-        if (pageNum < 1 || pageNum > pdfDoc.numPages) {
-            const ctx = canvasEl.getContext('2d');
-            ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
-            if (textLayerEl) {
-                textLayerEl.classList.remove('is-active');
-                textLayerEl.innerHTML = '';
-            }
-            return;
-        }
+    const renderSinglePdfPage = useCallback(async (pageNum) => {
+        if (!pdfDoc) return;
+        const canvasEl = pageCanvasRefs.current[pageNum];
+        const textLayerEl = pageTextLayerRefs.current[pageNum];
+        if (!canvasEl) return;
 
         const page = await pdfDoc.getPage(pageNum);
+        const rawVp = page.getViewport({ scale: 1 });
+        if (rawVp.width > 0 && rawVp.height > 0) {
+            const ratio = rawVp.height / rawVp.width;
+            setDefaultPageAspect(prev => (Math.abs(prev - ratio) > 0.02 ? ratio : prev));
+        }
+
         const { displayWidth, displayHeight, renderScale } = getTargetPageDimensions(page);
         const viewport = page.getViewport({ scale: renderScale });
         const context = canvasEl.getContext('2d');
 
         canvasEl.width = viewport.width;
         canvasEl.height = viewport.height;
-
         canvasEl.style.width = `${displayWidth}px`;
         canvasEl.style.height = `${displayHeight}px`;
 
         await page.render({ canvasContext: context, viewport }).promise;
-
         drawWatermarkOnCanvas(canvasEl, renderScale, userEmail);
 
         if (textLayerEl) {
-            await renderTextZoomLayer(page, pageNum, textLayerEl, displayWidth, displayHeight);
-        }
-    }, [pdfDoc, userEmail, getTargetPageDimensions, renderTextZoomLayer]);
-
-    // Reliable Page Navigation & 3D Flip Engine (Single Page & Double Spread, Mobile / iPad / Desktop)
-    const triggerPhysicalPageFlip = useCallback(async (direction) => {
-        if (!pdfDoc || loading || numPages <= 0) return;
-
-        const currentAnchor = bookSpreadMode
-            ? (pageNumber % 2 === 1 ? pageNumber : Math.max(1, pageNumber - 1))
-            : pageNumber;
-
-        const step = bookSpreadMode ? 2 : 1;
-        const targetPage = direction === 'next'
-            ? Math.min(currentAnchor + step, numPages)
-            : Math.max(currentAnchor - step, 1);
-
-        if (targetPage === currentAnchor) return;
-
-        if (flipTimeoutRef.current) {
-            clearTimeout(flipTimeoutRef.current);
-            flipTimeoutRef.current = null;
+            await renderPdfTextLayer(page, textLayerEl, displayWidth, displayHeight);
         }
 
-        setHasTextOverflow(false);
+        renderedPagesRef.current.add(pageNum);
+    }, [pdfDoc, userEmail, getTargetPageDimensions, renderPdfTextLayer]);
 
-        if (isMobileViewport) {
-            isFlippingRef.current = false;
-            setFlipDirection(null);
-            setFlipAngle(0);
-            setPageNumber(targetPage);
-            return;
-        }
-
-        isFlippingRef.current = true;
-        setFlipDirection(direction);
-        setFlipAngle(0);
-
-        try {
-            if (bookSpreadMode) {
-                if (direction === 'next') {
-                    const currentRightPg = Math.min(currentAnchor + 1, numPages);
-                    if (flipFrontCanvasRef.current) await renderSingleCanvas(currentRightPg, flipFrontCanvasRef.current);
-                    if (flipBackCanvasRef.current) await renderSingleCanvas(targetPage, flipBackCanvasRef.current);
-                } else {
-                    const prevRightPg = Math.min(targetPage + 1, numPages);
-                    if (flipFrontCanvasRef.current) await renderSingleCanvas(currentAnchor, flipFrontCanvasRef.current);
-                    if (flipBackCanvasRef.current) await renderSingleCanvas(prevRightPg, flipBackCanvasRef.current);
-                }
-            } else {
-                if (flipFrontCanvasRef.current) await renderSingleCanvas(pageNumber, flipFrontCanvasRef.current);
-                if (flipBackCanvasRef.current) await renderSingleCanvas(targetPage, flipBackCanvasRef.current);
-            }
-        } catch (e) { }
-
-        const duration = 420;
-        let startTs = null;
-        let finished = false;
-
-        const finalizeFlip = () => {
-            if (finished) return;
-            finished = true;
-            if (flipTimeoutRef.current) {
-                clearTimeout(flipTimeoutRef.current);
-                flipTimeoutRef.current = null;
-            }
-            setPageNumber(targetPage);
-            setFlipDirection(null);
-            setFlipAngle(0);
-            isFlippingRef.current = false;
-        };
-
-        flipTimeoutRef.current = setTimeout(finalizeFlip, duration + 120);
-
-        const animateFlip = (ts) => {
-            if (finished) return;
-            if (!startTs) startTs = ts;
-            const elapsed = ts - startTs;
-            const t = Math.min(elapsed / duration, 1);
-            const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-            setFlipAngle(eased * 180);
-
-            if (t < 1) {
-                requestAnimationFrame(animateFlip);
-            } else {
-                finalizeFlip();
-            }
-        };
-
-        requestAnimationFrame(animateFlip);
-    }, [pdfDoc, bookSpreadMode, pageNumber, numPages, loading, isMobileViewport, renderSingleCanvas]);
-
-    // Click handler for page surfaces in both Single Page & Double Spread modes
-    const handlePageSurfaceClick = (e, side) => {
-        if (touchGestureRef.current.moved) return;
-
-        if (!bookSpreadMode) {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const clickX = e.clientX - rect.left;
-            const isLeftHalf = clickX < rect.width * 0.35;
-            if (isLeftHalf && pageNumber > 1) {
-                triggerPhysicalPageFlip('prev');
-            } else if (pageNumber < numPages) {
-                triggerPhysicalPageFlip('next');
-            } else if (pageNumber > 1) {
-                triggerPhysicalPageFlip('prev');
-            }
-            return;
-        }
-
-        if (side === 'left') {
-            if (leftDisplayPage > 1) {
-                triggerPhysicalPageFlip('prev');
-            } else if (rightDisplayPage <= numPages) {
-                triggerPhysicalPageFlip('next');
-            }
-        } else {
-            if (rightDisplayPage <= numPages && leftDisplayPage + 2 <= numPages) {
-                triggerPhysicalPageFlip('next');
-            } else if (leftDisplayPage > 1) {
-                triggerPhysicalPageFlip('prev');
-            }
-        }
-    };
-
-    // Draw Left & Right Open Book Pages
+    // Reset rendered cache when zoom or layout dimensions change
     useEffect(() => {
-        if (!pdfDoc) return;
+        renderedPagesRef.current.clear();
+    }, [zoomLevel, textZoomLevel, sidebarOpen, viewportSize.width, viewportSize.height, activeChapterRange, continuousScrollMode]);
+
+    // Restore scroll anchor smoothly after zoom change so page stays put vertically
+    useEffect(() => {
+        const anchor = zoomAnchorRef.current;
+        if (!anchor) return;
+
+        requestAnimationFrame(() => {
+            const scrollRoot = containerRef.current;
+            const cardEl = pageCardRefs.current[anchor.page];
+            if (scrollRoot && cardEl) {
+                isProgrammaticScrollRef.current = true;
+                const rootRect = scrollRoot.getBoundingClientRect();
+                const cardRect = cardEl.getBoundingClientRect();
+                const desiredOffsetInCard = cardRect.height * anchor.ratioInsideCard;
+                const delta = (cardRect.top + desiredOffsetInCard) - rootRect.top;
+                scrollRoot.scrollTop = Math.max(0, scrollRoot.scrollTop + delta);
+                setTimeout(() => {
+                    isProgrammaticScrollRef.current = false;
+                }, 120);
+            }
+            zoomAnchorRef.current = null;
+        });
+    }, [zoomLevel, estimatedPageHeight]);
+
+    // Render visible PDF pages smoothly
+    useEffect(() => {
+        if (!pdfDoc || visiblePages.length === 0) return;
         let cancelled = false;
 
-        const drawSpread = async () => {
+        const renderAllPages = async () => {
             setRenderingPage(true);
-            setHasTextOverflow(false);
             try {
-                if (bookSpreadMode) {
-                    const leftPg = pageNumber % 2 === 1 ? pageNumber : Math.max(1, pageNumber - 1);
-                    const rightPg = leftPg + 1;
-
-                    if (leftCanvasRef.current) {
-                        await renderSingleCanvas(leftPg, leftCanvasRef.current, leftTextLayerRef.current);
-                    }
-                    if (!cancelled && rightCanvasRef.current) {
-                        if (rightPg <= numPages) {
-                            await renderSingleCanvas(rightPg, rightCanvasRef.current, rightTextLayerRef.current);
-                        } else if (leftCanvasRef.current) {
-                            rightCanvasRef.current.width = leftCanvasRef.current.width;
-                            rightCanvasRef.current.height = leftCanvasRef.current.height;
-                            rightCanvasRef.current.style.width = leftCanvasRef.current.style.width;
-                            rightCanvasRef.current.style.height = leftCanvasRef.current.style.height;
-                            const ctx = rightCanvasRef.current.getContext('2d');
-                            ctx.clearRect(0, 0, rightCanvasRef.current.width, rightCanvasRef.current.height);
-                            if (rightTextLayerRef.current) {
-                                rightTextLayerRef.current.classList.remove('is-active');
-                                rightTextLayerRef.current.innerHTML = '';
-                            }
-                        }
-                    }
-                } else {
-                    if (leftCanvasRef.current) {
-                        await renderSingleCanvas(pageNumber, leftCanvasRef.current, leftTextLayerRef.current);
-                    }
-                    if (rightTextLayerRef.current) {
-                        rightTextLayerRef.current.classList.remove('is-active');
-                        rightTextLayerRef.current.innerHTML = '';
-                    }
+                for (const pNum of visiblePages) {
+                    if (cancelled) break;
+                    if (renderedPagesRef.current.has(pNum)) continue;
+                    await renderSinglePdfPage(pNum);
                 }
-                if (!cancelled) setJumpPageInput(String(pageNumber));
             } catch (err) {
                 if (err?.name !== 'RenderingCancelledException') {
-                    console.error("Spread render notice:", err);
+                    console.error("Continuous PDF page render notice:", err);
                 }
             } finally {
                 if (!cancelled) setRenderingPage(false);
             }
         };
 
-        drawSpread();
+        renderAllPages();
         return () => { cancelled = true; };
-    }, [pdfDoc, pageNumber, zoomLevel, textZoomLevel, bookSpreadMode, sidebarOpen, numPages, viewportSize.width, viewportSize.height, renderSingleCanvas]);
+    }, [pdfDoc, visiblePages, zoomLevel, textZoomLevel, sidebarOpen, viewportSize.width, viewportSize.height, renderSinglePdfPage]);
+
+    // Smoothly select a chapter and position cleanly at its first page without vertical jitter
+    const handleSelectChapter = useCallback((startPg, endPg) => {
+        const scrollRoot = containerRef.current;
+        isProgrammaticScrollRef.current = true;
+        zoomAnchorRef.current = null;
+
+        setActiveChapterRange({ start: startPg, end: endPg });
+        setPageNumber(startPg);
+        setJumpPageInput(String(startPg));
+
+        if (scrollRoot) {
+            scrollRoot.scrollTo({ top: 0, behavior: 'auto' });
+        }
+
+        requestAnimationFrame(() => {
+            const cardEl = pageCardRefs.current[startPg];
+            if (cardEl && scrollRoot) {
+                const rootRect = scrollRoot.getBoundingClientRect();
+                const cardRect = cardEl.getBoundingClientRect();
+                const offsetTop = scrollRoot.scrollTop + (cardRect.top - rootRect.top) - 8;
+                scrollRoot.scrollTo({ top: Math.max(0, offsetTop), behavior: 'auto' });
+            }
+            setTimeout(() => {
+                isProgrammaticScrollRef.current = false;
+            }, 150);
+        });
+
+        if (isMobileViewport) setSidebarOpen(false);
+    }, [isMobileViewport]);
+
+    // Scroll to a specific PDF page card when jumping or stepping pages
+    const scrollToPageCard = useCallback((targetPg) => {
+        const cardEl = pageCardRefs.current[targetPg];
+        const scrollRoot = containerRef.current;
+        if (cardEl && scrollRoot) {
+            isProgrammaticScrollRef.current = true;
+            const rootRect = scrollRoot.getBoundingClientRect();
+            const cardRect = cardEl.getBoundingClientRect();
+            const offsetTop = scrollRoot.scrollTop + (cardRect.top - rootRect.top) - 8;
+            scrollRoot.scrollTo({ top: Math.max(0, offsetTop), behavior: 'auto' });
+            setTimeout(() => {
+                isProgrammaticScrollRef.current = false;
+            }, 120);
+        }
+    }, []);
+
+    // Lightweight scroll listener: updates current page indicator smoothly
+    const handleContainerScroll = useCallback(() => {
+        if (!continuousScrollMode || isProgrammaticScrollRef.current) return;
+        if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
+
+        scrollRafRef.current = requestAnimationFrame(() => {
+            const scrollRoot = containerRef.current;
+            if (!scrollRoot) return;
+
+            const rootRect = scrollRoot.getBoundingClientRect();
+            const focusY = rootRect.top + rootRect.height * 0.3;
+
+            let closestPage = null;
+            let minDist = Infinity;
+
+            for (const pNum of visiblePages) {
+                const cardEl = pageCardRefs.current[pNum];
+                if (!cardEl) continue;
+                const rect = cardEl.getBoundingClientRect();
+                const cardCenter = rect.top + rect.height / 2;
+                const dist = Math.abs(cardCenter - focusY);
+                if (dist < minDist) {
+                    minDist = dist;
+                    closestPage = pNum;
+                }
+            }
+
+            if (closestPage && closestPage !== pageNumber) {
+                setPageNumber(closestPage);
+                setJumpPageInput(String(closestPage));
+            }
+        });
+    }, [continuousScrollMode, visiblePages, pageNumber]);
+
+    const handlePageChange = useCallback((direction) => {
+        if (!pdfDoc || loading || numPages <= 0) return;
+
+        const nextPg = direction === 'next'
+            ? Math.min(pageNumber + 1, numPages)
+            : Math.max(pageNumber - 1, 1);
+
+        if (nextPg === pageNumber) return;
+
+        if (activeChapterRange && (nextPg < activeChapterRange.start || nextPg > activeChapterRange.end)) {
+            setActiveChapterRange(null);
+        }
+
+        setPageNumber(nextPg);
+        setJumpPageInput(String(nextPg));
+        requestAnimationFrame(() => scrollToPageCard(nextPg));
+    }, [pdfDoc, loading, numPages, pageNumber, activeChapterRange, scrollToPageCard]);
 
     // DRM Anti-Copy, Print, DevTools & Keyboard Shortcuts
     useEffect(() => {
@@ -1243,26 +1019,22 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             if ((e.ctrlKey || e.metaKey) && e.altKey && e.key === '0') {
                 e.preventDefault();
                 setTextZoomLevel(1.0);
-                setHasTextOverflow(false);
                 return false;
             }
             if ((e.ctrlKey || e.metaKey) && (e.key === '+' || e.key === '=')) {
                 e.preventDefault();
-                setZoomLevel(prev => Math.min(Number((prev + 0.2).toFixed(2)), 2.6));
+                applyZoomChange(zoomLevel + 0.2);
                 return false;
             }
             if ((e.ctrlKey || e.metaKey) && e.key === '-') {
                 e.preventDefault();
-                setZoomLevel(prev => Math.max(Number((prev - 0.2).toFixed(2)), 0.7));
+                applyZoomChange(zoomLevel - 0.2);
                 return false;
             }
             if ((e.ctrlKey || e.metaKey) && e.key === '0') {
                 e.preventDefault();
-                setZoomLevel(1.0);
+                applyZoomChange(1.0);
                 setTextZoomLevel(1.0);
-                setHasTextOverflow(false);
-                setBookYaw(0);
-                setBookPitch(0);
                 return false;
             }
             if (e.key === 'PrintScreen') {
@@ -1273,10 +1045,10 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             }
             if (e.key === 'ArrowRight' || e.key === 'PageDown') {
                 e.preventDefault();
-                triggerPhysicalPageFlip('next');
+                handlePageChange('next');
             } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
                 e.preventDefault();
-                triggerPhysicalPageFlip('prev');
+                handlePageChange('prev');
             }
         };
 
@@ -1308,9 +1080,9 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             const existingStyle = document.getElementById('drm-print-blocker');
             if (existingStyle) existingStyle.remove();
         };
-    }, [triggerPhysicalPageFlip]);
+    }, [handlePageChange, applyZoomChange, zoomLevel]);
 
-    // Load PDF Stream
+    // Load PDF Stream & Extract Chapters / Outline
     useEffect(() => {
         let isMounted = true;
         setLoading(true);
@@ -1367,7 +1139,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                         const outline = await pdf.getOutline();
                         if (outline && outline.length > 0) {
                             const resolvedSections = [];
-                            for (let i = 0; i < Math.min(outline.length, 50); i++) {
+                            for (let i = 0; i < Math.min(outline.length, 80); i++) {
                                 const item = outline[i];
                                 let destPage = i + 1;
                                 try {
@@ -1381,19 +1153,22 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                                 } catch (e) { }
                                 resolvedSections.push({
                                     title: item.title || `Section ${i + 1}`,
-                                    page: destPage
+                                    page: destPage,
+                                    isSub: Boolean(item.items && item.items.length === 0 && i > 0)
                                 });
                             }
                             if (isMounted && resolvedSections.length > 0) {
                                 setTocSections(resolvedSections);
                             }
                         } else {
-                            const step = pdf.numPages <= 20 ? 4 : 10;
+                            const step = 10;
                             const generated = [];
                             for (let p = 1; p <= pdf.numPages; p += step) {
+                                const endPg = Math.min(p + step - 1, pdf.numPages);
                                 generated.push({
-                                    title: p === 1 ? 'Cover & Front Matter' : `Section — Pages ${p}–${Math.min(p + step - 1, pdf.numPages)}`,
-                                    page: p
+                                    title: p === 1 ? 'Cover & Front Matter' : `Chapter — Pages ${p}–${endPg}`,
+                                    page: p,
+                                    endPage: endPg
                                 });
                             }
                             if (isMounted) setTocSections(generated);
@@ -1434,22 +1209,13 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         return () => clearTimeout(saveTimer);
     }, [pdfDoc, realId, pageNumber, numPages, book]);
 
-    const handleZoomIn = () => setZoomLevel(prev => Math.min(Number((prev + 0.2).toFixed(2)), 2.6));
-    const handleZoomOut = () => setZoomLevel(prev => Math.max(Number((prev - 0.2).toFixed(2)), 0.7));
-    const handleZoomReset = () => setZoomLevel(1.0);
+    const handleZoomIn = () => applyZoomChange(zoomLevel + 0.2);
+    const handleZoomOut = () => applyZoomChange(zoomLevel - 0.2);
+    const handleZoomReset = () => applyZoomChange(1.0);
 
     const handleTextZoomIn = () => setTextZoomLevel(prev => Math.min(Number((prev + 0.15).toFixed(2)), 2.0));
     const handleTextZoomOut = () => setTextZoomLevel(prev => Math.max(Number((prev - 0.15).toFixed(2)), 0.85));
-    const handleTextZoomReset = () => {
-        setTextZoomLevel(1.0);
-        setHasTextOverflow(false);
-    };
-
-    const rotateLeft = () => setBookYaw(prev => Math.max(-24, prev - 6));
-    const rotateRight = () => setBookYaw(prev => Math.min(24, prev + 6));
-    const tiltUp = () => setBookPitch(prev => Math.min(16, prev + 4));
-    const tiltDown = () => setBookPitch(prev => Math.max(-16, prev - 4));
-    const reset3DRotation = () => { setBookYaw(0); setBookPitch(0); };
+    const handleTextZoomReset = () => setTextZoomLevel(1.0);
 
     const handleWheelScroll = (e) => {
         if (e.ctrlKey || e.metaKey) {
@@ -1463,301 +1229,356 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         e.preventDefault();
         const p = parseInt(jumpPageInput, 10);
         if (!isNaN(p) && p >= 1 && p <= numPages) {
+            setActiveChapterRange(null);
             setPageNumber(p);
+            requestAnimationFrame(() => scrollToPageCard(p));
         } else {
             setJumpPageInput(pageNumber.toString());
         }
     };
 
+    const filteredSections = useMemo(() => {
+        const q = tocSearch.trim().toLowerCase();
+        if (!q) return tocSections;
+        return tocSections.filter(s =>
+            String(s.title || '').toLowerCase().includes(q) ||
+            String(s.page || '').includes(q)
+        );
+    }, [tocSections, tocSearch]);
+
     const themeConfig = {
         light: {
-            paperBg: 'bg-[#faf8f3] text-slate-800',
-            sidebarBg: 'bg-[#f8fafc] border-slate-200 text-slate-700',
-            sidebarSub: 'text-slate-400',
-            footerBg: 'bg-[#0b2240] border-white/10 text-slate-200',
+            stageClass: '',
+            paperBg: 'bg-white text-slate-800',
+            sidebarBg: 'bg-white border-slate-200 text-slate-800',
+            sidebarSub: 'text-slate-500',
+            footerBg: 'bg-white border-slate-200 text-slate-700',
             canvasFilter: 'none'
         },
         sepia: {
+            stageClass: 'theme-sepia',
             paperBg: 'bg-[#f4ebd7] text-[#3d3222]',
-            sidebarBg: 'bg-[#f2ead8] border-[#dfd3ba] text-[#4a3d2b]',
+            sidebarBg: 'bg-[#f5efe2] border-[#dfd3ba] text-[#4a3d2b]',
             sidebarSub: 'text-[#8c7a5e]',
-            footerBg: 'bg-[#2c2216] border-amber-900/30 text-amber-100',
+            footerBg: 'bg-[#f2ead8] border-[#dfd3ba] text-[#4a3d2b]',
             canvasFilter: 'sepia(0.32) contrast(0.97) brightness(0.98)'
         },
         dark: {
+            stageClass: 'theme-dark',
             paperBg: 'bg-[#131d31] text-slate-200',
-            sidebarBg: 'bg-[#0f172a] border-slate-800 text-slate-300',
-            sidebarSub: 'text-slate-500',
-            footerBg: 'bg-[#070d19] border-slate-800 text-slate-300',
+            sidebarBg: 'bg-[#0f172a] border-slate-800 text-slate-200',
+            sidebarSub: 'text-slate-400',
+            footerBg: 'bg-[#0f172a] border-slate-800 text-slate-200',
             canvasFilter: 'invert(0.89) hue-rotate(180deg) contrast(0.95)'
         }
     }[readerTheme];
 
-    const leftDisplayPage = bookSpreadMode
-        ? (pageNumber % 2 === 1 ? pageNumber : Math.max(1, pageNumber - 1))
-        : pageNumber;
-    const rightDisplayPage = leftDisplayPage + 1;
     const isZoomed = Math.abs(zoomLevel - 1.0) > 0.01;
     const isTextZoomed = Math.abs(textZoomLevel - 1.0) > 0.01;
-    const isRotated3D = bookYaw !== 0 || bookPitch !== 0;
     const watermarkStamp = `${userEmail} • B. JAIN DRM`;
 
     return (
         <div
             onContextMenu={(e) => e.preventDefault()}
-            style={{ height: '100dvh' }}
-            className="fixed inset-0 z-[100] flex flex-col select-none font-sans overflow-hidden bg-[#1a110a]">
+            style={{ width: '100vw', height: '100dvh' }}
+            className="fixed inset-0 z-[100] flex flex-col select-none font-sans overflow-hidden bg-white">
 
-            {/* TOP EDITORIAL READER HEADER BAR */}
-            <header className="min-h-13 md:h-14 bg-[#0b2240] text-white px-2 sm:px-3 md:px-5 py-1 flex items-center justify-between border-b border-white/10 shrink-0 z-30 shadow-md gap-1.5 md:gap-2 overflow-x-auto">
-                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            {/* TOP HEADER BAR */}
+            <header className="h-12 md:h-13 bg-[#6b1d52] text-white px-2 sm:px-3 md:px-4 flex items-center justify-between border-b border-black/15 shrink-0 z-30 shadow-sm gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                     <button
                         type="button"
                         onClick={() => setSidebarOpen(prev => !prev)}
-                        title="Toggle Chapters & Bookmarks"
-                        className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white transition cursor-pointer shrink-0">
-                        <i className="fa-solid fa-list-ul text-xs"></i>
+                        title="Toggle Chapters & Table of Contents"
+                        className="w-8 h-8 rounded-md bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition cursor-pointer shrink-0">
+                        <i className="fa-solid fa-bars text-xs"></i>
                     </button>
 
-                    <div className="min-w-0 max-w-[110px] sm:max-w-[200px] md:max-w-xs">
-                        <h2 className="font-serif font-bold text-xs sm:text-sm md:text-base leading-tight truncate text-white">
-                            {bookTitle}
-                        </h2>
-                        <p className="text-[10px] text-slate-300 truncate hidden sm:block">
-                            {bookAuthor} • {isMobileViewport ? 'Mobile DRM' : isTabletViewport ? 'iPad DRM' : '3D DRM Edition'}
-                        </p>
+                    <span className="font-semibold text-xs sm:text-sm tracking-tight whitespace-nowrap">
+                        {bookAuthor}
+                    </span>
+
+                    <div className="hidden md:flex items-center bg-white text-slate-700 rounded px-2 py-1 w-44 lg:w-56 shadow-inner">
+                        <i className="fa-solid fa-magnifying-glass text-slate-400 text-xs mr-1.5"></i>
+                        <input
+                            type="text"
+                            value={tocSearch}
+                            onChange={(e) => setTocSearch(e.target.value)}
+                            placeholder="Search chapters..."
+                            className="w-full text-xs bg-transparent outline-none text-slate-800 placeholder:text-slate-400"
+                        />
+                        {tocSearch && (
+                            <button
+                                type="button"
+                                onClick={() => setTocSearch('')}
+                                className="text-slate-400 hover:text-slate-700 text-xs cursor-pointer">
+                                ×
+                            </button>
+                        )}
                     </div>
                 </div>
 
-                <div className="flex items-center gap-1 sm:gap-1.5 md:gap-2 shrink-0">
-                    {/* 3D BOOK ROTATION CONTROLS */}
-                    <div className="hidden xl:flex items-center bg-[#132c4e] border border-white/15 rounded-lg px-1.5 py-1 gap-1 text-[11px] font-bold">
-                        <span className="text-slate-300 px-1 flex items-center gap-1" title="Drag book cover or use buttons to rotate in 3D">
-                            <i className="fa-solid fa-cube text-amber-400"></i> 3D:
-                        </span>
-                        <button type="button" onClick={rotateLeft} title="Rotate Book Left (Yaw -6°)" className="px-1.5 py-0.5 rounded hover:bg-white/15 cursor-pointer">↺</button>
-                        <button type="button" onClick={rotateRight} title="Rotate Book Right (Yaw +6°)" className="px-1.5 py-0.5 rounded hover:bg-white/15 cursor-pointer">↻</button>
-                        <button type="button" onClick={tiltUp} title="Tilt Book Up (Pitch +4°)" className="px-1.5 py-0.5 rounded hover:bg-white/15 cursor-pointer">↑</button>
-                        <button type="button" onClick={tiltDown} title="Tilt Book Down (Pitch -4°)" className="px-1.5 py-0.5 rounded hover:bg-white/15 cursor-pointer">↓</button>
+                <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                    <form onSubmit={handleJumpPage} className="hidden sm:flex items-center gap-1 text-xs">
+                        <span className="text-[11px] text-white/90 whitespace-nowrap">Page</span>
+                        <input
+                            type="text"
+                            value={jumpPageInput}
+                            onChange={(e) => setJumpPageInput(e.target.value)}
+                            className="w-11 px-1.5 py-0.5 rounded bg-white text-slate-900 font-bold text-xs text-center outline-none"
+                        />
+                        <span className="text-[11px] text-white/85">/ {numPages || '—'}</span>
+                        <button
+                            type="submit"
+                            className="px-2 py-0.5 rounded bg-[#4e123b] hover:bg-[#3d0c2d] text-white text-[11px] font-bold cursor-pointer border border-white/20">
+                            GO
+                        </button>
+                    </form>
+
+                    <div className="hidden lg:flex items-center bg-black/20 px-1.5 py-1 rounded gap-1">
                         <button
                             type="button"
-                            onClick={reset3DRotation}
-                            title="Reset 3D Angle to 0°"
-                            className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${isRotated3D ? 'bg-amber-400 text-slate-950 font-extrabold' : 'text-slate-300 hover:bg-white/15'}`}>
-                            {bookYaw}°/{bookPitch}°
+                            onClick={() => setReaderTheme('light')}
+                            title="Light Mode"
+                            className={`w-4 h-4 rounded-full bg-white border cursor-pointer ${readerTheme === 'light' ? 'ring-2 ring-amber-300 border-slate-900' : 'border-white/50'}`}
+                        />
+                        <button
+                            type="button"
+                            onClick={() => setReaderTheme('sepia')}
+                            title="Sepia Mode"
+                            className={`w-4 h-4 rounded-full bg-[#f4ebd7] border cursor-pointer ${readerTheme === 'sepia' ? 'ring-2 ring-amber-300 border-amber-900' : 'border-white/50'}`}
+                        />
+                        <button
+                            type="button"
+                            onClick={() => setReaderTheme('dark')}
+                            title="Dark Mode"
+                            className={`w-4 h-4 rounded-full bg-slate-900 border cursor-pointer ${readerTheme === 'dark' ? 'ring-2 ring-amber-300 border-white' : 'border-white/50'}`}
+                        />
+                    </div>
+
+                    <div className="flex items-center bg-black/20 rounded px-1 py-0.5 gap-0.5 text-xs font-bold">
+                        <button
+                            type="button"
+                            onClick={handleTextZoomIn}
+                            disabled={textZoomLevel >= 2.0 || loading}
+                            title="Increase Text Size"
+                            className="px-1.5 py-0.5 rounded hover:bg-white/15 disabled:opacity-40 cursor-pointer">
+                            T+
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleTextZoomOut}
+                            disabled={textZoomLevel <= 0.85 || loading}
+                            title="Decrease Text Size"
+                            className="px-1.5 py-0.5 rounded hover:bg-white/15 disabled:opacity-40 cursor-pointer">
+                            T-
                         </button>
                     </div>
 
-                    {/* 2-Page Spread vs Single-Page Toggle */}
-                    <button
-                        type="button"
-                        onClick={() => setBookSpreadMode(prev => !prev)}
-                        title={bookSpreadMode ? 'Switch to Single Page' : 'Switch to Open Book Spread'}
-                        className={`flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold border transition cursor-pointer ${bookSpreadMode
-                            ? 'bg-amber-400/20 text-amber-300 border-amber-400/40'
-                            : 'bg-white/10 text-slate-200 border-white/15 hover:bg-white/20'
-                            }`}>
-                        <i className="fa-solid fa-book-open"></i>
-                        <span className="hidden md:inline">{bookSpreadMode ? 'Open Book' : 'Single Page'}</span>
-                    </button>
-
-                    {/* Light / Sepia / Dark Theme Pill */}
-                    <div className="hidden sm:flex items-center bg-[#061529] p-1 rounded-lg border border-white/10">
-                        <button type="button" onClick={() => setReaderTheme('light')} className={`px-1.5 md:px-2 py-0.5 rounded text-[11px] md:text-xs font-bold cursor-pointer ${readerTheme === 'light' ? 'bg-white text-[#0b2240]' : 'text-slate-300'}`}>Light</button>
-                        <button type="button" onClick={() => setReaderTheme('sepia')} className={`px-1.5 md:px-2 py-0.5 rounded text-[11px] md:text-xs font-bold cursor-pointer ${readerTheme === 'sepia' ? 'bg-[#f4ecd8] text-[#3d3222]' : 'text-slate-300'}`}>Sepia</button>
-                        <button type="button" onClick={() => setReaderTheme('dark')} className={`px-1.5 md:px-2 py-0.5 rounded text-[11px] md:text-xs font-bold cursor-pointer ${readerTheme === 'dark' ? 'bg-[#1e293b] text-white' : 'text-slate-300'}`}>Dark</button>
-                    </div>
-
-                    {/* FULL BOOK / PAGE ZOOM CONTROLS */}
-                    <div className="flex items-center bg-[#132c4e] border border-white/15 rounded-lg px-1.5 py-1 gap-0.5 sm:gap-1 text-[11px] sm:text-xs font-bold">
-                        <button
-                            type="button"
-                            onClick={handleZoomOut}
-                            disabled={zoomLevel <= 0.7 || loading}
-                            title="Zoom Out Page"
-                            className="hover:text-emerald-300 disabled:opacity-40 cursor-pointer px-1 py-0.5 rounded hover:bg-white/10">
-                            A-
-                        </button>
-                        <button
-                            type="button"
-                            onClick={handleZoomReset}
-                            title="Reset Page Zoom to 100%"
-                            className="text-amber-300 min-w-[34px] sm:min-w-[40px] text-center cursor-pointer">
-                            {Math.round(zoomLevel * 100)}%
-                        </button>
+                    <div className="flex items-center bg-black/20 rounded px-1 py-0.5 gap-0.5 text-xs font-bold">
                         <button
                             type="button"
                             onClick={handleZoomIn}
                             disabled={zoomLevel >= 2.6 || loading}
                             title="Zoom In Page"
-                            className="hover:text-emerald-300 disabled:opacity-40 cursor-pointer px-1 py-0.5 rounded hover:bg-white/10">
+                            className="px-1.5 py-0.5 rounded hover:bg-white/15 disabled:opacity-40 cursor-pointer">
                             A+
                         </button>
-                    </div>
-
-                    {/* FORMAT-PRESERVING TEXT ZOOM CONTROLS */}
-                    <div className="flex items-center bg-[#0d3b36] border border-emerald-400/30 rounded-lg px-1.5 py-1 gap-0.5 sm:gap-1 text-[11px] sm:text-xs font-bold">
                         <button
                             type="button"
-                            onClick={handleTextZoomOut}
-                            disabled={textZoomLevel <= 0.85 || loading}
-                            title="Zoom Out Text (Clean Same Structure)"
-                            className="hover:text-emerald-300 disabled:opacity-40 cursor-pointer px-1 py-0.5 rounded hover:bg-white/10">
-                            T-
-                        </button>
-                        <button
-                            type="button"
-                            onClick={handleTextZoomReset}
-                            title="Reset Text Zoom"
-                            className={`min-w-[36px] sm:min-w-[46px] text-center cursor-pointer ${isTextZoomed ? 'text-emerald-300 underline' : 'text-slate-200'}`}>
-                            T {Math.round(textZoomLevel * 100)}%
-                        </button>
-                        <button
-                            type="button"
-                            onClick={handleTextZoomIn}
-                            disabled={textZoomLevel >= 2.0 || loading}
-                            title="Zoom In Text (Clean Same Structure; Overflow Moves to Next Page)"
-                            className="hover:text-emerald-300 disabled:opacity-40 cursor-pointer px-1 py-0.5 rounded hover:bg-white/10">
-                            T+
+                            onClick={handleZoomOut}
+                            disabled={zoomLevel <= 0.7 || loading}
+                            title="Zoom Out Page"
+                            className="px-1.5 py-0.5 rounded hover:bg-white/15 disabled:opacity-40 cursor-pointer">
+                            A-
                         </button>
                     </div>
 
-                    {/* Bookmark */}
+                    <button
+                        type="button"
+                        onClick={() => setContinuousScrollMode(prev => !prev)}
+                        title={continuousScrollMode ? 'Continuous PDF Scroll Active' : 'Single Page View'}
+                        className={`hidden md:flex items-center px-2 py-1 rounded text-xs font-bold border transition cursor-pointer ${continuousScrollMode
+                            ? 'bg-amber-400 text-slate-950 border-amber-300'
+                            : 'bg-white/10 hover:bg-white/20 text-white border-white/15'
+                            }`}>
+                        <i className="fa-solid fa-scroll text-xs"></i>
+                    </button>
+
                     <button
                         type="button"
                         onClick={toggleBookmark}
-                        title={isCurrentPageBookmarked ? 'Remove Bookmark' : 'Bookmark Page'}
-                        className={`px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition cursor-pointer ${isCurrentPageBookmarked ? 'bg-amber-500 text-slate-950' : 'bg-[#0f8a5f] hover:bg-[#0c734f] text-white'
-                            }`}>
-                        <i className={`fa-${isCurrentPageBookmarked ? 'solid' : 'regular'} fa-bookmark`}></i>
-                        <span className="hidden lg:inline">{isCurrentPageBookmarked ? 'Bookmarked' : 'Bookmark'}</span>
+                        title={isCurrentPageBookmarked ? 'Remove Bookmark' : 'Bookmark Current Page'}
+                        className={`w-8 h-8 rounded flex items-center justify-center transition cursor-pointer ${isCurrentPageBookmarked ? 'bg-amber-400 text-slate-950' : 'bg-white/10 hover:bg-white/20 text-white'}`}>
+                        <i className={`fa-${isCurrentPageBookmarked ? 'solid' : 'regular'} fa-bookmark text-xs`}></i>
                     </button>
 
-                    {/* Close */}
+                    <button
+                        type="button"
+                        onClick={toggleFullscreenMode}
+                        title={isBrowserFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                        className="w-8 h-8 rounded bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition cursor-pointer">
+                        <i className={`fa-solid ${isBrowserFullscreen ? 'fa-compress' : 'fa-expand'} text-xs`}></i>
+                    </button>
+
                     <button
                         type="button"
                         onClick={onClose}
                         title="Close Reader"
-                        className="w-8 h-8 rounded-full bg-white/10 hover:bg-[#be1e2d] border border-white/15 flex items-center justify-center text-white transition cursor-pointer shrink-0">
+                        className="w-8 h-8 rounded bg-white/10 hover:bg-red-600 flex items-center justify-center text-white transition cursor-pointer">
                         <i className="fa-solid fa-xmark text-sm"></i>
                     </button>
                 </div>
             </header>
 
-            {/* MAIN BODY: CHAPTER DRAWER + SCROLLABLE DESK STAGE */}
+            {/* MAIN BODY: LEFT CHAPTER SIDEBAR + SMOOTH CONTINUOUS PDF SCROLL STAGE */}
             <div className="flex-1 flex overflow-hidden relative">
                 {sidebarOpen && (
-                    <aside className={`w-64 sm:w-72 border-r shrink-0 flex flex-col overflow-y-auto z-20 ${themeConfig.sidebarBg}`}>
-                        <div className="p-4">
-                            <p className={`text-[10px] font-extrabold tracking-widest uppercase mb-3 ${themeConfig.sidebarSub}`}>
-                                SECTIONS & CHAPTERS
-                            </p>
-                            <div className="space-y-1.5">
-                                {tocSections.map((sec, idx) => {
-                                    const nextSecPage = tocSections[idx + 1]?.page || (numPages + 1);
-                                    const isActive = pageNumber >= sec.page && pageNumber < nextSecPage;
-                                    return (
-                                        <button
-                                            key={idx}
-                                            type="button"
-                                            onClick={() => {
-                                                setPageNumber(sec.page);
-                                                if (isMobileViewport) setSidebarOpen(false);
-                                            }}
-                                            className={`w-full text-left px-3 py-2.5 rounded-xl transition cursor-pointer ${isActive ? 'bg-[#0b2240] text-white shadow-sm' : 'hover:bg-black/5'
-                                                }`}>
-                                            <div className="text-xs font-bold leading-snug line-clamp-2">{sec.title}</div>
-                                            <div className={`text-[10px] mt-1 font-semibold ${isActive ? 'text-slate-300' : themeConfig.sidebarSub}`}>
-                                                Page {sec.page}
-                                            </div>
-                                        </button>
-                                    );
-                                })}
-                            </div>
-
-                            {bookmarks.length > 0 && (
-                                <div className="mt-5 pt-4 border-t border-slate-300/40">
-                                    <p className={`text-[10px] font-extrabold tracking-widest uppercase mb-2 ${themeConfig.sidebarSub}`}>
-                                        MY BOOKMARKS ({bookmarks.length})
-                                    </p>
-                                    <div className="space-y-1">
-                                        {bookmarks.map((bm) => (
-                                            <button
-                                                key={bm.page}
-                                                type="button"
-                                                onClick={() => {
-                                                    setPageNumber(bm.page);
-                                                    if (isMobileViewport) setSidebarOpen(false);
-                                                }}
-                                                className={`w-full text-left px-3 py-1.5 rounded-lg text-xs flex items-center justify-between cursor-pointer ${pageNumber === bm.page ? 'bg-emerald-700 text-white font-bold' : 'hover:bg-black/5'
-                                                    }`}>
-                                                <span className="truncate pr-2">{bm.label}</span>
-                                                <span className="text-[10px] opacity-80 shrink-0">Pg {bm.page}</span>
-                                            </button>
-                                        ))}
-                                    </div>
+                    <aside className={`w-64 sm:w-72 border-r shrink-0 flex flex-col justify-between z-20 ${themeConfig.sidebarBg}`}>
+                        <div className="p-3.5 border-b border-slate-200/80 dark:border-slate-800 flex items-start gap-3">
+                            {bookCoverUrl ? (
+                                <img
+                                    src={bookCoverUrl}
+                                    alt={bookTitle}
+                                    className="w-12 h-16 object-cover rounded border border-slate-200 shadow-sm shrink-0"
+                                />
+                            ) : (
+                                <div className="w-12 h-16 rounded bg-[#6b1d52] text-white flex flex-col items-center justify-center p-1 text-center shrink-0 shadow-sm">
+                                    <span className="text-[8px] uppercase tracking-wider opacity-80">DRM</span>
+                                    <span className="text-[10px] font-extrabold leading-tight mt-0.5">BOOK</span>
                                 </div>
                             )}
+                            <div className="min-w-0 flex-1">
+                                <h3 className="font-bold text-xs sm:text-sm leading-snug line-clamp-2">
+                                    {bookTitle}
+                                </h3>
+                                <p className={`text-[11px] mt-1 truncate ${themeConfig.sidebarSub}`}>
+                                    {bookAuthor}
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="flex-1 overflow-y-auto p-3 space-y-1">
+                            {sidebarTab === 'toc' ? (
+                                <>
+                                    {filteredSections.length > 0 ? filteredSections.map((sec, idx) => {
+                                        const nextSecPage = tocSections[idx + 1]?.page || (numPages + 1);
+                                        const rangeEnd = sec.endPage || Math.max(sec.page, nextSecPage - 1);
+                                        const isActive = pageNumber >= sec.page && pageNumber <= rangeEnd;
+                                        return (
+                                            <button
+                                                key={`${sec.page}-${idx}`}
+                                                type="button"
+                                                onClick={() => handleSelectChapter(sec.page, rangeEnd)}
+                                                className={`w-full text-left px-2.5 py-2 rounded-lg transition cursor-pointer flex items-start justify-between gap-2 ${isActive
+                                                    ? 'bg-[#6b1d52] text-white font-semibold shadow-sm'
+                                                    : 'hover:bg-black/5'
+                                                    }`}>
+                                                <span className={`text-[11px] leading-snug ${sec.isSub ? 'pl-2' : 'font-semibold'}`}>
+                                                    {sec.title}
+                                                </span>
+                                                <span className={`text-[10px] shrink-0 font-bold ${isActive ? 'text-amber-200' : themeConfig.sidebarSub}`}>
+                                                    P.{sec.page}
+                                                </span>
+                                            </button>
+                                        );
+                                    }) : (
+                                        <p className={`text-xs text-center py-6 ${themeConfig.sidebarSub}`}>
+                                            No matching sections found.
+                                        </p>
+                                    )}
+                                </>
+                            ) : (
+                                <div className="space-y-1.5">
+                                    {bookmarks.length > 0 ? bookmarks.map((bm) => (
+                                        <button
+                                            key={bm.page}
+                                            type="button"
+                                            onClick={() => {
+                                                setActiveChapterRange(null);
+                                                setPageNumber(bm.page);
+                                                setJumpPageInput(String(bm.page));
+                                                requestAnimationFrame(() => scrollToPageCard(bm.page));
+                                                if (isMobileViewport) setSidebarOpen(false);
+                                            }}
+                                            className={`w-full text-left px-2.5 py-2 rounded-lg text-xs flex items-center justify-between cursor-pointer ${pageNumber === bm.page ? 'bg-[#6b1d52] text-white font-bold' : 'hover:bg-black/5'
+                                                }`}>
+                                            <span className="truncate pr-2">{bm.label}</span>
+                                            <span className="text-[10px] font-bold shrink-0">Pg {bm.page}</span>
+                                        </button>
+                                    )) : (
+                                        <p className={`text-xs text-center py-6 ${themeConfig.sidebarSub}`}>
+                                            No bookmarks added yet.
+                                        </p>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="h-10 border-t border-slate-200 dark:border-slate-800 grid grid-cols-2 shrink-0 text-xs font-bold">
+                            <button
+                                type="button"
+                                onClick={() => setSidebarTab('toc')}
+                                className={`flex items-center justify-center gap-1.5 cursor-pointer transition ${sidebarTab === 'toc' ? 'bg-[#6b1d52] text-white' : 'hover:bg-black/5'}`}>
+                                <i className="fa-solid fa-list text-[11px]"></i>
+                                <span>TOC</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setSidebarTab('index')}
+                                className={`flex items-center justify-center gap-1.5 cursor-pointer transition ${sidebarTab === 'index' ? 'bg-[#6b1d52] text-white' : 'hover:bg-black/5'}`}>
+                                <i className="fa-solid fa-bookmark text-[11px]"></i>
+                                <span>Bookmarks ({bookmarks.length})</span>
+                            </button>
                         </div>
                     </aside>
                 )}
 
-                {/* WOODEN TABLE DESK STAGE (Clip-Free Scroll Container) */}
+                {/* SMOOTH CONTINUOUS PDF SCROLL STAGE */}
                 <main
                     ref={containerRef}
+                    onScroll={handleContainerScroll}
                     onWheel={handleWheelScroll}
                     onTouchStart={handleTouchStart}
                     onTouchMove={handleTouchMove}
                     onTouchEnd={handleTouchEnd}
-                    className="flex-1 overflow-auto relative drm-wood-desk drm-book-perspective">
-                    <div className="drm-desk-scroll-stage">
+                    className={`flex-1 overflow-auto relative drm-reader-canvas-stage ${themeConfig.stageClass}`}>
+                    <div ref={continuousContainerRef} className="drm-pdf-scroll-stack">
                         {loading ? (
-                            <div className="m-auto bg-black/50 backdrop-blur-md px-6 py-5 rounded-2xl flex flex-col items-center gap-3 text-amber-100 border border-white/15 shadow-2xl">
-                                <i className="fa-solid fa-book-open fa-fade text-3xl text-amber-400"></i>
-                                <span className="text-xs font-bold uppercase tracking-wider">Opening 3D Hardcover DRM Edition...</span>
+                            <div className="m-auto bg-white px-6 py-5 rounded-xl flex flex-col items-center gap-3 text-slate-800 border border-slate-200 shadow-sm">
+                                <i className="fa-solid fa-book-open fa-fade text-3xl text-[#6b1d52]"></i>
+                                <span className="text-xs font-bold uppercase tracking-wider">Opening DRM Reader...</span>
                             </div>
                         ) : errorMsg ? (
-                            <div className="m-auto bg-red-50 border border-red-300 text-red-800 p-5 rounded-2xl text-xs font-bold max-w-md text-center shadow-xl">
+                            <div className="m-auto bg-red-50 border border-red-300 text-red-800 p-5 rounded-xl text-xs font-bold max-w-md text-center shadow-sm">
                                 ⚠️ {errorMsg}
                             </div>
                         ) : (
-                            /* 3D ROTATABLE WRAPPER */
-                            <div
-                                onMouseDown={handleCoverMouseDown}
-                                title="Drag cover border to rotate in 3D (or pinch with 2 fingers)"
-                                style={{
-                                    transform: `rotateX(${bookPitch}deg) rotateY(${bookYaw}deg)`
-                                }}
-                                className={`relative shrink-0 drm-3d-rotatable-book cursor-grab active:cursor-grabbing ${dragRotateRef.current.active ? 'is-dragging' : ''} ${isBlurred ? 'blur-xl opacity-30' : ''}`}>
+                            <div className={`flex flex-col items-stretch gap-3 w-full ${isBlurred ? 'blur-xl opacity-30' : ''}`}>
+                                {visiblePages.map((pgNum) => (
+                                    <div
+                                        key={pgNum}
+                                        ref={(el) => { pageCardRefs.current[pgNum] = el; }}
+                                        className={`drm-pdf-page-sheet px-3 py-2.5 sm:px-4 sm:py-3 transition-colors ${themeConfig.paperBg}`}>
 
-                                {/* MAROON HARDCOVER BOOK OUTER COVER */}
-                                <div className="relative drm-hardcover-board cursor-default">
+                                        <div className="w-full flex items-center justify-between text-[10px] tracking-wider uppercase font-semibold opacity-65 pb-1 mb-2 border-b border-current/15">
+                                            <span>{bookTitle}</span>
+                                            <span>PAGE {pgNum}</span>
+                                        </div>
 
-                                    {/* STACKED PAPER THICKNESS */}
-                                    <div className={`relative flex flex-col sm:flex-row items-stretch ${bookSpreadMode ? 'drm-page-stack-left drm-page-stack-right' : 'rounded-lg'}`}>
-
-                                        {/* LEFT / SINGLE OPEN PAGE */}
                                         <div
-                                            onClick={(e) => handlePageSurfaceClick(e, 'left')}
-                                            title={bookSpreadMode ? (leftDisplayPage > 1 ? "Click for Flip Back (Previous)" : "Click for Flip Next") : "Click right side for Next page or left side for Flip Back"}
-                                            className={`drm-page-host drm-paper-leaf-left relative px-3 py-3 sm:px-6 sm:py-5 ${bookSpreadMode ? 'sm:border-r border-slate-400/50' : ''} transition-colors cursor-pointer ${themeConfig.paperBg}`}>
-
-                                            <div className="flex items-center justify-between text-[9px] sm:text-[10px] tracking-widest uppercase font-semibold opacity-60 pb-1.5 mb-2 border-b border-current/15">
-                                                <span>B.JainRX</span>
-                                                <span>PAGE {leftDisplayPage}</span>
-                                            </div>
-
-                                            <div ref={leftStageRef} className="relative inline-block overflow-hidden">
+                                            style={{ minHeight: `${estimatedPageHeight}px` }}
+                                            className="w-full flex justify-center items-start">
+                                            <div className="relative inline-block overflow-hidden">
                                                 <canvas
-                                                    ref={leftCanvasRef}
+                                                    ref={(el) => { pageCanvasRefs.current[pgNum] = el; }}
                                                     style={{ filter: themeConfig.canvasFilter }}
                                                     className="block select-none pointer-events-none"
                                                 />
                                                 <div
-                                                    ref={leftTextLayerRef}
-                                                    className="drm-text-zoom-layer"
+                                                    ref={(el) => { pageTextLayerRefs.current[pgNum] = el; }}
+                                                    className="drm-pdf-text-layer"
                                                 />
-                                                {/* Persistent Watermark Guard */}
                                                 <div className="drm-persistent-watermark-layer" aria-hidden="true">
                                                     <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
                                                     <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
@@ -1767,88 +1588,9 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                                                     <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
                                                 </div>
                                             </div>
-
-                                            {leftDisplayPage < numPages && (
-                                                <div className="drm-page-curl-corner pointer-events-none absolute bottom-0 right-0 w-5 h-5 sm:w-6 sm:h-6 rounded-tl-lg"></div>
-                                            )}
                                         </div>
-
-                                        {/* RIGHT OPEN PAGE */}
-                                        {bookSpreadMode && (
-                                            <div
-                                                onClick={(e) => handlePageSurfaceClick(e, 'right')}
-                                                title={rightDisplayPage <= numPages ? "Click to flip next page" : "Click to flip back"}
-                                                className={`drm-page-host drm-paper-leaf-right relative px-3 py-3 sm:px-6 sm:py-5 transition-colors cursor-pointer ${themeConfig.paperBg}`}>
-
-                                                <div className="flex items-center justify-between text-[9px] sm:text-[10px] tracking-widest uppercase font-semibold opacity-60 pb-1.5 mb-2 border-b border-current/15">
-                                                    <span>{bookCategory}</span>
-                                                    <span>{rightDisplayPage <= numPages ? `PAGE ${rightDisplayPage}` : 'END OF BOOK'}</span>
-                                                </div>
-
-                                                <div ref={rightStageRef} className="relative inline-block overflow-hidden">
-                                                    <canvas
-                                                        ref={rightCanvasRef}
-                                                        style={{ filter: themeConfig.canvasFilter }}
-                                                        className="block select-none pointer-events-none"
-                                                    />
-                                                    <div
-                                                        ref={rightTextLayerRef}
-                                                        className="drm-text-zoom-layer"
-                                                    />
-                                                    {/* Persistent Watermark Guard */}
-                                                    <div className="drm-persistent-watermark-layer" aria-hidden="true">
-                                                        <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
-                                                        <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
-                                                        <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
-                                                        <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
-                                                        <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
-                                                        <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
-                                                    </div>
-                                                </div>
-
-                                                {rightDisplayPage < numPages && (
-                                                    <div className="drm-page-curl-corner pointer-events-none absolute bottom-0 right-0 w-5 h-5 sm:w-6 sm:h-6 rounded-tl-lg"></div>
-                                                )}
-                                            </div>
-                                        )}
-
-                                        {/* 3D ANIMATED TURNING PAPER LEAF */}
-                                        {flipDirection && (
-                                            <div
-                                                style={{
-                                                    position: 'absolute',
-                                                    top: 0,
-                                                    bottom: 0,
-                                                    left: bookSpreadMode ? 'calc(50% - 4px)' : '0',
-                                                    width: bookSpreadMode ? 'calc(50% - 4px)' : '100%',
-                                                    transformOrigin: 'left center',
-                                                    transform: flipDirection === 'next'
-                                                        ? `rotateY(${-flipAngle}deg)`
-                                                        : `rotateY(${-(180 - flipAngle)}deg)`,
-                                                    zIndex: 50,
-                                                    pointerEvents: 'none'
-                                                }}
-                                                className="drm-flip-leaf">
-
-                                                <div className={`drm-flip-face drm-paper-leaf-right absolute inset-0 px-3 py-3 sm:px-6 sm:py-5 border-l border-slate-400/60 shadow-[0_20px_40px_rgba(0,0,0,0.45)] flex flex-col justify-center items-center ${themeConfig.paperBg}`}>
-                                                    <canvas
-                                                        ref={flipFrontCanvasRef}
-                                                        style={{ filter: themeConfig.canvasFilter }}
-                                                        className="max-w-full max-h-full object-contain"
-                                                    />
-                                                </div>
-
-                                                <div className={`drm-flip-face-back drm-paper-leaf-left absolute inset-0 px-3 py-3 sm:px-6 sm:py-5 border-r border-slate-400/60 shadow-[0_20px_40px_rgba(0,0,0,0.45)] flex flex-col justify-center items-center ${themeConfig.paperBg}`}>
-                                                    <canvas
-                                                        ref={flipBackCanvasRef}
-                                                        style={{ filter: themeConfig.canvasFilter }}
-                                                        className="max-w-full max-h-full object-contain"
-                                                    />
-                                                </div>
-                                            </div>
-                                        )}
                                     </div>
-                                </div>
+                                ))}
                             </div>
                         )}
                     </div>
@@ -1856,79 +1598,54 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             </div>
 
             {/* BOTTOM NAVIGATION FOOTER BAR */}
-            <footer className={`min-h-12 border-t px-2 sm:px-4 md:px-6 py-1.5 flex items-center justify-between shrink-0 z-30 gap-2 ${themeConfig.footerBg}`}>
+            <footer className={`h-11 border-t px-2 sm:px-4 md:px-6 flex items-center justify-between shrink-0 z-30 gap-2 ${themeConfig.footerBg}`}>
                 <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-semibold flex-wrap">
                     <span>
-                        {bookSpreadMode && rightDisplayPage <= numPages
-                            ? <>Pages <strong>{leftDisplayPage}–{rightDisplayPage}</strong> of <strong>{numPages || '—'}</strong></>
-                            : <>Page <strong>{leftDisplayPage}</strong> of <strong>{numPages || '—'}</strong></>
-                        }
+                        Page <strong>{pageNumber}</strong> of <strong>{numPages || '—'}</strong>
                     </span>
 
-                    {hasTextOverflow && leftDisplayPage < numPages && (
+                    {activeChapterRange && (
                         <button
                             type="button"
-                            onClick={() => triggerPhysicalPageFlip('next')}
-                            className="text-[10px] bg-emerald-500 text-slate-950 hover:bg-emerald-400 px-2 py-0.5 rounded font-extrabold cursor-pointer">
-                            Zoom Overflow → Next Page
+                            onClick={() => setActiveChapterRange(null)}
+                            className="text-[10px] bg-[#6b1d52]/15 text-[#6b1d52] dark:text-amber-200 px-2 py-0.5 rounded font-bold cursor-pointer">
+                            Chapter Pages {activeChapterRange.start}–{activeChapterRange.end} (Show All)
                         </button>
                     )}
 
-                    {isRotated3D && (
-                        <button
-                            type="button"
-                            onClick={reset3DRotation}
-                            className="hidden sm:inline-block text-[10px] bg-amber-400/20 text-amber-300 border border-amber-400/40 px-2 py-0.5 rounded font-bold cursor-pointer">
-                            Reset 3D ({bookYaw}°, {bookPitch}°)
-                        </button>
-                    )}
                     {isZoomed && (
                         <button
                             type="button"
                             onClick={handleZoomReset}
-                            className="text-[10px] bg-white/15 hover:bg-white/25 px-2 py-0.5 rounded font-bold cursor-pointer">
-                            Reset {Math.round(zoomLevel * 100)}%
+                            className="text-[10px] bg-black/10 hover:bg-black/15 px-2 py-0.5 rounded font-bold cursor-pointer">
+                            Zoom {Math.round(zoomLevel * 100)}% (Reset)
                         </button>
                     )}
                     {isTextZoomed && (
                         <button
                             type="button"
                             onClick={handleTextZoomReset}
-                            className="text-[10px] bg-emerald-500/25 text-emerald-200 border border-emerald-400/40 hover:bg-emerald-500/35 px-2 py-0.5 rounded font-bold cursor-pointer">
-                            Reset T {Math.round(textZoomLevel * 100)}%
+                            className="text-[10px] bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 border border-emerald-500/40 px-2 py-0.5 rounded font-bold cursor-pointer">
+                            Text {Math.round(textZoomLevel * 100)}% (Reset)
                         </button>
                     )}
                 </div>
 
-                {/* Quick Page Jump */}
-                <form onSubmit={handleJumpPage} className="hidden md:flex items-center gap-1.5 text-xs">
-                    <span className="opacity-75">Jump to Page:</span>
-                    <input
-                        type="text"
-                        value={jumpPageInput}
-                        onChange={(e) => setJumpPageInput(e.target.value)}
-                        className="w-12 px-1.5 py-0.5 rounded border border-white/25 bg-white/10 text-center font-bold text-xs outline-none"
-                    />
-                    <button type="submit" className="text-[10px] bg-amber-500 text-slate-950 px-2.5 py-1 rounded font-extrabold cursor-pointer">
-                        Go
-                    </button>
-                </form>
-
-                {/* ← Flip Back & Flip Next → Buttons */}
+                {/* Previous & Next Page Buttons */}
                 <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                     <button
                         type="button"
-                        disabled={leftDisplayPage <= 1 || loading}
-                        onClick={() => triggerPhysicalPageFlip('prev')}
-                        className="px-2.5 sm:px-3.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[11px] sm:text-xs font-bold disabled:opacity-35 transition cursor-pointer">
-                        ← <span className="hidden sm:inline">Flip </span>Back
+                        disabled={pageNumber <= 1 || loading}
+                        onClick={() => handlePageChange('prev')}
+                        className="px-2.5 sm:px-3.5 py-1 rounded-md bg-black/10 hover:bg-black/15 text-[11px] sm:text-xs font-bold disabled:opacity-35 transition cursor-pointer">
+                        ← Prev
                     </button>
                     <button
                         type="button"
-                        disabled={(bookSpreadMode ? rightDisplayPage >= numPages : leftDisplayPage >= numPages) || loading}
-                        onClick={() => triggerPhysicalPageFlip('next')}
-                        className="px-3 sm:px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] sm:text-xs font-extrabold disabled:opacity-35 transition cursor-pointer shadow">
-                        <span className="hidden sm:inline">Flip </span>Next →
+                        disabled={pageNumber >= numPages || loading}
+                        onClick={() => handlePageChange('next')}
+                        className="px-3 sm:px-4 py-1 rounded-md bg-[#6b1d52] hover:bg-[#551541] text-white text-[11px] sm:text-xs font-extrabold disabled:opacity-35 transition cursor-pointer shadow-sm">
+                        Next →
                     </button>
                 </div>
             </footer>
@@ -1938,729 +1655,287 @@ function SecurePdfViewerModal({ book, user, onClose }) {
 window.SecurePdfViewerModal = SecurePdfViewerModal;
 const FALLBACK_BOOK_COVER = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='400' viewBox='0 0 300 400'><rect width='300' height='400' fill='%230B1325'/><rect x='18' y='18' width='264' height='364' rx='10' fill='none' stroke='%2300A884' stroke-opacity='0.45' stroke-width='2'/><text x='150' y='185' fill='%23ffffff' font-family='Arial,sans-serif' font-size='22' font-weight='bold' text-anchor='middle'>B.JainRx</text><text x='150' y='215' fill='%2334d399' font-family='Arial,sans-serif' font-size='13' text-anchor='middle'>Digital Homeopathy Library</text></svg>";
 
-// ============================================================================
-// 10 PROJECT-SPECIFIC BANNERS + FULL 3D BACKGROUND SCENE & SHOWCASE
-// ============================================================================
 const BJAINRX_HERO_BANNERS = [
     {
         id: 1,
-        badge: "Banner 01 • Core Clinical Pillar",
-        tag: "Materia Medica",
-        titlePrefix: "Authentic",
-        titleHighlight: "Materia Medica",
-        titleSuffix: "Digital Editions",
-        subtitle: "Explore classical and modern remedy pictures, keynotes, and clinical provings with instant rubric & symptom lookup.",
-        statLabel: "Verified Remedies",
-        statValue: "3,500+",
-        accentFrom: "from-emerald-300",
-        accentTo: "to-teal-100",
-        glowColor: "rgba(0, 168, 132, 0.30)",
-        bgImage: "/images/banners/banner-01-materia-medica.jpg",
-        sceneMood: "warm-library",
-        hudTitle: "Materia Medica & Remedy Matrix",
-        hudSub: "3,500+ Verified Remedies • Keynotes & Clinical Provings",
-        icon: "fa-pills",
-        ctaText: "Explore Materia Medica",
-        filterCategory: "Materia Medica",
-        actionType: "category"
+        code: "01",
+        tag: "Homeopathy Library",
+        title: "Authentic Homeopathy Book Library",
+        subtitle: "Materia Medica, Repertory, Organon, Clinical Therapeutics & Homeopathy Pharmacy editions in one place.",
+        ctaText: "Browse All Books",
+        targetId: "all-books-sidebar-section"
     },
     {
         id: 2,
-        badge: "Banner 02 • Repertorization Engine",
-        tag: "Repertory",
-        titlePrefix: "Precision",
-        titleHighlight: "Repertory & Rubrics",
-        titleSuffix: "At Your Fingertips",
-        subtitle: "Kent, Synthesis, Boenninghausen, and clinical repertories structured for fast case analysis and accurate prescription.",
-        statLabel: "Indexed Rubrics",
-        statValue: "1,20,000+",
-        accentFrom: "from-amber-200",
-        accentTo: "to-yellow-100",
-        glowColor: "rgba(212, 175, 55, 0.30)",
-        bgImage: "/images/banners/banner-02-repertory.jpg",
-        sceneMood: "amber-study",
-        hudTitle: "Repertory & Rubric Analyzer",
-        hudSub: "1,20,000+ Rubrics • Kent, Synthesis & Boenninghausen",
-        icon: "fa-list-check",
-        ctaText: "Browse Repertories",
-        filterCategory: "Repertory",
-        actionType: "category"
+        code: "02",
+        tag: "Materia Medica",
+        title: "Classical & Clinical Materia Medica",
+        subtitle: "Remedy pictures, keynotes, provings, and clinical reference volumes for practitioners and students.",
+        ctaText: "Explore Materia Medica",
+        targetId: "all-books-sidebar-section",
+        category: "Materia Medica"
     },
     {
         id: 3,
-        badge: "Banner 03 • Hahnemannian Foundation",
-        tag: "Organon",
-        titlePrefix: "Master the",
-        titleHighlight: "Organon of Medicine",
-        titleSuffix: "& Philosophy",
-        subtitle: "Deep-dive into foundational aphorisms, chronic miasms, and constitutional homeopathy curated for students & scholars.",
-        statLabel: "Classic Editions",
-        statValue: "180+",
-        accentFrom: "from-sky-200",
-        accentTo: "to-cyan-100",
-        glowColor: "rgba(56, 189, 248, 0.28)",
-        bgImage: "/images/banners/banner-03-organon.jpg",
-        sceneMood: "classic-archive",
-        hudTitle: "Organon-Based Medicine",
-        hudSub: "Aphorisms, Miasmatic Analysis & Constitutional Philosophy",
-        icon: "fa-book-journal-whills",
-        ctaText: "Read Organon Titles",
-        filterCategory: "Organon",
-        actionType: "category"
+        code: "03",
+        tag: "Repertory",
+        title: "Homoeopathic Repertories & Rubrics",
+        subtitle: "Structured repertory reference books for accurate rubric selection and case analysis.",
+        ctaText: "Explore Repertory",
+        targetId: "all-books-sidebar-section",
+        category: "Repertory"
     },
     {
         id: 4,
-        badge: "Banner 04 • Practice & Therapeutics",
-        tag: "Clinical",
-        titlePrefix: "Evidence-Based",
-        titleHighlight: "Clinical Therapeutics",
-        titleSuffix: "For Practitioners",
-        subtitle: "Practical clinical guides across pediatrics, dermatology, oncology, and acute/chronic case management.",
-        statLabel: "Clinical Guides",
-        statValue: "950+",
-        accentFrom: "from-purple-200",
-        accentTo: "to-indigo-100",
-        glowColor: "rgba(168, 85, 247, 0.26)",
-        bgImage: "/images/banners/banner-04-clinical.jpg",
-        sceneMood: "clinical-desk",
-        hudTitle: "Clinical Therapeutics Desk",
-        hudSub: "950+ Case Guides • Pediatrics, Skin & Chronic Care",
-        icon: "fa-stethoscope",
-        ctaText: "View Clinical Books",
-        filterCategory: "Clinical",
-        actionType: "category"
+        code: "04",
+        tag: "Organon",
+        title: "Organon of Medicine & Philosophy",
+        subtitle: "Hahnemannian principles, aphorisms, miasmatic concepts, and foundational homeopathy literature.",
+        ctaText: "Explore Organon",
+        targetId: "all-books-sidebar-section",
+        category: "Organon"
     },
     {
         id: 5,
-        badge: "Banner 05 • Potency & Preparation",
-        tag: "Pharmacy",
-        titlePrefix: "Homoeopathic",
-        titleHighlight: "Pharmacy & Potency",
-        titleSuffix: "Standards",
-        subtitle: "Authentic reference texts on decimal, centesimal, and 50-millesimal scales, drug proving, and pharmacopoeia.",
-        statLabel: "Pharmacopoeia Refs",
-        statValue: "240+",
-        accentFrom: "from-emerald-200",
-        accentTo: "to-lime-100",
-        glowColor: "rgba(16, 185, 129, 0.28)",
-        bgImage: "/images/banners/banner-05-pharmacy.jpg",
-        sceneMood: "apothecary-gold",
-        hudTitle: "Homoeopathic Pharmacy & Potency",
-        hudSub: "240+ References • 50-Millesimal, LM & Pharmacopoeia",
-        icon: "fa-vial",
-        ctaText: "Explore Pharmacy",
-        filterCategory: "Pharmacy",
-        actionType: "category"
+        code: "05",
+        tag: "Clinical",
+        title: "Homeopathic Clinical Practice Guides",
+        subtitle: "Practical therapeutic references for acute and chronic clinical conditions.",
+        ctaText: "Explore Clinical",
+        targetId: "all-books-sidebar-section",
+        category: "Clinical"
     },
     {
         id: 6,
-        badge: "Banner 06 • Peer-Reviewed Research",
-        tag: "Journals",
-        titlePrefix: "Academic & Clinical",
-        titleHighlight: "Homeopathy Journals",
-        titleSuffix: "Latest Issues",
-        subtitle: "Stay updated with peer-reviewed research papers, clinical trials, and institutional case reports.",
-        statLabel: "Research Archives",
-        statValue: "500+",
-        accentFrom: "from-fuchsia-200",
-        accentTo: "to-pink-100",
-        glowColor: "rgba(217, 70, 239, 0.24)",
-        bgImage: "/images/banners/banner-06-journals.jpg",
-        sceneMood: "research-hall",
-        hudTitle: "Peer-Reviewed Research Journals",
-        hudSub: "500+ Issues • Clinical Trials & Institutional Papers",
-        icon: "fa-newspaper",
-        ctaText: "Open Journals",
-        filterCategory: "All",
-        actionType: "catalog"
+        code: "06",
+        tag: "Pharmacy",
+        title: "Homoeopathic Pharmacy & Posology",
+        subtitle: "Potency scales, mother tinctures, drug preparation, and pharmacopoeia texts.",
+        ctaText: "Explore Pharmacy",
+        targetId: "all-books-sidebar-section",
+        category: "Pharmacy"
     },
     {
         id: 7,
-        badge: "Banner 07 • Global Medical Community",
-        tag: "60,000+ Doctors",
-        titlePrefix: "Trusted by",
-        titleHighlight: "60,000+ Homeopaths",
-        titleSuffix: "Worldwide Since 1966",
-        subtitle: "Powering homeopathic medical colleges, clinics, and independent doctors across 120+ countries.",
-        statLabel: "Doctors Network",
-        statValue: "60,000+",
-        accentFrom: "from-amber-200",
-        accentTo: "to-orange-100",
-        glowColor: "rgba(245, 158, 11, 0.28)",
-        bgImage: "/images/banners/banner-07-doctors.jpg",
-        sceneMood: "warm-library",
-        hudTitle: "60,000+ Doctors Network",
-        hudSub: "Colleges, Clinics & Practitioners Across 120+ Countries",
-        icon: "fa-user-doctor",
-        ctaText: "Join Practitioner Network",
-        filterCategory: "All",
-        actionType: "auth"
+        code: "07",
+        tag: "New Releases",
+        title: "Newly Released Homeopathy Books",
+        subtitle: "Latest editions, updated titles, and newly added homeopathy books in the catalog.",
+        ctaText: "View New Releases",
+        targetId: "new-releases-section"
     },
     {
         id: 8,
-        badge: "Banner 08 • Anti-Piracy Security",
-        tag: "100% DRM Vault",
-        titlePrefix: "Dynamic Watermark &",
-        titleHighlight: "3D DRM Reader",
-        titleSuffix: "Copyright Shield",
-        subtitle: "Every page renders with user-specific watermarks, anti-copy protection, and smooth 3D page-turn physics.",
-        statLabel: "Security Grade",
-        statValue: "AES + DRM",
-        accentFrom: "from-rose-200",
-        accentTo: "to-amber-100",
-        glowColor: "rgba(244, 63, 94, 0.24)",
-        bgImage: "/images/banners/banner-08-drm.jpg",
-        sceneMood: "amber-study",
-        hudTitle: "Encrypted 3D DRM Vault",
-        hudSub: "Dynamic User Watermark • Anti-Piracy Page Protection",
-        icon: "fa-shield-halved",
-        ctaText: "See How DRM Works",
-        filterCategory: "All",
-        actionType: "services"
+        code: "08",
+        tag: "Most Read",
+        title: "Most Read Homeopathy Editions",
+        subtitle: "Popular titles widely read by homeopathic doctors, researchers, and BHMS students.",
+        ctaText: "View Most Read",
+        targetId: "most-read-section"
     },
     {
         id: 9,
-        badge: "Banner 09 • Seamless Cloud Sync",
-        tag: "Auto Page Sync",
-        titlePrefix: "Resume Reading",
-        titleHighlight: "Across Any Device",
-        titleSuffix: "In Real Time",
-        subtitle: "Start a chapter on desktop and continue from the exact page on tablet or mobile with cloud progress sync.",
-        statLabel: "Sync Accuracy",
-        statValue: "99.9%",
-        accentFrom: "from-teal-200",
-        accentTo: "to-emerald-100",
-        glowColor: "rgba(20, 184, 166, 0.28)",
-        bgImage: "/images/banners/banner-09-cloud-sync.jpg",
-        sceneMood: "classic-archive",
-        hudTitle: "Multi-Device Cloud Page Sync",
-        hudSub: "Instant Bookmark & Page Sync Across Desktop, Tab & Mobile",
-        icon: "fa-cloud-arrow-down",
-        ctaText: "Explore Membership Plans",
-        filterCategory: "All",
-        actionType: "plans"
+        code: "09",
+        tag: "Journals",
+        title: "Homeopathy Journals & Periodicals",
+        subtitle: "Research journals, clinical case reports, and academic homeopathy publications.",
+        ctaText: "View Journals",
+        targetId: "journals-section"
     },
     {
         id: 10,
-        badge: "Banner 10 • Value Bundles & Passes",
-        tag: "Curated Bundles",
-        titlePrefix: "Save More With",
-        titleHighlight: "Clinical Book Bundles",
-        titleSuffix: "& Reader Plans",
-        subtitle: "Unlock multi-book clinical collections and flexible validity passes tailored for students and clinics.",
-        statLabel: "Bundle Savings",
-        statValue: "Up to 40%",
-        accentFrom: "from-goldAccent",
-        accentTo: "to-emerald-100",
-        glowColor: "rgba(212, 175, 55, 0.30)",
-        bgImage: "/images/banners/banner-10-bundles.jpg",
-        sceneMood: "apothecary-gold",
-        hudTitle: "Curated Clinical Book Bundles",
-        hudSub: "Save Up to 40% With Multi-Title & Validity Passes",
-        icon: "fa-layer-group",
-        ctaText: "View Plans & Bundles",
-        filterCategory: "All",
-        actionType: "plans"
+        code: "10",
+        tag: "Digital Reader",
+        title: "Protected Online Homeopathy Reading",
+        subtitle: "Search by book name, author, ISBN, or category and open any accessible edition directly.",
+        ctaText: "Search & Read",
+        targetId: "all-books-sidebar-section"
     }
 ];
 
 function Hero3DBannerShowcase({
-    storeBooks,
-    getBookAuthorName,
-    getBookCategoryName,
-    handleReadAccess,
     searchQuery,
     setSearchQuery,
     setSelectedCategoryFilter,
     scrollToHomeSection,
-    user,
-    isAdmin,
-    setSelectedRoleInput,
-    openAuthModal,
-    changeNavState,
     searchFieldMode = 'all',
     setSearchFieldMode,
     selectedCategoryFilter = 'All',
     categoriesList = [],
-    extractBookIsbn,
     isListeningVoice = false,
     voiceSearchNotice = '',
     handleToggleVoiceSearch
 }) {
-    const [activeBannerIdx, setActiveBannerIdx] = useState(0);
-    const [isPaused, setIsPaused] = useState(false);
-    const [tilt3D, setTilt3D] = useState({ rx: 0, ry: 0, px: 50, py: 50 });
+    const [activeIdx, setActiveIdx] = useState(0);
+    const [paused, setPaused] = useState(false);
 
-    const totalBanners = BJAINRX_HERO_BANNERS.length;
-    const currentBanner = BJAINRX_HERO_BANNERS[activeBannerIdx] || BJAINRX_HERO_BANNERS[0];
+    const total = BJAINRX_HERO_BANNERS.length;
+    const banner = BJAINRX_HERO_BANNERS[activeIdx] || BJAINRX_HERO_BANNERS[0];
 
-    const goNextBanner = useCallback(() => {
-        setActiveBannerIdx(prev => (prev + 1) % totalBanners);
-    }, [totalBanners]);
+    const nextBanner = useCallback(() => {
+        setActiveIdx(prev => (prev + 1) % total);
+    }, [total]);
 
-    const goPrevBanner = useCallback(() => {
-        setActiveBannerIdx(prev => (prev - 1 + totalBanners) % totalBanners);
-    }, [totalBanners]);
+    const prevBanner = useCallback(() => {
+        setActiveIdx(prev => (prev - 1 + total) % total);
+    }, [total]);
 
     useEffect(() => {
-        if (isPaused) return;
+        if (paused) return;
         const timer = setInterval(() => {
-            goNextBanner();
-        }, 4500);
+            nextBanner();
+        }, 4200);
         return () => clearInterval(timer);
-    }, [isPaused, goNextBanner]);
+    }, [paused, nextBanner]);
 
-    const handleStageMouseMove = (e) => {
-        const rect = e.currentTarget.getBoundingClientRect();
-        const normX = (e.clientX - rect.left) / rect.width - 0.5;
-        const normY = (e.clientY - rect.top) / rect.height - 0.5;
-        setTilt3D({
-            ry: Number((normX * 10).toFixed(2)),
-            rx: Number((-normY * 7).toFixed(2)),
-            px: Math.round(((e.clientX - rect.left) / rect.width) * 100),
-            py: Math.round(((e.clientY - rect.top) / rect.height) * 100)
-        });
-    };
-
-    const handleStageMouseLeave = () => {
-        setTilt3D({ rx: 0, ry: 0, px: 50, py: 50 });
-    };
-
-    const handleBannerCtaClick = (banner) => {
-        if (banner.actionType === 'category') {
-            setSelectedCategoryFilter(banner.filterCategory);
-            scrollToHomeSection('catalog-section');
-        } else if (banner.actionType === 'auth') {
-            if (!user.isLoggedIn) {
-                setSelectedRoleInput('Reader');
-                openAuthModal('register');
-            } else {
-                scrollToHomeSection('catalog-section');
-            }
-        } else if (banner.actionType === 'services') {
-            scrollToHomeSection('services');
-        } else if (banner.actionType === 'plans') {
-            if (user.isLoggedIn && !isAdmin) changeNavState({ activeTab: 'user-plans' });
-            else scrollToHomeSection('plans');
-        } else {
-            scrollToHomeSection('catalog-section');
-        }
-    };
-
-    const matchedBook =
-        storeBooks.find(b => getBookCategoryName(b).toLowerCase().includes(currentBanner.tag.toLowerCase())) ||
-        storeBooks[activeBannerIdx % Math.max(1, storeBooks.length)] ||
-        storeBooks[0];
-
-    const featuredCover = matchedBook?.image || matchedBook?.Image || '/images/default-cover.png';
-    const featuredTitle = matchedBook?.itemName || matchedBook?.ItemName || "Kent's Lectures on Materia Medica";
-    const featuredAuthor = matchedBook ? getBookAuthorName(matchedBook) : 'Dr. James Tyler Kent';
-    const featuredCategory = matchedBook ? getBookCategoryName(matchedBook) : currentBanner.tag;
-    const featuredPrice = matchedBook?.price !== undefined ? matchedBook.price : (matchedBook?.Price ?? 499);
-
-   
-    const slidePalette = [
-        'from-[#1b120b]/85 via-[#0b1925]/75 to-[#07111b]/90',
-        'from-[#1f1608]/85 via-[#101c24]/75 to-[#08121a]/90',
-        'from-[#091b29]/85 via-[#0d2230]/75 to-[#061018]/90',
-        'from-[#160f29]/85 via-[#0b1925]/75 to-[#07111b]/90',
-        'from-[#09211b]/85 via-[#0d2224]/75 to-[#061213]/90',
-        'from-[#240e24]/85 via-[#0e1a28]/75 to-[#07111b]/90',
-        'from-[#231507]/85 via-[#0b1925]/75 to-[#07111b]/90',
-        'from-[#240d16]/85 via-[#0b1925]/75 to-[#07111b]/90',
-        'from-[#082024]/85 via-[#0b1925]/75 to-[#07111b]/90',
-        'from-[#1f1807]/85 via-[#0b1925]/75 to-[#07111b]/90'
-    ];
-    const activeOverlay = slidePalette[activeBannerIdx % slidePalette.length];
+    const categoryOptions = Array.isArray(categoriesList) && categoriesList.length > 0
+        ? categoriesList.map(c => c.categoryName || c.name).filter(Boolean)
+        : ['Materia Medica', 'Repertory', 'Organon', 'Clinical', 'Pharmacy'];
 
     return (
         <section
-            onMouseEnter={() => setIsPaused(true)}
-            onMouseLeave={() => { setIsPaused(false); handleStageMouseLeave(); }}
-            onMouseMove={handleStageMouseMove}
-            className="text-white relative py-10 sm:py-14 lg:py-16 overflow-hidden border-b border-white/10 hero-3d-stage bg-[#07111b]">
-
-            {/* ================================================================
-                FULL-BLEED 10-BANNER AUTO-SCROLLING 3D BACKGROUND LAYER
-               ================================================================ */}
-            <div className="pointer-events-none absolute inset-0 overflow-hidden">
-                {BJAINRX_HERO_BANNERS.map((banner, idx) => {
-                    const isCurrent = idx === activeBannerIdx;
-                    const offsetStep = (idx - activeBannerIdx + totalBanners) % totalBanners;
-                    const depthShift = isCurrent ? 1.06 : 1.0 + (offsetStep * 0.015);
-                    const panX = ((idx % 5) - 2) * 1.4 - tilt3D.ry * 0.45;
-                    const panY = ((idx % 3) - 1) * 1.2 + tilt3D.rx * 0.45;
-
-                    return (
-                        <div
-                            key={banner.id}
-                            style={{
-                                opacity: isCurrent ? 0.52 : 0,
-                                transform: `translate3d(${panX}%, ${panY}%, 0) scale(${depthShift}) rotateY(${isCurrent ? tilt3D.ry * 0.25 : 0}deg)`
-                            }}
-                            className="hero-bg-scene-layer absolute inset-0 w-full h-full">
-                            <img
-                                src={banner.bgImage}
-                                alt={banner.hudTitle}
-                                onError={(e) => {
-                                    // Smooth architectural fallback inside the same 3D scene if custom banner file isn't added yet
-                                    e.currentTarget.style.display = 'none';
-                                }}
-                                className="w-full h-full object-cover object-center"
-                            />
-                            {/* Rich 3D Architectural Library & Amber Remedy Fallback Canvas */}
-                            <div
-                                style={{
-                                    background: `radial-gradient(circle at ${25 + (idx * 7) % 55}% ${30 + (idx * 9) % 45}%, ${banner.glowColor}, transparent 55%), linear-gradient(135deg, #1b120b 0%, #0d1d2b 48%, #07121b 100%)`
-                                }}
-                                className="w-full h-full flex items-center justify-between px-6 sm:px-16 opacity-90">
-                                {/* Decorative 3D Library Shelves & Floating Holographic Cards */}
-                                <div className="hidden md:grid grid-cols-3 gap-4 w-full max-w-5xl mx-auto opacity-30">
-                                    <div className="h-44 rounded-2xl border border-amber-200/20 bg-amber-950/30 p-4 flex flex-col justify-between">
-                                        <span className="text-[10px] uppercase tracking-widest text-amber-300 font-bold">Classic Shelves</span>
-                                        <span className="text-xl font-black text-white/80">1866–2026</span>
-                                    </div>
-                                    <div className="h-44 rounded-2xl border border-emerald-300/25 bg-emerald-950/30 p-4 flex flex-col justify-between translate-y-4">
-                                        <span className="text-[10px] uppercase tracking-widest text-emerald-300 font-bold">{banner.tag}</span>
-                                        <span className="text-xl font-black text-white/85">{banner.statValue}</span>
-                                    </div>
-                                    <div className="h-44 rounded-2xl border border-white/15 bg-slate-900/40 p-4 flex flex-col justify-between">
-                                        <span className="text-[10px] uppercase tracking-widest text-slate-300 font-bold">Digital Vault</span>
-                                        <span className="text-xl font-black text-white/80">3D Reader</span>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    );
-                })}
-
-                {/* Contrast-Preserving Gradient & 3D Cursor Spotlight */}
-                <div className={`absolute inset-0 bg-gradient-to-r ${activeOverlay}`}></div>
-                <div
-                    style={{
-                        background: `radial-gradient(640px circle at ${tilt3D.px}% ${tilt3D.py}%, ${currentBanner.glowColor}, transparent 68%)`
-                    }}
-                    className="absolute inset-0 transition-opacity duration-300">
-                </div>
-            </div>
-
-            {/* ================================================================
-                FOREGROUND CONTENT (10-BANNER CONTROLS + 3D HERO + 3D BOOK)
-               ================================================================ */}
-            <div className="relative z-10 w-full px-4 sm:px-8 lg:px-12">
-                {/* TOP BANNER BAR */}
-                <div className="flex flex-wrap items-center justify-between gap-3 mb-6 pb-3.5 border-b border-white/15">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emeraldPrimary/25 text-emerald-200 border border-emeraldPrimary/40 text-[11px] font-extrabold tracking-wide backdrop-blur-xs">
-                            <i className={`fa-solid ${currentBanner.icon} text-goldAccent`}></i>
-                            <span>{currentBanner.badge}</span>
-                        </span>
-                        <span className="hidden sm:inline-block text-[11px] text-slate-300 font-semibold">
-                            Scene <strong className="text-white">{activeBannerIdx + 1}</strong> of <strong className="text-white">{totalBanners}</strong> • {currentBanner.hudTitle}
-                        </span>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                        <button
-                            type="button"
-                            onClick={goPrevBanner}
-                            title="Previous Banner"
-                            className="w-8 h-8 rounded-lg bg-white/10 hover:bg-emeraldPrimary text-white border border-white/20 flex items-center justify-center text-xs transition cursor-pointer">
-                            <i className="fa-solid fa-chevron-left"></i>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setIsPaused(p => !p)}
-                            title={isPaused ? "Resume Auto-Scroll" : "Pause Auto-Scroll"}
-                            className="px-2.5 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-slate-100 border border-white/20 flex items-center gap-1.5 text-[11px] font-bold transition cursor-pointer">
-                            <i className={`fa-solid ${isPaused ? 'fa-play text-emeraldPrimary' : 'fa-pause text-goldAccent'}`}></i>
-                            <span>{isPaused ? 'Paused' : 'Auto Scroll'}</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={goNextBanner}
-                            title="Next Banner"
-                            className="w-8 h-8 rounded-lg bg-white/10 hover:bg-emeraldPrimary text-white border border-white/20 flex items-center justify-center text-xs transition cursor-pointer">
-                            <i className="fa-solid fa-chevron-right"></i>
-                        </button>
-                    </div>
-                </div>
-
-                {/* MAIN 3D TILTED HERO GRID */}
-                <div
-                    key={currentBanner.id}
-                    style={{
-                        transform: `rotateX(${tilt3D.rx}deg) rotateY(${tilt3D.ry}deg)`
-                    }}
-                    className="hero-banner-3d-card grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-
-                    {/* LEFT COLUMN: ACTIVE BANNER COPY + SEARCH + CTAs */}
-                    <div className="lg:col-span-7 space-y-5 text-center lg:text-left hero-3d-layer-mid">
-                        <div className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-full bg-black/35 text-slate-100 text-[11px] sm:text-xs font-bold border border-white/20 backdrop-blur-md">
-                            <span className="w-2 h-2 rounded-full bg-emeraldPrimary animate-pulse"></span>
-                            <span>{currentBanner.hudSub}</span>
+            onMouseEnter={() => setPaused(true)}
+            onMouseLeave={() => setPaused(false)}
+            className="bg-[#FAF7F2] border-b border-[#E5DEC9] py-5 sm:py-6">
+            <div className="w-full px-4 sm:px-6 lg:px-10">
+                <div className="rounded-xl bg-white border border-[#E5DEC9] p-4 sm:p-5 space-y-3">
+                    {/* Top Banner Controls */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#EFE9DC]">
+                        <div className="flex items-center gap-2">
+                            <span className="px-2.5 py-0.5 rounded-full bg-[#EAF3EF] text-[#1B5E4B] text-[11px] font-semibold">
+                                Banner {banner.code} / 10
+                            </span>
+                            <span className="px-2.5 py-0.5 rounded-full bg-[#FDF6E7] text-[#9A6518] text-[11px] font-medium">
+                                {banner.tag}
+                            </span>
                         </div>
 
-                        <h1 className="text-3xl sm:text-5xl xl:text-[3.45rem] font-extrabold tracking-tight leading-[1.12] drop-shadow-lg">
-                            {currentBanner.titlePrefix}{' '}
-                            <span className={`text-transparent bg-clip-text bg-gradient-to-r ${currentBanner.accentFrom} ${currentBanner.accentTo}`}>
-                                {currentBanner.titleHighlight}
-                            </span>{' '}
-                            <br className="hidden sm:block" />
-                            <span className="text-white">{currentBanner.titleSuffix}</span>
+                        <div className="flex items-center gap-1">
+                            <button
+                                type="button"
+                                onClick={prevBanner}
+                                className="w-7 h-7 rounded-lg border border-slate-200 hover:bg-[#FAF7F2] text-slate-700 flex items-center justify-center text-xs cursor-pointer">
+                                <i className="fa-solid fa-chevron-left"></i>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setPaused(p => !p)}
+                                className="px-2.5 h-7 rounded-lg border border-slate-200 hover:bg-[#FAF7F2] text-slate-700 text-[11px] font-semibold cursor-pointer">
+                                {paused ? 'Resume' : 'Auto'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={nextBanner}
+                                className="w-7 h-7 rounded-lg border border-slate-200 hover:bg-[#FAF7F2] text-slate-700 flex items-center justify-center text-xs cursor-pointer">
+                                <i className="fa-solid fa-chevron-right"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Printed Banner Copy */}
+                    <div className="max-w-3xl space-y-1">
+                        <h1 className="text-lg sm:text-2xl font-bold text-[#16262E] leading-snug tracking-tight">
+                            {banner.title}
                         </h1>
-
-                        <p className="text-slate-200 text-sm sm:text-base font-normal max-w-2xl leading-relaxed mx-auto lg:mx-0 drop-shadow">
-                            {currentBanner.subtitle}
+                        <p className="text-slate-600 text-xs sm:text-[13px] leading-snug">
+                            {banner.subtitle}
                         </p>
+                    </div>
 
-                        {/* Universal Hero Search Bar (Book Name / ISBN / Category + Voice Search) */}
-                        <div className="max-w-2xl mx-auto lg:mx-0 text-left space-y-2 relative z-30">
-                            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-1.5">
-                                {[
-                                    { id: 'all', label: 'All', icon: 'fa-sparkles' },
-                                    { id: 'title', label: 'Book Name', icon: 'fa-book' },
-                                    { id: 'isbn', label: 'ISBN No.', icon: 'fa-barcode' },
-                                    { id: 'category', label: 'Category', icon: 'fa-tags' }
-                                ].map(m => (
-                                    <button
-                                        key={m.id}
-                                        type="button"
-                                        onClick={() => setSearchFieldMode && setSearchFieldMode(m.id)}
-                                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition cursor-pointer border ${searchFieldMode === m.id
-                                            ? 'bg-emeraldPrimary text-white border-emeraldPrimary'
-                                            : 'bg-black/40 text-slate-200 border-white/15 hover:bg-black/60'}`}>
-                                        <i className={`fa-solid ${m.icon} text-[10px]`}></i>
-                                        <span>{m.label}</span>
-                                    </button>
+                    {/* Search Bar */}
+                    <div className="bg-[#FAF7F2] p-2.5 rounded-xl border border-[#E5DEC9] space-y-2 max-w-3xl">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            {[
+                                { id: 'all', label: 'All' },
+                                { id: 'title', label: 'Book / Author' },
+                                { id: 'isbn', label: 'ISBN' },
+                                { id: 'category', label: 'Category' }
+                            ].map(m => (
+                                <button
+                                    key={m.id}
+                                    type="button"
+                                    onClick={() => setSearchFieldMode && setSearchFieldMode(m.id)}
+                                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold cursor-pointer ${searchFieldMode === m.id
+                                        ? 'bg-[#1B5E4B] text-white'
+                                        : 'bg-white text-slate-700 border border-[#E5DEC9]'}`}>
+                                    {m.label}
+                                </button>
+                            ))}
+
+                            <select
+                                aria-label="Category"
+                                value={selectedCategoryFilter || 'All'}
+                                onChange={(e) => setSelectedCategoryFilter && setSelectedCategoryFilter(e.target.value)}
+                                className="bg-white text-slate-800 border border-[#E5DEC9] rounded-md px-2 py-0.5 text-[11px] font-medium outline-none cursor-pointer">
+                                <option value="All">All Categories</option>
+                                {categoryOptions.map(cat => (
+                                    <option key={cat} value={cat}>{cat}</option>
                                 ))}
-
-                                <select
-                                    aria-label="Category filter"
-                                    value={selectedCategoryFilter || 'All'}
-                                    onChange={(e) => setSelectedCategoryFilter && setSelectedCategoryFilter(e.target.value)}
-                                    className="bg-black/55 text-white border border-white/20 rounded-lg px-2.5 py-1 text-[11px] font-bold outline-none focus:border-emeraldPrimary cursor-pointer">
-                                    <option value="All" className="bg-slate-900 text-white">All Categories</option>
-                                    {(Array.isArray(categoriesList) && categoriesList.length > 0
-                                        ? categoriesList.map(c => c.categoryName || c.name).filter(Boolean)
-                                        : ['Materia Medica', 'Repertory', 'Organon', 'Clinical', 'Pharmacy']
-                                    ).map(catName => (
-                                        <option key={catName} value={catName} className="bg-slate-900 text-white">
-                                            {catName}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            <div className="flex items-center bg-black/50 backdrop-blur-md border border-white/25 focus-within:border-emeraldPrimary rounded-2xl p-1.5 shadow-2xl transition-all gap-1">
-                                <div className="pl-3 pr-1.5 text-emeraldPrimary shrink-0">
-                                    <i className="fa-solid fa-magnifying-glass text-sm"></i>
-                                </div>
-                                <input
-                                    type="text"
-                                    value={searchQuery || ''}
-                                    onChange={(e) => setSearchQuery && setSearchQuery(e.target.value)}
-                                    onKeyDown={(e) => {
-                                        if (e.key === 'Enter') {
-                                            e.preventDefault();
-                                            scrollToHomeSection('catalog-section');
-                                        }
-                                    }}
-                                    placeholder={
-                                        searchFieldMode === 'isbn'
-                                            ? 'Search by ISBN number or book code...'
-                                            : searchFieldMode === 'category'
-                                                ? 'Search by category (Materia Medica, Repertory, Clinical...)'
-                                                : searchFieldMode === 'title'
-                                                    ? 'Search by book name or author...'
-                                                    : 'Search by book name, author, ISBN, or category...'
-                                    }
-                                    className="w-full min-w-0 bg-transparent text-white placeholder-slate-300 text-xs sm:text-sm py-2 px-1.5 outline-none"
-                                />
-
-                                {(searchQuery || (selectedCategoryFilter && selectedCategoryFilter !== 'All')) && (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            if (setSearchQuery) setSearchQuery('');
-                                            if (setSelectedCategoryFilter) setSelectedCategoryFilter('All');
-                                            if (setSearchFieldMode) setSearchFieldMode('all');
-                                        }}
-                                        title="Clear Search"
-                                        className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center text-xs shrink-0 cursor-pointer">
-                                        <i className="fa-solid fa-xmark"></i>
-                                    </button>
-                                )}
-
-                                <button
-                                    type="button"
-                                    onClick={() => handleToggleVoiceSearch && handleToggleVoiceSearch()}
-                                    title={isListeningVoice ? 'Stop Voice Search' : 'Voice Search'}
-                                    className={`w-9 h-9 rounded-xl flex items-center justify-center text-xs shrink-0 cursor-pointer transition border ${isListeningVoice
-                                        ? 'bg-rose-600 text-white border-rose-400 animate-pulse'
-                                        : 'bg-white/10 hover:bg-white/20 text-emerald-300 border-white/15'}`}>
-                                    <i className={`fa-solid ${isListeningVoice ? 'fa-microphone-lines' : 'fa-microphone'}`}></i>
-                                </button>
-
-                                <button
-                                    type="button"
-                                    onClick={() => scrollToHomeSection('catalog-section')}
-                                    className="bg-emeraldPrimary hover:bg-emeraldHover text-white font-bold text-xs px-4 sm:px-5 py-2.5 rounded-xl transition shrink-0 cursor-pointer shadow-md">
-                                    Search
-                                </button>
-                            </div>
-
-                            {voiceSearchNotice && (
-                                <p className="text-[11px] font-semibold text-emerald-300 flex items-center gap-1.5">
-                                    <i className="fa-solid fa-microphone"></i>
-                                    <span>{voiceSearchNotice}</span>
-                                </p>
-                            )}
+                            </select>
                         </div>
 
-                        {/* Primary & Secondary Action Buttons */}
-                        <div className="flex flex-col sm:flex-row justify-center lg:justify-start gap-3 pt-1 hero-3d-layer-front">
-                            <button
-                                type="button"
-                                onClick={() => handleBannerCtaClick(currentBanner)}
-                                className="bg-emeraldPrimary hover:bg-emeraldHover text-white font-bold px-6 py-3.5 rounded-xl transition shadow-lg shadow-emeraldPrimary/35 flex items-center justify-center space-x-2 text-xs sm:text-sm cursor-pointer">
-                                <i className={`fa-solid ${currentBanner.icon}`}></i>
-                                <span>{currentBanner.ctaText}</span>
-                            </button>
-
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    if (!user.isLoggedIn) {
-                                        setSelectedRoleInput('Author');
-                                        openAuthModal('register');
-                                    } else if (isAdmin) {
-                                        changeNavState({ activeTab: 'admin' });
-                                    } else {
-                                        changeNavState({ activeTab: 'user-plans' });
+                        <div className="flex items-center gap-2">
+                            <input
+                                type="text"
+                                value={searchQuery || ''}
+                                onChange={(e) => setSearchQuery && setSearchQuery(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        scrollToHomeSection && scrollToHomeSection('all-books-sidebar-section');
                                     }
                                 }}
-                                className="bg-black/40 hover:bg-black/60 text-white font-bold px-6 py-3.5 rounded-xl border border-white/25 transition flex items-center justify-center space-x-2 text-xs sm:text-sm backdrop-blur-md cursor-pointer">
-                                <i className={`fa-solid ${isAdmin ? 'fa-sliders' : 'fa-crown'} text-goldAccent`}></i>
-                                <span>{isAdmin ? 'Open Admin Console' : 'View Membership Plans'}</span>
+                                placeholder="Search homeopathy books, authors, ISBN, or categories..."
+                                className="flex-1 bg-white border border-[#E5DEC9] focus:border-[#1B5E4B] rounded-lg px-3 py-1.5 text-xs text-slate-800 outline-none"
+                            />
+                            <button
+                                type="button"
+                                onClick={() => handleToggleVoiceSearch && handleToggleVoiceSearch()}
+                                title="Voice Search"
+                                className={`w-8 h-8 rounded-lg border flex items-center justify-center text-xs cursor-pointer ${isListeningVoice
+                                    ? 'bg-rose-600 text-white border-rose-600'
+                                    : 'bg-white text-[#1B5E4B] border-[#E5DEC9]'}`}>
+                                <i className={`fa-solid ${isListeningVoice ? 'fa-microphone-lines' : 'fa-microphone'}`}></i>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => scrollToHomeSection && scrollToHomeSection('all-books-sidebar-section')}
+                                className="bg-[#1B5E4B] hover:bg-[#144839] text-white font-semibold text-xs px-4 py-1.5 rounded-lg cursor-pointer">
+                                Search
                             </button>
                         </div>
 
-                        {/* Trust Metrics Strip */}
-                        <div className="grid grid-cols-3 gap-3 sm:gap-6 text-center lg:text-left pt-4 border-t border-white/15">
-                            <div>
-                                <h4 className="text-lg sm:text-2xl font-black text-emerald-300">{currentBanner.statValue}</h4>
-                                <p className="text-[11px] sm:text-xs text-slate-300 font-medium">{currentBanner.statLabel}</p>
-                            </div>
-                            <div>
-                                <h4 className="text-lg sm:text-2xl font-black text-white">60,000+</h4>
-                                <p className="text-[11px] sm:text-xs text-slate-300 font-medium">Active Doctors</p>
-                            </div>
-                            <div>
-                                <h4 className="text-lg sm:text-2xl font-black text-white">100%</h4>
-                                <p className="text-[11px] sm:text-xs text-slate-300 font-medium">DRM Protected</p>
-                            </div>
-                        </div>
+                        {voiceSearchNotice && (
+                            <p className="text-[11px] font-medium text-[#1B5E4B] leading-snug">{voiceSearchNotice}</p>
+                        )}
                     </div>
 
-                    {/* RIGHT COLUMN: 3D FLOATING HARDCOVER EDITION MODEL */}
-                    <div className="lg:col-span-5 flex justify-center hero-3d-layer-front">
-                        <div className="bg-navyDeep/85 backdrop-blur-xl p-5 sm:p-6 rounded-3xl border border-white/20 shadow-2xl w-full max-w-md relative">
-                            <div className="absolute -top-3.5 right-5 bg-gradient-to-r from-goldAccent to-amber-300 text-navyDark font-black text-[11px] px-3.5 py-1 rounded-full shadow-lg flex items-center gap-1.5">
-                                <i className="fa-solid fa-cube text-[10px]"></i>
-                                <span>3D Model #{activeBannerIdx + 1}</span>
-                            </div>
+                    {/* Action + 10 Banner Tabs */}
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                if (banner.category && setSelectedCategoryFilter) {
+                                    setSelectedCategoryFilter(banner.category);
+                                }
+                                scrollToHomeSection && scrollToHomeSection(banner.targetId || 'all-books-sidebar-section');
+                            }}
+                            className="bg-[#1B5E4B] hover:bg-[#144839] text-white font-semibold px-4 py-2 rounded-lg text-xs cursor-pointer">
+                            {banner.ctaText}
+                        </button>
 
-                            <div className="mb-3.5">
-                                <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
-                                    {featuredCategory}
-                                </span>
-                                <h3 className="text-white font-extrabold text-base sm:text-lg leading-snug line-clamp-1 mt-0.5" title={featuredTitle}>
-                                    {featuredTitle}
-                                </h3>
-                                <p className="text-slate-300 text-xs mt-0.5">
-                                    by <span className="text-white font-semibold">{featuredAuthor}</span>
-                                </p>
-                            </div>
-
-                            <div
-                                onMouseMove={(e) => {
-                                    const rect = e.currentTarget.getBoundingClientRect();
-                                    const x = (e.clientX - rect.left) / rect.width - 0.5;
-                                    const y = (e.clientY - rect.top) / rect.height - 0.5;
-                                    const stage = e.currentTarget.querySelector('.book-3d-stage');
-                                    if (stage) {
-                                        stage.classList.remove('animate-book-3d-float');
-                                        stage.style.transform = `rotateY(${x * 38}deg) rotateX(${-y * 28}deg) scale3d(1.07, 1.07, 1.07)`;
-                                    }
-                                }}
-                                onMouseLeave={(e) => {
-                                    const stage = e.currentTarget.querySelector('.book-3d-stage');
-                                    if (stage) {
-                                        stage.style.transform = '';
-                                        stage.classList.add('animate-book-3d-float');
-                                    }
-                                }}
-                                onClick={() => matchedBook ? handleReadAccess(matchedBook) : scrollToHomeSection('catalog-section')}
-                                className="relative h-64 sm:h-72 rounded-2xl overflow-hidden mb-4 bg-gradient-to-br from-slate-950/90 via-[#0d233a]/85 to-amber-950/50 border border-white/15 flex items-center justify-center p-6 cursor-pointer group perspective-1200">
-
-                                <div className="absolute w-44 h-44 rounded-full bg-emeraldPrimary/25 blur-2xl pointer-events-none"></div>
-
-                                <div className="book-3d-stage animate-book-3d-float relative z-10 h-48 sm:h-52 flex items-center justify-center">
-                                    <div className="book-3d-spine"></div>
-                                    <img
-                                        src={featuredCover}
-                                        alt={featuredTitle}
-                                        onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = FALLBACK_BOOK_COVER; }}
-                                        className="h-full w-auto max-w-[170px] object-contain rounded-r-md shadow-[0_22px_40px_rgba(0,0,0,0.85)] border border-white/20 bg-slate-800"
-                                    />
-                                    <div className="book-3d-pages"></div>
-                                </div>
-
-                                <span className="absolute top-3 left-3 z-20 bg-black/50 backdrop-blur-xs text-slate-100 border border-white/20 text-[10px] font-bold px-2.5 py-1 rounded-full flex items-center gap-1">
-                                    <i className="fa-solid fa-arrows-up-down-left-right text-emerald-300"></i> Drag / Hover 3D
-                                </span>
-
-                                <span className="absolute bottom-3 right-3 z-20 bg-navyDark/95 backdrop-blur-xs text-white border border-white/20 text-xs font-black px-3 py-1 rounded-lg shadow">
-                                    ₹{Number(featuredPrice).toLocaleString('en-IN')}
-                                </span>
-                            </div>
-
-                            <button
-                                type="button"
-                                onClick={() => matchedBook ? handleReadAccess(matchedBook) : scrollToHomeSection('catalog-section')}
-                                className="w-full bg-emeraldPrimary hover:bg-emeraldHover text-white font-bold py-3 rounded-xl transition text-xs flex items-center justify-center space-x-2 shadow-lg shadow-emeraldPrimary/30 cursor-pointer">
-                                <span>{matchedBook ? 'Read Edition Now' : 'Browse Complete Catalog'}</span>
-                                <i className="fa-solid fa-arrow-right"></i>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                {/* BOTTOM 10-BANNER SELECTOR STRIP & AUTO-SCROLL PROGRESS BAR */}
-                <div className="mt-8 pt-4 border-t border-white/15 space-y-2.5">
-                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                        {BJAINRX_HERO_BANNERS.map((b, idx) => {
-                            const active = idx === activeBannerIdx;
-                            return (
+                        <div className="flex items-center gap-1 overflow-x-auto max-w-full pb-0.5">
+                            {BJAINRX_HERO_BANNERS.map((b, idx) => (
                                 <button
                                     key={b.id}
                                     type="button"
-                                    onClick={() => setActiveBannerIdx(idx)}
-                                    className={`px-3 py-1.5 rounded-xl text-[11px] font-bold whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 border ${active
-                                        ? 'bg-emeraldPrimary text-white border-emeraldPrimary shadow-md shadow-emeraldPrimary/30'
-                                        : 'bg-black/35 text-slate-200 border-white/15 hover:bg-black/55 hover:text-white'}`}>
-                                    <span className="opacity-75 font-mono text-[10px]">{String(idx + 1).padStart(2, '0')}</span>
-                                    <span>{b.tag}</span>
+                                    onClick={() => setActiveIdx(idx)}
+                                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold whitespace-nowrap cursor-pointer border ${idx === activeIdx
+                                        ? 'bg-[#1B5E4B] text-white border-[#1B5E4B]'
+                                        : 'bg-[#FAF7F2] text-slate-700 border-[#E5DEC9]'}`}>
+                                    {b.code}
                                 </button>
-                            );
-                        })}
-                    </div>
-
-                    <div className="w-full h-1 bg-white/15 rounded-full overflow-hidden">
-                        <div
-                            key={`${activeBannerIdx}-${isPaused}`}
-                            className={`h-full bg-gradient-to-r from-emeraldPrimary via-teal-300 to-goldAccent ${isPaused ? 'banner-progress-paused w-1/2' : 'banner-progress-bar'}`}>
+                            ))}
                         </div>
                     </div>
                 </div>
@@ -2675,6 +1950,15 @@ function Hero3DBannerShowcase({
 function App() {
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('All');
+    const [selectedDetailBook, setSelectedDetailBook] = useState(null);
+
+    const handleOpenBookDetail = (bookItem) => {
+        if (!bookItem) return;
+        setSelectedDetailBook(bookItem);
+        setActiveTab('book-detail');
+        changeNavState({ activeTab: 'book-detail' });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
     
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
     const [isAnnualBilling, setIsAnnualBilling] = useState(false);
@@ -3316,6 +2600,8 @@ function App() {
                 if (event.state.categoryPageMode !== undefined) setCategoryPageMode(event.state.categoryPageMode);
                 if (event.state.languagePageMode !== undefined) setLanguagePageMode(event.state.languagePageMode);
                 if (event.state.planPageMode !== undefined) setPlanPageMode(event.state.planPageMode);
+                if (event.state.activeTab !== undefined) setActiveTab(event.state.activeTab);
+                if (event.state.selectedDetailBook !== undefined) setSelectedDetailBook(event.state.selectedDetailBook);
             } else {
                 setActiveTab('store');
                 setBookPageMode('list');
@@ -4733,7 +4019,8 @@ function App() {
                             <button
                                 type="button"
                                 onClick={() => {
-                                    scrollToHomeSection('plans');
+                                    if (!user.isLoggedIn) openAuthModal('login');
+                                    else changeNavState({ activeTab: 'user-plans' });
                                 }}
                                 className="transition cursor-pointer hover:text-emeraldPrimary"
                             >
@@ -5753,28 +5040,26 @@ function App() {
                             handleToggleVoiceSearch={handleToggleVoiceSearch}
                         />
 
-                        {/* Baaki store sections (Categories, Catalog, About, Plans, Services, etc.) */}
-                        {/* ... */}
+                        
                     
-
                         {/* CATEGORIES HIGHLIGHT SECTION */}
-                        <section id="categories" className="py-12 sm:py-16 bg-white border-b border-slate-200">
-                            <div className="w-full px-4 sm:px-8 lg:px-12">
-                                <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-8 gap-3">
-                                    <div>
-                                        <span className="text-xs font-bold uppercase tracking-wider text-emeraldPrimary">Curated Library</span>
-                                        <h2 className="text-2xl sm:text-3xl font-extrabold text-navyDark mt-1">Explore Homeopathy Book Categories</h2>
+                        <section id="categories" className="py-6 sm:py-7 bg-white border-b border-slate-200">
+                            <div className="w-full px-4 sm:px-6 lg:px-10">
+                                <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-3.5 gap-1.5">
+                                    <div className="space-y-0.5">
+                                        <span className="text-[10px] font-bold uppercase tracking-wide text-emeraldPrimary">Curated Library</span>
+                                        <h2 className="text-lg sm:text-xl font-bold text-navyDark leading-snug">Explore Homeopathy Book Categories</h2>
                                     </div>
                                     <button
                                         type="button"
                                         onClick={() => { setSelectedCategoryFilter('All'); scrollToHomeSection('catalog-section'); }}
-                                        className="text-xs font-bold text-emeraldPrimary hover:text-emeraldHover flex items-center gap-1 cursor-pointer self-start sm:self-auto">
+                                        className="text-xs font-semibold text-emeraldPrimary hover:text-emeraldHover flex items-center gap-1 cursor-pointer self-start sm:self-auto">
                                         <span>Show All Categories ({storeBooks.length})</span>
                                         <i className="fa-solid fa-arrow-right text-[10px]"></i>
                                     </button>
                                 </div>
 
-                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 sm:gap-5">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                                     {[
                                         { title: 'Materia Medica', desc: 'Detailed remedy pictures, keynotes, and clinical provings.', icon: 'fa-pills', bg: 'bg-emeraldLight', text: 'text-emeraldPrimary' },
                                         { title: 'Repertory', desc: 'Kent, Synthesis, Boenninghausen, and modern rubrics.', icon: 'fa-list-check', bg: 'bg-amber-50', text: 'text-amber-600' },
@@ -5790,23 +5075,23 @@ function App() {
                                             <div
                                                 key={idx}
                                                 onClick={() => { setSelectedCategoryFilter(cat.title); scrollToHomeSection('catalog-section'); }}
-                                                className={`bg-creamBg rounded-2xl p-5 border transition-all duration-300 cursor-pointer group flex flex-col justify-between hover:-translate-y-1 ${selectedCategoryFilter === cat.title ? 'border-emeraldPrimary ring-2 ring-emeraldPrimary/20 shadow-lg bg-white' : 'border-slate-200 hover:border-emeraldPrimary hover:bg-white hover:shadow-xl'}`}>
-                                                <div>
-                                                    <div className="flex items-center justify-between mb-4">
-                                                        <div className={`w-11 h-11 ${cat.bg} ${cat.text} rounded-xl flex items-center justify-center text-lg group-hover:scale-110 transition-transform`}>
+                                                className={`bg-creamBg rounded-xl p-3.5 border transition-all duration-200 cursor-pointer group flex flex-col justify-between ${selectedCategoryFilter === cat.title ? 'border-emeraldPrimary ring-1 ring-emeraldPrimary/25 bg-white' : 'border-slate-200 hover:border-emeraldPrimary hover:bg-white'}`}>
+                                                <div className="space-y-1.5">
+                                                    <div className="flex items-center justify-between">
+                                                        <div className={`w-8 h-8 ${cat.bg} ${cat.text} rounded-lg flex items-center justify-center text-sm`}>
                                                             <i className={`fa-solid ${cat.icon}`}></i>
                                                         </div>
-                                                        <span className="text-[10px] font-extrabold bg-white border border-slate-200 text-slate-600 px-2.5 py-0.5 rounded-full">
+                                                        <span className="text-[10px] font-semibold bg-white border border-slate-200 text-slate-600 px-2 py-0.5 rounded-full">
                                                             {count} {count === 1 ? 'Title' : 'Titles'}
                                                         </span>
                                                     </div>
-                                                    <h3 className="font-extrabold text-navyDark text-base group-hover:text-emeraldPrimary transition-colors">{cat.title}</h3>
-                                                    <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">{cat.desc}</p>
+                                                    <h3 className="font-semibold text-navyDark text-xs sm:text-sm leading-tight group-hover:text-emeraldPrimary transition-colors">{cat.title}</h3>
+                                                    <p className="text-[11px] text-slate-500 leading-snug">{cat.desc}</p>
                                                 </div>
 
-                                                <div className={`mt-4 pt-3 border-t border-slate-200/70 text-[11px] font-bold ${cat.text} flex items-center justify-between`}>
+                                                <div className={`mt-2.5 pt-2 border-t border-slate-200/70 text-[11px] font-medium ${cat.text} flex items-center justify-between leading-none`}>
                                                     <span>Browse Titles</span>
-                                                    <i className="fa-solid fa-arrow-right group-hover:translate-x-1 transition-transform"></i>
+                                                    <i className="fa-solid fa-arrow-right text-[10px] group-hover:translate-x-0.5 transition-transform"></i>
                                                 </div>
                                             </div>
                                         );
@@ -5815,634 +5100,613 @@ function App() {
                             </div>
                         </section>
 
-                        {/* LIVE CATALOG PUBLICATIONS & JOURNALS SECTION */}
-                        <section id="catalog-section" className="py-16 bg-creamBg border-b border-slate-200">
-                            <div className="w-full px-4 sm:px-8 lg:px-12 space-y-12">
+                        {/* 1. NEW RELEASES WITH CATEGORIES SIDEBAR ON THE SIDE */}
+                        <section id="new-releases-section" className="py-6 bg-white border-b border-slate-200">
+                            <div className="w-full px-4 sm:px-6 lg:px-10">
+                                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
 
-                                {/* Catalog Header & Filter Pills */}
-                                <div className="space-y-6">
-                                    <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-4">
-                                        <div>
-                                            <span className="text-xs font-bold uppercase tracking-wider text-emeraldPrimary">Verified Digital Editions</span>
-                                            <h2 className="text-3xl font-extrabold text-navyDark mt-1 flex items-center gap-2">
-                                                Catalog Publications
-                                                {selectedCategoryFilter !== 'All' && (
-                                                    <span className="text-xs bg-emeraldPrimary text-white px-3 py-1 rounded-full font-bold">
-                                                        {selectedCategoryFilter}
-                                                    </span>
-                                                )}
-                                            </h2>
+                                    {/* LEFT SIDEBAR: CATEGORIES (BESIDE NEW RELEASES) */}
+                                    <aside className="lg:col-span-3 bg-white rounded-xl border border-slate-200 overflow-hidden lg:sticky lg:top-24">
+                                        <div className="bg-navyDark text-white px-3.5 py-2.5 text-xs font-bold uppercase tracking-wide flex items-center justify-between">
+                                            <span>Categories</span>
+                                            <span className="bg-white/15 px-2 py-0.5 rounded-full text-[10px] font-semibold">
+                                                {storeBooks.length}
+                                            </span>
                                         </div>
-
-                                        <div className="flex flex-wrap items-center gap-2">
+                                        <div className="p-1.5 space-y-0.5 max-h-[380px] overflow-y-auto text-xs">
                                             <button
                                                 type="button"
                                                 onClick={() => setSelectedCategoryFilter('All')}
-                                                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${selectedCategoryFilter === 'All' ? 'bg-navyDark text-white' : 'bg-white border border-slate-200 text-slate-700 hover:border-emeraldPrimary'}`}>
-                                                All ({storeBooks.length})
+                                                className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg font-medium transition cursor-pointer ${selectedCategoryFilter === 'All'
+                                                    ? 'bg-emeraldLight text-emeraldPrimary font-semibold'
+                                                    : 'text-slate-700 hover:bg-slate-50'}`}>
+                                                <span>All ({storeBooks.length})</span>
                                             </button>
                                             {categoriesList.map(c => (
                                                 <button
                                                     key={c.id}
                                                     type="button"
                                                     onClick={() => setSelectedCategoryFilter(c.categoryName)}
-                                                    className={`px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${selectedCategoryFilter === c.categoryName ? 'bg-emeraldPrimary text-white' : 'bg-white border border-slate-200 text-slate-700 hover:border-emeraldPrimary'}`}>
-                                                    {c.categoryName}
+                                                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg font-medium transition cursor-pointer ${selectedCategoryFilter === c.categoryName
+                                                        ? 'bg-emeraldPrimary text-white font-semibold'
+                                                        : 'text-slate-700 hover:bg-slate-50'}`}>
+                                                    <span className="truncate pr-2">{c.categoryName}</span>
                                                 </button>
                                             ))}
                                         </div>
-                                    </div>
-                                    <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-                                        <div className="flex flex-wrap items-center gap-1.5">
-                                            {[
-                                                { id: 'all', label: 'All Fields' },
-                                                { id: 'title', label: 'Book Name' },
-                                                { id: 'isbn', label: 'ISBN No.' },
-                                                { id: 'category', label: 'Category' }
-                                            ].map(m => (
-                                                <button
-                                                    key={m.id}
-                                                    type="button"
-                                                    onClick={() => setSearchFieldMode(m.id)}
-                                                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${searchFieldMode === m.id
-                                                        ? 'bg-navyDark text-white'
-                                                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>
-                                                    {m.label}
-                                                </button>
-                                            ))}
-                                        </div>
+                                    </aside>
 
-                                        <div className="flex items-center gap-2 flex-1 md:max-w-md bg-slate-50 border border-slate-200 focus-within:border-emeraldPrimary focus-within:bg-white rounded-xl px-3 py-1.5">
-                                            <i className="fa-solid fa-magnifying-glass text-slate-400 text-xs"></i>
-                                            <input
-                                                type="text"
-                                                value={searchQuery}
-                                                onChange={(e) => setSearchQuery(e.target.value)}
-                                                placeholder={
-                                                    searchFieldMode === 'isbn'
-                                                        ? 'Enter ISBN number...'
-                                                        : searchFieldMode === 'category'
-                                                            ? 'Enter category name...'
-                                                            : searchFieldMode === 'title'
-                                                                ? 'Enter book name or author...'
-                                                                : 'Search book name, ISBN, or category...'
-                                                }
-                                                className="w-full bg-transparent text-xs text-slate-800 outline-none py-1"
-                                            />
-                                            <button
-                                                type="button"
-                                                onClick={handleToggleVoiceSearch}
-                                                title={isListeningVoice ? 'Stop Voice Search' : 'Voice Search'}
-                                                className={`w-8 h-8 rounded-lg flex items-center justify-center text-xs cursor-pointer transition ${isListeningVoice
-                                                    ? 'bg-rose-600 text-white animate-pulse'
-                                                    : 'bg-emeraldLight text-emeraldPrimary hover:bg-emeraldPrimary hover:text-white'}`}>
-                                                <i className={`fa-solid ${isListeningVoice ? 'fa-microphone-lines' : 'fa-microphone'}`}></i>
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    {loadingBooks ? (
-                                        <div className="py-16 text-center text-xs font-bold text-slate-500 flex flex-col items-center gap-2">
-                                            <i className="fa-solid fa-spinner fa-spin text-2xl text-emeraldPrimary"></i>
-                                            <span>Loading Publications from BJainRx Library...</span>
-                                        </div>
-                                    ) : filteredStoreBooks.length === 0 ? (
-                                        <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2">
-                                            <p className="text-sm font-bold text-navyDark">No publications found matching your filter.</p>
-                                            <button
-                                                type="button"
-                                                onClick={() => { setSelectedCategoryFilter('All'); setSearchQuery(''); }}
-                                                className="text-xs font-bold text-emeraldPrimary hover:underline cursor-pointer">
-                                                Reset Filters
-                                            </button>
-                                        </div>
-                                    ) : (
-                                                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5 sm:gap-6">
-                                                    {filteredStoreBooks.map(b => {
-                                                        const coverSrc = b.image || b.Image || '/images/default-cover.png';
-                                                        const bookTitle = b.itemName || b.ItemName || 'Untitled Edition';
-                                                        const bookPrice = b.price !== undefined ? b.price : (b.Price ?? 0);
-                                                        const pageCount = b.noOfPages || b.NoOfPages;
-                                                        const bookLang = b.language || b.Language || 'English';
-
-                                                        return (
-                                                            <div
-                                                                key={b.id || b.Id}
-                                                                className="card-3d-hover bg-white rounded-2xl border border-slate-200/90 overflow-hidden shadow-xs hover:border-emeraldPrimary/50 flex flex-col justify-between group">
-
-                                                                {/* TOP COVER CONTAINER (NO CROPPING + PORTRAIT ASPECT RATIO) */}
-                                                                <div>
-                                                                    <div
-                                                                        onClick={() => handleReadAccess(b)}
-                                                                        className="relative aspect-[3/4] w-full bg-gradient-to-b from-slate-100 via-slate-50 to-slate-100 p-3 sm:p-4 flex items-center justify-center overflow-hidden cursor-pointer border-b border-slate-100">
-
-                                                                        {/* Subtle Ambient Blur Background */}
-                                                                        <img
-                                                                            src={coverSrc}
-                                                                            alt=""
-                                                                            aria-hidden="true"
-                                                                            className="absolute inset-0 w-full h-full object-cover opacity-15 blur-md scale-110 pointer-events-none"
-                                                                        />
-
-                                                                        {/* Actual Full Book Cover (Never Cropped) */}
-                                                                        <img
-                                                                            src={coverSrc}
-                                                                            alt={bookTitle}
-                                                                            loading="lazy"
-                                                                            onError={(e) => { e.currentTarget.src = '/images/default-cover.png'; }}
-                                                                            className="relative z-10 max-h-full max-w-full w-auto h-auto object-contain rounded-md shadow-md group-hover:scale-105 transition-transform duration-500"
-                                                                        />
-
-                                                                        {/* Top Badges */}
-                                                                        <div className="absolute top-2.5 left-2.5 right-2.5 z-20 flex items-start justify-between gap-1.5 pointer-events-none">
-                                                                            <span className="bg-navyDark/90 backdrop-blur-xs text-white text-[9px] sm:text-[10px] font-extrabold px-2.5 py-0.5 rounded-md uppercase tracking-wider shadow-xs truncate max-w-[70%]">
-                                                                                {getBookCategoryName(b)}
-                                                                            </span>
-
-                                                                            {(b.isRoyaltyApplicable || b.IsRoyaltyApplicable) && (
-                                                                                <span className="bg-goldAccent text-navyDark text-[9px] font-black px-2 py-0.5 rounded-md shadow-xs flex items-center gap-1 shrink-0">
-                                                                                    <i className="fa-solid fa-crown text-[8px]"></i>
-                                                                                    <span className="hidden sm:inline">Royalty</span>
-                                                                                </span>
-                                                                            )}
-                                                                        </div>
-
-                                                                        {/* Hover Quick-Read Overlay (Desktop) */}
-                                                                        <div className="hidden sm:flex absolute inset-x-0 bottom-0 z-20 p-3 bg-gradient-to-t from-navyDark/80 via-navyDark/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 justify-center">
-                                                                            <span className="text-[11px] font-bold text-white flex items-center gap-1.5">
-                                                                                <i className="fa-solid fa-eye text-emeraldPrimary"></i> Click to Preview / Read
-                                                                            </span>
-                                                                        </div>
-                                                                    </div>
-
-                                                                    {/* BOOK METADATA BODY */}
-                                                                    <div className="p-3 sm:p-4 space-y-1.5">
-                                                                        {/* Language & Pages Micro-Tags */}
-                                                                        <div className="flex items-center flex-wrap gap-1.5 text-[10px] font-bold text-slate-500">
-                                                                            <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded">
-                                                                                {bookLang}
-                                                                            </span>
-                                                                            {pageCount > 0 && (
-                                                                                <span className="bg-emeraldLight/70 text-emeraldPrimary px-2 py-0.5 rounded">
-                                                                                    {pageCount} Pages
-                                                                                </span>
-                                                                            )}
-                                                                        </div>
-
-                                                                        {/* Title */}
-                                                                        <h3
-                                                                            onClick={() => handleReadAccess(b)}
-                                                                            className="font-extrabold text-navyDark text-xs sm:text-sm leading-snug line-clamp-2 min-h-[2.4rem] group-hover:text-emeraldPrimary transition-colors cursor-pointer"
-                                                                            title={bookTitle}>
-                                                                            {bookTitle}
-                                                                        </h3>
-
-                                                                        {/* Author */}
-                                                                        <p className="text-[11px] sm:text-xs text-slate-500 font-medium truncate">
-                                                                            by <span className="text-slate-700 font-semibold">{getBookAuthorName(b)}</span>
-                                                                        </p>
-                                                                    </div>
-                                                                </div>
-
-                                                                {/* PRICE & ACTION FOOTER */}
-                                                                <div className="p-3 sm:p-4 pt-0 mt-auto">
-                                                                    <div className="pt-2.5 border-t border-slate-100 flex flex-col xs:flex-row sm:flex-col xl:flex-row items-stretch sm:items-stretch xl:items-center justify-between gap-2">
-                                                                        <div className="flex items-baseline justify-between xl:block">
-                                                                            <span className="text-[10px] text-slate-400 font-bold uppercase xl:hidden">Digital Edition</span>
-                                                                            <span className="text-base sm:text-lg font-black text-navyDark tracking-tight">
-                                                                                ₹{Number(bookPrice).toLocaleString('en-IN')}
-                                                                            </span>
-                                                                        </div>
-
-                                                                        <div className="grid grid-cols-2 gap-1.5 w-full xl:w-auto">
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={async () => {
-                                                                                    if (!user.isLoggedIn) {
-                                                                                        setPendingBookForPlan(b);
-                                                                                        openAuthModal('login');
-                                                                                        return;
-                                                                                    }
-                                                                                    const hasPlanHistory = hasEverPurchasedPlan || await checkUserPlanHistory();
-                                                                                    if (!hasPlanHistory) {
-                                                                                        setPendingBookForPlan(b);
-                                                                                        changeNavState({ activeTab: 'user-plans' });
-                                                                                        triggerToast("Please choose a Subscription Plan first!");
-                                                                                        return;
-                                                                                    }
-                                                                                    handleOpenSingleBookCheckoutWithSuggestion(b);
-                                                                                }}
-                                                                                className="bg-emeraldPrimary hover:bg-emeraldHover text-white px-2.5 py-2 rounded-xl text-[11px] font-bold transition shadow-xs cursor-pointer flex items-center justify-center gap-1">
-                                                                                <i className="fa-solid fa-cart-shopping text-[10px]"></i>
-                                                                                <span>Buy</span>
-                                                                            </button>
-
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={() => handleReadAccess(b)}
-                                                                                className="bg-navyDark hover:bg-navyDeep text-white px-2.5 py-2 rounded-xl text-[11px] font-bold transition cursor-pointer flex items-center justify-center gap-1">
-                                                                                <i className="fa-solid fa-book-open text-emeraldPrimary text-[10px]"></i>
-                                                                                <span>Read</span>
-                                                                            </button>
-                                                                        </div>
-                                                                    </div>
-                                                                </div>
-                                                            </div>
-                                                        );
-                                                    })}
-                                                </div>
-                                    )}
-                                </div>
-
-                                {/* ACADEMIC & CLINICAL JOURNALS SECTION */}
-                                {filteredStoreJournals.length > 0 && (
-                                    <div className="space-y-6 pt-10 border-t border-slate-200">
-                                        <div className="flex items-center justify-between">
+                                    {/* RIGHT MAIN AREA: NEW RELEASES BOOKS */}
+                                    <div className="lg:col-span-9 space-y-3">
+                                        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-1.5">
                                             <div>
-                                                <span className="text-xs font-bold uppercase tracking-wider text-publisherPurple">Peer-Reviewed Research</span>
-                                                <h2 className="text-2xl font-extrabold text-navyDark mt-1 flex items-center gap-2">
-                                                    <i className="fa-solid fa-newspaper text-publisherPurple"></i> Academic & Clinical Journals
+                                                <span className="text-[10px] font-semibold uppercase tracking-wide text-emeraldPrimary">Latest Additions</span>
+                                                <h2 className="text-lg sm:text-xl font-bold text-navyDark flex items-center gap-2">
+                                                    New Releases
+                                                    {selectedCategoryFilter !== 'All' && (
+                                                        <span className="text-[11px] bg-emeraldPrimary text-white px-2 py-0.5 rounded-full font-semibold">
+                                                            {selectedCategoryFilter}
+                                                        </span>
+                                                    )}
                                                 </h2>
                                             </div>
-                                            <span className="bg-purple-50 text-publisherPurple border border-publisherPurple/20 text-xs font-bold px-3 py-1 rounded-full">
-                                                {filteredStoreJournals.length} Published Issue(s)
-                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() => scrollToHomeSection && scrollToHomeSection('catalog-section')}
+                                                className="text-xs font-semibold text-emeraldPrimary hover:underline cursor-pointer">
+                                                View All Books →
+                                            </button>
                                         </div>
 
-                                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5 sm:gap-6">
-                                            {filteredStoreJournals.map(j => {
-                                                const journalAsItem = {
-                                                    ...j,
-                                                    itemName: j.name,
-                                                    authorName: j.publisherName,
-                                                    image: j.coverImagePath,
-                                                    itemType: 'Journal',
-                                                    streamUrl: `/api/journal/view-pdf/${j.id}`
-                                                };
-                                                return (
-                                                    <div key={j.id} className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs hover:shadow-xl hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between group">
-                                                        <div>
-                                                            <div
-                                                                onClick={() => handleReadAccess(journalAsItem)}
-                                                                className="aspect-[3/4] bg-slate-50 p-3 sm:p-4 relative overflow-hidden flex items-center justify-center border-b border-slate-100 cursor-pointer">
-                                                                <img
-                                                                    src={j.coverImagePath || '/images/default-cover.png'}
-                                                                    alt={j.name}
-                                                                    loading="lazy"
-                                                                    onError={(e) => { e.currentTarget.src = '/images/default-cover.png'; }}
-                                                                    className="max-h-full max-w-full w-auto h-auto object-contain rounded-md shadow-md group-hover:scale-105 transition-transform duration-500"
-                                                                />
-                                                                <span className="absolute top-3 left-3 bg-publisherPurple text-white text-[10px] font-extrabold px-2.5 py-1 rounded-full uppercase">
-                                                                    {j.frequency || 'Journal'}
-                                                                </span>
-                                                                {j.issn && (
-                                                                    <span className="absolute bottom-2 right-2 bg-navyDark/85 text-white text-[9px] font-mono px-2 py-0.5 rounded">
-                                                                        ISSN: {j.issn}
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                            <div className="p-5 space-y-1">
-                                                                <h3 className="font-bold text-navyDark text-sm line-clamp-2" title={j.name}>{j.name}</h3>
-                                                                <p className="text-xs text-slate-500">{j.publisherName}</p>
-                                                                {j.volumeIssue && <p className="text-[11px] font-bold text-publisherPurple">{j.volumeIssue}</p>}
-                                                            </div>
-                                                        </div>
+                                        {loadingBooks ? (
+                                            <div className="py-6 text-center text-xs font-medium text-slate-500">Loading New Releases...</div>
+                                        ) : filteredStoreBooks.length === 0 ? (
+                                            <div className="bg-creamBg rounded-xl border border-slate-200 p-5 text-center space-y-1.5">
+                                                <p className="text-xs sm:text-sm font-semibold text-navyDark">No books found in this category.</p>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSelectedCategoryFilter('All')}
+                                                    className="text-xs font-semibold text-emeraldPrimary hover:underline cursor-pointer">
+                                                    Show All ({storeBooks.length})
+                                                </button>
+                                            </div>
+                                        ) : (
+                                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 gap-2.5 sm:gap-3">
+                                                {filteredStoreBooks.slice(0, 7).map(b => {
+                                                    const coverSrc = b.image || b.Image || '/images/default-cover.png';
+                                                    const bookTitle = b.itemName || b.ItemName || 'Untitled Edition';
+                                                    const bookPrice = b.price !== undefined ? b.price : (b.Price ?? 0);
+                                                    const bookLang = b.language || b.Language || 'English';
 
-                                                        <div className="p-5 pt-0">
-                                                            <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                                                                <span className="text-lg font-black text-navyDark">₹{j.price ?? 0}</span>
-                                                                <div className="flex space-x-2">
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={async () => {
-                                                                            if (!user.isLoggedIn) {
-                                                                                setPendingBookForPlan(journalAsItem);
-                                                                                openAuthModal('login');
-                                                                                return;
-                                                                            }
-                                                                            const hasPlanHistory = hasEverPurchasedPlan || await checkUserPlanHistory();
-                                                                            if (!hasPlanHistory) {
-                                                                                setPendingBookForPlan(journalAsItem);
-                                                                                changeNavState({ activeTab: 'user-plans' });
-                                                                                triggerToast("Please choose a Subscription Plan first!");
-                                                                                return;
-                                                                            }
-                                                                            handleOpenSingleBookCheckoutWithSuggestion(journalAsItem);
-                                                                        }}
-                                                                        className="bg-emeraldPrimary hover:bg-emeraldHover text-white px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer">
-                                                                        Buy
-                                                                    </button>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => handleReadAccess(journalAsItem)}
-                                                                        className="bg-publisherPurple hover:bg-indigo-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer">
-                                                                        Read
-                                                                    </button>
+                                                    return (
+                                                        <div
+                                                            key={`new-${b.id || b.Id}`}
+                                                            onClick={() => handleOpenBookDetail(b)}
+                                                            className="bg-creamBg rounded-lg border border-slate-200/90 overflow-hidden hover:border-emeraldPrimary/50 hover:shadow-xs transition-all flex flex-col justify-between group cursor-pointer">
+                                                            <div>
+                                                                <div className="relative aspect-[3/4] w-full bg-white p-2 flex items-center justify-center overflow-hidden border-b border-slate-100">
+                                                                    <img
+                                                                        src={coverSrc}
+                                                                        alt={bookTitle}
+                                                                        loading="lazy"
+                                                                        onError={(e) => { e.currentTarget.src = '/images/default-cover.png'; }}
+                                                                        className="max-h-full max-w-full w-auto h-auto object-contain rounded group-hover:scale-103 transition-transform duration-300"
+                                                                    />
+                                                                    <span className="absolute top-1.5 left-1.5 bg-navyDark/85 text-white text-[8px] font-semibold px-1.5 py-0.5 rounded uppercase tracking-wide truncate max-w-[78%]">
+                                                                        {getBookCategoryName(b)}
+                                                                    </span>
+                                                                </div>
+
+                                                                <div className="p-2 space-y-0.5">
+                                                                    <span className="inline-block text-[9px] font-medium bg-white text-slate-600 px-1.5 py-0.2 rounded border border-slate-200 leading-tight">
+                                                                        {bookLang}
+                                                                    </span>
+                                                                    <h3
+                                                                        className="font-semibold text-navyDark text-[11px] sm:text-xs leading-tight line-clamp-2 min-h-[1.8rem] group-hover:text-emeraldPrimary transition-colors"
+                                                                        title={bookTitle}>
+                                                                        {bookTitle}
+                                                                    </h3>
+                                                                    <p className="text-[10px] text-slate-500 leading-tight truncate">
+                                                                        by <span className="text-slate-700 font-medium">{getBookAuthorName(b)}</span>
+                                                                    </p>
                                                                 </div>
                                                             </div>
+
+                                                            <div className="px-2 pb-2 pt-1 border-t border-slate-200/70 flex items-center justify-between">
+                                                                <span className="text-xs font-bold text-navyDark leading-none">
+                                                                    ₹{Number(bookPrice).toLocaleString('en-IN')}
+                                                                </span>
+                                                                <span className="text-[10px] font-medium text-emeraldPrimary leading-none">
+                                                                    Details →
+                                                                </span>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                </div>
+                            </div>
+                        </section>
+
+                        {/* 2. MOST READ SECTION */}
+                        <section id="most-read-section" className="py-6 bg-creamBg border-b border-slate-200">
+                            <div className="w-full px-4 sm:px-6 lg:px-10 space-y-3">
+                                <div>
+                                    <span className="text-[10px] font-semibold uppercase tracking-wide text-emeraldPrimary">Popular Among Readers</span>
+                                    <h2 className="text-lg sm:text-xl font-bold text-navyDark">Most Read</h2>
+                                </div>
+
+                                {loadingBooks ? (
+                                    <div className="py-6 text-center text-xs font-medium text-slate-500">Loading Most Read Books...</div>
+                                ) : (
+                                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 gap-2.5 sm:gap-3">
+                                        {[...filteredStoreBooks].reverse().slice(0, 7).map(b => {
+                                            const coverSrc = b.image || b.Image || '/images/default-cover.png';
+                                            const bookTitle = b.itemName || b.ItemName || 'Untitled Edition';
+                                            const bookPrice = b.price !== undefined ? b.price : (b.Price ?? 0);
+                                            const bookLang = b.language || b.Language || 'English';
+
+                                            return (
+                                                <div
+                                                    key={`read-${b.id || b.Id}`}
+                                                    onClick={() => handleOpenBookDetail(b)}
+                                                    className="bg-white rounded-lg border border-slate-200/90 overflow-hidden hover:border-emeraldPrimary/50 hover:shadow-xs transition-all flex flex-col justify-between group cursor-pointer">
+                                                    <div>
+                                                        <div className="relative aspect-[3/4] w-full bg-slate-50 p-2 flex items-center justify-center overflow-hidden border-b border-slate-100">
+                                                            <img
+                                                                src={coverSrc}
+                                                                alt={bookTitle}
+                                                                loading="lazy"
+                                                                onError={(e) => { e.currentTarget.src = '/images/default-cover.png'; }}
+                                                                className="max-h-full max-w-full w-auto h-auto object-contain rounded group-hover:scale-103 transition-transform duration-300"
+                                                            />
+                                                            <span className="absolute top-1.5 left-1.5 bg-navyDark/85 text-white text-[8px] font-semibold px-1.5 py-0.5 rounded uppercase tracking-wide truncate max-w-[78%]">
+                                                                {getBookCategoryName(b)}
+                                                            </span>
+                                                        </div>
+
+                                                        <div className="p-2 space-y-0.5">
+                                                            <span className="inline-block text-[9px] font-medium bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded leading-tight">
+                                                                {bookLang}
+                                                            </span>
+                                                            <h3
+                                                                className="font-semibold text-navyDark text-[11px] sm:text-xs leading-tight line-clamp-2 min-h-[1.8rem] group-hover:text-emeraldPrimary transition-colors"
+                                                                title={bookTitle}>
+                                                                {bookTitle}
+                                                            </h3>
+                                                            <p className="text-[10px] text-slate-500 leading-tight truncate">
+                                                                by <span className="text-slate-700 font-medium">{getBookAuthorName(b)}</span>
+                                                            </p>
                                                         </div>
                                                     </div>
-                                                );
-                                            })}
-                                        </div>
+
+                                                    <div className="px-2 pb-2 pt-1 border-t border-slate-100 flex items-center justify-between">
+                                                        <span className="text-xs font-bold text-navyDark leading-none">
+                                                            ₹{Number(bookPrice).toLocaleString('en-IN')}
+                                                        </span>
+                                                        <span className="text-[10px] font-medium text-emeraldPrimary leading-none">
+                                                            Details →
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
                                     </div>
                                 )}
                             </div>
                         </section>
 
-                        {/* ABOUT US SECTION (MEDICAL PUBLISHING HERITAGE & RESPONSIVE ARCHITECTURE) */}
-                        <section id="about-us" className="py-16 sm:py-20 bg-white border-b border-slate-200 overflow-hidden">
-                            <div className="w-full px-4 sm:px-8 lg:px-12">
-                                <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center">
+                        {/* 3. ACADEMIC & CLINICAL JOURNALS SECTION */}
+                        {filteredStoreJournals.length > 0 && (
+                            <section id="journals-section" className="py-6 bg-white border-b border-slate-200">
+                                <div className="w-full px-4 sm:px-6 lg:px-10 space-y-3">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <div>
+                                            <span className="text-[10px] font-semibold uppercase tracking-wide text-publisherPurple">Peer-Reviewed Research</span>
+                                            <h2 className="text-lg sm:text-xl font-bold text-navyDark flex items-center gap-2">
+                                                <i className="fa-solid fa-newspaper text-publisherPurple text-sm"></i> Academic & Clinical Journals
+                                            </h2>
+                                        </div>
+                                        <span className="bg-purple-50 text-publisherPurple border border-publisherPurple/20 text-[11px] font-semibold px-2.5 py-0.5 rounded-full">
+                                            {filteredStoreJournals.length} Issue(s)
+                                        </span>
+                                    </div>
 
-                                    {/* LEFT CONTENT & PILLARS */}
-                                    <div className="lg:col-span-7 space-y-6">
-                                        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emeraldLight text-emeraldPrimary text-xs font-extrabold uppercase tracking-wider">
+                                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 gap-2.5 sm:gap-3">
+                                        {filteredStoreJournals.map(j => {
+                                            const journalAsItem = {
+                                                ...j,
+                                                itemName: j.name,
+                                                authorName: j.publisherName,
+                                                image: j.coverImagePath,
+                                                itemType: 'Journal',
+                                                streamUrl: `/api/journal/view-pdf/${j.id}`
+                                            };
+
+                                            return (
+                                                <div
+                                                    key={j.id}
+                                                    onClick={() => handleOpenBookDetail(journalAsItem)}
+                                                    className="bg-white rounded-lg border border-slate-200 overflow-hidden hover:border-publisherPurple/50 hover:shadow-xs transition-all duration-300 flex flex-col justify-between group cursor-pointer">
+                                                    <div>
+                                                        <div className="relative aspect-[3/4] w-full bg-slate-50 p-2 flex items-center justify-center overflow-hidden border-b border-slate-100">
+                                                            <img
+                                                                src={j.coverImagePath || '/images/default-cover.png'}
+                                                                alt={j.name}
+                                                                loading="lazy"
+                                                                onError={(e) => { e.currentTarget.src = '/images/default-cover.png'; }}
+                                                                className="max-h-full max-w-full w-auto h-auto object-contain rounded group-hover:scale-103 transition-transform duration-300"
+                                                            />
+                                                            <span className="absolute top-1.5 left-1.5 bg-publisherPurple text-white text-[8px] font-semibold px-1.5 py-0.5 rounded uppercase">
+                                                                {j.frequency || 'Journal'}
+                                                            </span>
+                                                            {j.issn && (
+                                                                <span className="absolute bottom-1.5 right-1.5 bg-navyDark/85 text-white text-[8px] font-mono px-1.5 py-0.5 rounded">
+                                                                    ISSN: {j.issn}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <div className="p-2 space-y-0.5">
+                                                            <h3 className="font-semibold text-navyDark text-[11px] sm:text-xs leading-tight line-clamp-2 min-h-[1.8rem] group-hover:text-publisherPurple transition-colors" title={j.name}>
+                                                                {j.name}
+                                                            </h3>
+                                                            <p className="text-[10px] text-slate-500 leading-tight truncate">{j.publisherName}</p>
+                                                            {j.volumeIssue && <p className="text-[10px] font-medium text-publisherPurple leading-tight truncate">{j.volumeIssue}</p>}
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="px-2 pb-2 pt-1 border-t border-slate-100 flex items-center justify-between">
+                                                        <span className="text-xs font-bold text-navyDark leading-none">₹{j.price ?? 0}</span>
+                                                        <span className="text-[10px] font-medium text-publisherPurple leading-none">
+                                                            Details →
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            </section>
+                        )}
+
+                        {/* 4. ALL BOOKS + PRINTED HOMEOPATHY BANNER */}
+                        <section id="catalog-section" className="py-6 bg-creamBg border-b border-slate-200">
+                            <div className="w-full px-4 sm:px-6 lg:px-10 space-y-3">
+                                <div className="bg-white rounded-xl border border-slate-200 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                    <div>
+                                        <span className="text-[10px] font-semibold uppercase tracking-wide text-emeraldPrimary">Verified Digital Editions</span>
+                                        <h2 className="text-lg sm:text-xl font-bold text-navyDark flex items-center gap-2">
+                                            Catalog Publications
+                                            {selectedCategoryFilter !== 'All' && (
+                                                <span className="text-[11px] bg-emeraldPrimary text-white px-2 py-0.5 rounded-full font-semibold">
+                                                    {selectedCategoryFilter}
+                                                </span>
+                                            )}
+                                        </h2>
+                                        <p className="text-xs text-slate-600">
+                                            Homeopathy Books, Materia Medica, Repertory, Organon & Clinical Editions.
+                                        </p>
+                                    </div>
+                                    <div className="text-xs font-medium text-slate-500 shrink-0">
+                                        Total Books: <strong className="font-semibold text-navyDark">{filteredStoreBooks.length}</strong>
+                                    </div>
+                                </div>
+
+                                <div className="bg-white p-2.5 rounded-xl border border-slate-200 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        {[
+                                            { id: 'all', label: 'All Fields' },
+                                            { id: 'title', label: 'Book Name' },
+                                            { id: 'isbn', label: 'ISBN No.' },
+                                            { id: 'category', label: 'Category' }
+                                        ].map(m => (
+                                            <button
+                                                key={m.id}
+                                                type="button"
+                                                onClick={() => setSearchFieldMode(m.id)}
+                                                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${searchFieldMode === m.id
+                                                    ? 'bg-navyDark text-white'
+                                                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>
+                                                {m.label}
+                                            </button>
+                                        ))}
+                                    </div>
+
+                                    <div className="flex items-center gap-2 flex-1 md:max-w-md bg-slate-50 border border-slate-200 focus-within:border-emeraldPrimary focus-within:bg-white rounded-lg px-2.5 py-1">
+                                        <i className="fa-solid fa-magnifying-glass text-slate-400 text-xs"></i>
+                                        <input
+                                            type="text"
+                                            value={searchQuery}
+                                            onChange={(e) => setSearchQuery(e.target.value)}
+                                            placeholder={
+                                                searchFieldMode === 'isbn'
+                                                    ? 'Enter ISBN number...'
+                                                    : searchFieldMode === 'category'
+                                                        ? 'Enter category name...'
+                                                        : searchFieldMode === 'title'
+                                                            ? 'Enter book name or author...'
+                                                            : 'Search book name, ISBN, or category...'
+                                            }
+                                            className="w-full bg-transparent text-xs text-slate-800 outline-none py-0.5"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={handleToggleVoiceSearch}
+                                            title={isListeningVoice ? 'Stop Voice Search' : 'Voice Search'}
+                                            className={`w-7 h-7 rounded-md flex items-center justify-center text-xs cursor-pointer transition ${isListeningVoice
+                                                ? 'bg-rose-600 text-white animate-pulse'
+                                                : 'bg-emeraldLight text-emeraldPrimary hover:bg-emeraldPrimary hover:text-white'}`}>
+                                            <i className={`fa-solid ${isListeningVoice ? 'fa-microphone-lines' : 'fa-microphone'}`}></i>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {loadingBooks ? (
+                                    <div className="py-8 text-center text-xs font-medium text-slate-500 flex flex-col items-center gap-1.5">
+                                        <i className="fa-solid fa-spinner fa-spin text-lg text-emeraldPrimary"></i>
+                                        <span>Loading Publications from BJainRx Library...</span>
+                                    </div>
+                                ) : filteredStoreBooks.length === 0 ? (
+                                    <div className="bg-white rounded-xl border border-slate-200 p-6 text-center space-y-1.5">
+                                        <p className="text-xs sm:text-sm font-semibold text-navyDark">No publications found matching your filter.</p>
+                                        <button
+                                            type="button"
+                                            onClick={() => { setSelectedCategoryFilter('All'); setSearchQuery(''); }}
+                                            className="text-xs font-semibold text-emeraldPrimary hover:underline cursor-pointer">
+                                            Reset Filters
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 gap-2.5 sm:gap-3">
+                                        {filteredStoreBooks.map(b => {
+                                            const coverSrc = b.image || b.Image || '/images/default-cover.png';
+                                            const bookTitle = b.itemName || b.ItemName || 'Untitled Edition';
+                                            const bookPrice = b.price !== undefined ? b.price : (b.Price ?? 0);
+                                            const pageCount = b.noOfPages || b.NoOfPages;
+                                            const bookLang = b.language || b.Language || 'English';
+
+                                            return (
+                                                <div
+                                                    key={b.id || b.Id}
+                                                    onClick={() => handleOpenBookDetail(b)}
+                                                    className="bg-white rounded-lg border border-slate-200/90 overflow-hidden hover:border-emeraldPrimary/50 hover:shadow-xs transition-all flex flex-col justify-between group cursor-pointer">
+                                                    <div>
+                                                        <div className="relative aspect-[3/4] w-full bg-slate-50 p-2 flex items-center justify-center overflow-hidden border-b border-slate-100">
+                                                            <img
+                                                                src={coverSrc}
+                                                                alt={bookTitle}
+                                                                loading="lazy"
+                                                                onError={(e) => { e.currentTarget.src = '/images/default-cover.png'; }}
+                                                                className="max-h-full max-w-full w-auto h-auto object-contain rounded group-hover:scale-103 transition-transform duration-300"
+                                                            />
+
+                                                            <div className="absolute top-1.5 left-1.5 right-1.5 z-10 flex items-start justify-between gap-1 pointer-events-none">
+                                                                <span className="bg-navyDark/85 text-white text-[8px] font-semibold px-1.5 py-0.5 rounded uppercase tracking-wide truncate max-w-[74%]">
+                                                                    {getBookCategoryName(b)}
+                                                                </span>
+
+                                                                {(b.isRoyaltyApplicable || b.IsRoyaltyApplicable) && (
+                                                                    <span className="bg-goldAccent text-navyDark text-[8px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5 shrink-0">
+                                                                        <i className="fa-solid fa-crown text-[7px]"></i>
+                                                                        <span className="hidden sm:inline">Royalty</span>
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        </div>
+
+                                                        <div className="p-2 space-y-0.5">
+                                                            <div className="flex items-center flex-wrap gap-1 text-[9px] font-medium text-slate-500">
+                                                                <span className="bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded leading-tight">{bookLang}</span>
+                                                                {pageCount > 0 && (
+                                                                    <span className="bg-emeraldLight/70 text-emeraldPrimary px-1.5 py-0.2 rounded leading-tight">{pageCount}p</span>
+                                                                )}
+                                                            </div>
+
+                                                            <h3
+                                                                className="font-semibold text-navyDark text-[11px] sm:text-xs leading-tight line-clamp-2 min-h-[1.8rem] group-hover:text-emeraldPrimary transition-colors"
+                                                                title={bookTitle}>
+                                                                {bookTitle}
+                                                            </h3>
+
+                                                            <p className="text-[10px] text-slate-500 leading-tight truncate">
+                                                                by <span className="text-slate-700 font-medium">{getBookAuthorName(b)}</span>
+                                                            </p>
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="px-2 pb-2 pt-1 border-t border-slate-100 flex items-center justify-between">
+                                                        <span className="text-xs font-bold text-navyDark leading-none">
+                                                            ₹{Number(bookPrice).toLocaleString('en-IN')}
+                                                        </span>
+                                                        <span className="text-[10px] font-medium text-emeraldPrimary leading-none">
+                                                            Details →
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
+                        </section>
+                        {/* 5. ABOUT US SECTION */}
+                        <section id="about-us" className="py-6 sm:py-7 bg-white border-b border-slate-200 overflow-hidden">
+                            <div className="w-full px-4 sm:px-6 lg:px-10">
+                                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-7 items-center">
+                                    <div className="lg:col-span-7 space-y-2.5">
+                                        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emeraldLight text-emeraldPrimary text-[10px] font-bold uppercase tracking-wide">
                                             <i className="fa-solid fa-award"></i>
                                             <span>About B.JainRx House</span>
                                         </div>
 
-                                        <h2 className="text-2xl sm:text-4xl font-extrabold text-navyDark leading-tight">
+                                        <h2 className="text-lg sm:text-xl font-bold text-navyDark leading-snug">
                                             Pioneering Homeopathic Knowledge <span className="text-emeraldPrimary">Since 1966</span>
                                         </h2>
 
-                                        <p className="text-slate-600 text-sm sm:text-base leading-relaxed">
-                                            B.JainRx is the world's largest publisher of homeopathic books, repertories, and peer-reviewed journals. Through <strong className="text-navyDark">BJainRx</strong>, we bring six decades of clinical literature into the digital era with instant search, curated bundles, and DRM-protected cloud access.
+                                        <p className="text-slate-600 text-xs leading-snug">
+                                            B.JainRx is the world's largest publisher of homeopathic books, repertories, and peer-reviewed journals. Through <strong className="text-navyDark font-semibold">BJainRx</strong>, we bring six decades of clinical literature into the digital era with instant search, curated bundles, and DRM-protected cloud access.
                                         </p>
 
-                                        {/* Feature Grid */}
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-                                            <div className="bg-creamBg p-4 sm:p-5 rounded-2xl border border-slate-200/80 hover:border-emeraldPrimary/50 transition flex items-start gap-3.5">
-                                                <div className="w-10 h-10 rounded-xl bg-emeraldLight text-emeraldPrimary flex items-center justify-center text-base shrink-0">
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-0.5">
+                                            <div className="bg-creamBg p-3 rounded-xl border border-slate-200/80 hover:border-emeraldPrimary/50 transition flex items-start gap-2.5">
+                                                <div className="w-8 h-8 rounded-lg bg-emeraldLight text-emeraldPrimary flex items-center justify-center text-xs shrink-0">
                                                     <i className="fa-solid fa-shield-halved"></i>
                                                 </div>
-                                                <div>
-                                                    <h4 className="font-extrabold text-navyDark text-sm">Genuine & Verified</h4>
-                                                    <p className="text-xs text-slate-500 mt-1 leading-relaxed">Directly digitized from original manuscripts and peer-reviewed clinical editions.</p>
+                                                <div className="space-y-0.5">
+                                                    <h4 className="font-semibold text-navyDark text-xs leading-tight">Genuine & Verified</h4>
+                                                    <p className="text-[11px] text-slate-500 leading-snug">Directly digitized from original manuscripts and peer-reviewed clinical editions.</p>
                                                 </div>
                                             </div>
 
-                                            <div className="bg-creamBg p-4 sm:p-5 rounded-2xl border border-slate-200/80 hover:border-emeraldPrimary/50 transition flex items-start gap-3.5">
-                                                <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-base shrink-0">
+                                            <div className="bg-creamBg p-3 rounded-xl border border-slate-200/80 hover:border-emeraldPrimary/50 transition flex items-start gap-2.5">
+                                                <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center text-xs shrink-0">
                                                     <i className="fa-solid fa-cloud-arrow-down"></i>
                                                 </div>
-                                                <div>
-                                                    <h4 className="font-extrabold text-navyDark text-sm">Multi-Device Cloud</h4>
-                                                    <p className="text-xs text-slate-500 mt-1 leading-relaxed">Read seamlessly across Windows, macOS, Android, and iOS with live page sync.</p>
+                                                <div className="space-y-0.5">
+                                                    <h4 className="font-semibold text-navyDark text-xs leading-tight">Multi-Device Cloud</h4>
+                                                    <p className="text-[11px] text-slate-500 leading-snug">Read seamlessly across Windows, macOS, Android, and iOS with live page sync.</p>
                                                 </div>
                                             </div>
                                         </div>
 
-                                        {/* Heritage Stats Bar */}
-                                        <div className="grid grid-cols-3 gap-3 sm:gap-6 pt-4 border-t border-slate-100">
+                                        <div className="grid grid-cols-3 gap-3 pt-2 border-t border-slate-100">
                                             <div>
-                                                <div className="text-xl sm:text-2xl font-black text-navyDark">58+ Yrs</div>
-                                                <div className="text-[11px] font-semibold text-slate-500">Publishing Legacy</div>
+                                                <div className="text-base sm:text-lg font-bold text-navyDark leading-tight">58+ Yrs</div>
+                                                <div className="text-[10px] font-medium text-slate-500 leading-tight">Publishing Legacy</div>
                                             </div>
                                             <div>
-                                                <div className="text-xl sm:text-2xl font-black text-emeraldPrimary">120+</div>
-                                                <div className="text-[11px] font-semibold text-slate-500">Countries Served</div>
+                                                <div className="text-base sm:text-lg font-bold text-emeraldPrimary leading-tight">120+</div>
+                                                <div className="text-[10px] font-medium text-slate-500 leading-tight">Countries Served</div>
                                             </div>
                                             <div>
-                                                <div className="text-xl sm:text-2xl font-black text-navyDark">100%</div>
-                                                <div className="text-[11px] font-semibold text-slate-500">Authentic Editions</div>
+                                                <div className="text-base sm:text-lg font-bold text-navyDark leading-tight">100%</div>
+                                                <div className="text-[10px] font-medium text-slate-500 leading-tight">Authentic Editions</div>
                                             </div>
                                         </div>
                                     </div>
 
-                                    {/* RIGHT EDITORIAL HERITAGE CARD (NO OVERFLOW ON MOBILE) */}
                                     <div className="lg:col-span-5 flex justify-center">
-                                        <div className="relative w-full max-w-md">
-                                            <div className="rounded-3xl overflow-hidden shadow-2xl border border-slate-200 bg-navyDark relative">
+                                        <div className="relative w-full max-w-md space-y-2">
+                                            <div className="rounded-2xl overflow-hidden border border-slate-200 bg-navyDark relative">
                                                 <img
                                                     src="https://images.unsplash.com/photo-1507842217343-583bb7270b66?auto=format&fit=crop&w=800&q=80"
                                                     alt="B. Jain Digital Medical Library Archive"
-                                                    className="w-full h-72 sm:h-80 object-cover opacity-85"
+                                                    className="w-full h-48 sm:h-52 object-cover opacity-85"
                                                 />
-                                                <div className="absolute inset-0 bg-gradient-to-t from-navyDark via-navyDark/40 to-transparent"></div>
-                                                <div className="absolute bottom-0 inset-x-0 p-5 sm:p-6 text-white">
-                                                    <span className="text-[10px] font-black uppercase tracking-wider bg-emeraldPrimary/90 text-white px-2.5 py-1 rounded-md">
+                                                <div className="absolute inset-0 bg-gradient-to-t from-navyDark via-navyDark/45 to-transparent"></div>
+                                                <div className="absolute bottom-0 inset-x-0 p-3.5 text-white space-y-1">
+                                                    <span className="inline-block text-[9px] font-bold uppercase tracking-wide bg-emeraldPrimary/90 text-white px-2 py-0.5 rounded">
                                                         Global Medical Archive
                                                     </span>
-                                                    <p className="text-sm sm:text-base font-bold mt-2 leading-snug">
+                                                    <p className="text-xs sm:text-sm font-semibold leading-snug">
                                                         Empowering Homeopathic Colleges, Researchers & Clinicians Worldwide
                                                     </p>
                                                 </div>
                                             </div>
 
-                                            {/* Responsive Floating Trust Pill (Safe on Mobile & Desktop) */}
-                                            <div className="mt-4 sm:mt-0 sm:absolute sm:-bottom-5 sm:-left-5 bg-navyDark text-white p-4 rounded-2xl shadow-xl border border-emeraldPrimary/40 flex items-center gap-3.5 max-w-xs mx-auto sm:mx-0">
-                                                <div className="w-11 h-11 rounded-xl bg-emeraldPrimary flex items-center justify-center font-black text-navyDark text-sm shrink-0">
+                                            <div className="bg-navyDark text-white px-3.5 py-2.5 rounded-xl border border-emeraldPrimary/30 flex items-center gap-3">
+                                                <div className="w-9 h-9 rounded-lg bg-emeraldPrimary flex items-center justify-center font-bold text-navyDark text-xs shrink-0">
                                                     58+
                                                 </div>
-                                                <div>
-                                                    <h4 className="font-extrabold text-xs text-white">Years of Clinical Trust</h4>
-                                                    <p className="text-[11px] text-slate-300">Serving 60,000+ practitioners globally</p>
+                                                <div className="leading-tight">
+                                                    <h4 className="font-semibold text-xs text-white">Years of Clinical Trust</h4>
+                                                    <p className="text-[10px] text-slate-300 mt-0.5">Serving 60,000+ practitioners globally</p>
                                                 </div>
                                             </div>
                                         </div>
                                     </div>
-
                                 </div>
                             </div>
                         </section>
 
-                        {/* PLANS & SUBSCRIPTION PRICING SECTION (ENTERPRISE SAAS PRICING UI) */}
-                        <section id="plans" className="py-16 sm:py-20 bg-creamBg border-b border-slate-200">
-                            <div className="w-full px-4 sm:px-8 lg:px-12">
-                                <div className="text-center max-w-3xl mx-auto mb-12 sm:mb-14 space-y-3">
-                                    <span className="inline-block text-xs font-extrabold uppercase tracking-wider text-emeraldPrimary bg-emeraldLight px-3.5 py-1 rounded-full">
-                                        Simple & Transparent Pricing
-                                    </span>
-                                    <h2 className="text-2xl sm:text-4xl font-extrabold text-navyDark">
-                                        Choose Your Reader Access Plan
-                                    </h2>
-                                    <p className="text-slate-600 text-xs sm:text-sm max-w-xl mx-auto">
-                                        Unlock verified homeopathic books with a membership plan. Add special rare editions or curated bundles anytime.
-                                    </p>
+                        {/* 6. SERVICES & PUBLISHER SECTION */}
+                        <section id="services" className="py-6 sm:py-7 bg-creamBg border-b border-slate-200">
+                            <div className="w-full px-4 sm:px-6 lg:px-10">
+                                <div className="text-center max-w-xl mx-auto mb-5 space-y-0.5">
+                                    <span className="text-[10px] font-bold uppercase tracking-wide text-emeraldPrimary">Our Core Services</span>
+                                    <h2 className="text-lg sm:text-xl font-bold text-navyDark leading-snug">Services for Readers & Authors</h2>
+                                    <p className="text-slate-600 text-[11px] sm:text-xs leading-snug">Whether you are a practicing physician, student, or book author, BJainRx provides end-to-end digital distribution and security.</p>
                                 </div>
 
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8 items-stretch max-w-6xl mx-auto">
-                                    {(plansList.length > 0 ? plansList.slice(0, 3) : [
-                                        { id: 'p1', planName: 'Basic Plan', priceIncludingTax: 999, validityInDays: 365, targetUser: 'Reader', maxBookLimit: 3 },
-                                        { id: 'p2', planName: 'Advance Plan', priceIncludingTax: 1999, validityInDays: 730, targetUser: 'Reader', maxBookLimit: 10 },
-                                        { id: 'p3', planName: 'Premium Plan', priceIncludingTax: 2999, validityInDays: 1095, targetUser: 'Reader', maxBookLimit: -1 }
-                                    ]).map((plan, idx) => {
-                                        const isFeatured = idx === 1;
-                                        const pName = plan.planName || plan.PlanName;
-                                        const pPrice = Number(plan.priceIncludingTax ?? plan.PriceIncludingTax ?? 999);
-                                        const pDays = Number(plan.validityInDays || plan.ValidityInDays || 365);
-                                        const pLimit = plan.maxBookLimit ?? plan.MaxBookLimit;
-                                        const approxMonths = Math.max(1, Math.round(pDays / 30));
-                                        const perMonthCost = Math.round(pPrice / approxMonths);
-
-                                        return (
-                                            <div
-                                                key={plan.id || idx}
-                                                className={isFeatured
-                                                    ? "bg-navyDark text-white rounded-3xl p-6 sm:p-8 border-2 border-emeraldPrimary shadow-2xl flex flex-col justify-between relative md:-translate-y-3 transition-transform"
-                                                    : "bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-xs hover:shadow-xl hover:border-emeraldPrimary/40 transition-all flex flex-col justify-between"}>
-                                                {isFeatured && (
-                                                    <span className="absolute -top-3.5 right-6 bg-gradient-to-r from-emeraldPrimary to-teal-400 text-white font-black text-[10px] uppercase tracking-wider px-3.5 py-1 rounded-full shadow-md">
-                                                        Most Popular Choice
-                                                    </span>
-                                                )}
-
-                                                <div>
-                                                    <div className="flex items-center justify-between gap-2">
-                                                        <span className={`text-[11px] font-extrabold uppercase tracking-wider ${isFeatured ? 'text-emeraldPrimary' : 'text-slate-500'}`}>
-                                                            {plan.targetUser || plan.TargetUser || 'Reader Pass'}
-                                                        </span>
-                                                        <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${isFeatured ? 'bg-white/10 text-slate-200' : 'bg-slate-100 text-slate-600'}`}>
-                                                            ~₹{perMonthCost}/mo
-                                                        </span>
-                                                    </div>
-
-                                                    <h3 className={`text-xl sm:text-2xl font-extrabold mt-2 ${isFeatured ? 'text-white' : 'text-navyDark'}`}>
-                                                        {pName}
-                                                    </h3>
-                                                    <p className={`text-xs mt-1.5 ${isFeatured ? 'text-slate-300' : 'text-slate-500'}`}>
-                                                        Valid for {pDays} Days ({approxMonths} Months) • Full DRM Access
-                                                    </p>
-
-                                                    <div className={`my-6 pb-6 border-b ${isFeatured ? 'border-white/10' : 'border-slate-100'}`}>
-                                                        <span className={`text-3xl sm:text-4xl font-black tracking-tight ${isFeatured ? 'text-white' : 'text-navyDark'}`}>
-                                                            ₹{pPrice.toLocaleString('en-IN')}
-                                                        </span>
-                                                        <span className={`text-xs font-medium ml-1 ${isFeatured ? 'text-slate-400' : 'text-slate-500'}`}>
-                                                            / {pDays} days (incl. tax)
-                                                        </span>
-                                                    </div>
-
-                                                    <ul className={`space-y-3 text-xs mb-8 ${isFeatured ? 'text-slate-200' : 'text-slate-600'}`}>
-                                                        <li className="flex items-start gap-2.5">
-                                                            <i className="fa-solid fa-circle-check text-emeraldPrimary mt-0.5"></i>
-                                                            <span><strong>{pLimit === -1 ? 'Unlimited' : `${pLimit || 3}+`} Books</strong> Included Access</span>
-                                                        </li>
-                                                        <li className="flex items-start gap-2.5">
-                                                            <i className="fa-solid fa-circle-check text-emeraldPrimary mt-0.5"></i>
-                                                            <span>DRM Protected Continuous PDF Reader</span>
-                                                        </li>
-                                                        <li className="flex items-start gap-2.5">
-                                                            <i className="fa-solid fa-circle-check text-emeraldPrimary mt-0.5"></i>
-                                                            <span>Automatic Page Progress & Library Sync</span>
-                                                        </li>
-                                                        <li className="flex items-start gap-2.5">
-                                                            <i className="fa-solid fa-circle-check text-emeraldPrimary mt-0.5"></i>
-                                                            <span>Eligible for Curated Book Bundles</span>
-                                                        </li>
-                                                    </ul>
-                                                </div>
-
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        if (!user.isLoggedIn) {
-                                                            openAuthModal('login');
-                                                        } else {
-                                                            changeNavState({ activeTab: 'user-plans' });
-                                                        }
-                                                    }}
-                                                    className={isFeatured
-                                                        ? "w-full bg-emeraldPrimary hover:bg-emeraldHover text-white font-bold py-3.5 rounded-xl text-xs transition shadow-lg shadow-emeraldPrimary/30 cursor-pointer flex items-center justify-center gap-2"
-                                                        : "w-full bg-navyDark hover:bg-navyDeep text-white font-bold py-3.5 rounded-xl text-xs transition cursor-pointer flex items-center justify-center gap-2"}>
-                                                    <span>Select {pName}</span>
-                                                    <i className="fa-solid fa-arrow-right text-[10px]"></i>
-                                                </button>
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            </div>
-                        </section>
-
-                        {/* SERVICES & PUBLISHER SECTION */}
-                        <section id="services" className="py-16 sm:py-20 bg-white border-b border-slate-200">
-                            <div className="w-full px-4 sm:px-8 lg:px-12">
-                                <div className="text-center max-w-2xl mx-auto mb-12 space-y-2">
-                                    <span className="text-xs font-extrabold uppercase tracking-wider text-emeraldPrimary">Our Core Services</span>
-                                    <h2 className="text-2xl sm:text-4xl font-extrabold text-navyDark">Services for Readers & Authors</h2>
-                                    <p className="text-slate-600 text-xs sm:text-sm">Whether you are a practicing physician, student, or book author, BJainRx provides end-to-end digital distribution and security.</p>
-                                </div>
-
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8">
-                                    <div className="bg-creamBg p-6 sm:p-7 rounded-2xl border border-slate-200/90 hover:border-emeraldPrimary/50 hover:shadow-lg transition-all space-y-3.5">
-                                        <div className="w-12 h-12 bg-emeraldLight text-emeraldPrimary rounded-xl flex items-center justify-center text-xl">
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 sm:gap-4">
+                                    <div className="bg-white p-4 rounded-xl border border-slate-200/90 hover:border-emeraldPrimary/50 transition-all space-y-1.5">
+                                        <div className="w-9 h-9 bg-emeraldLight text-emeraldPrimary rounded-lg flex items-center justify-center text-sm">
                                             <i className="fa-solid fa-laptop-medical"></i>
                                         </div>
-                                        <h3 className="font-extrabold text-navyDark text-base sm:text-lg">Digital Reader Ecosystem</h3>
-                                        <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">High-speed e-book rendering engine with zoom controls, continuous scroll, and automatic page progress tracking.</p>
+                                        <h3 className="font-semibold text-navyDark text-xs sm:text-sm leading-tight">Digital Reader Ecosystem</h3>
+                                        <p className="text-[11px] text-slate-600 leading-snug">High-speed e-book rendering engine with zoom controls, continuous scroll, and automatic page progress tracking.</p>
                                     </div>
 
-                                    <div className="bg-creamBg p-6 sm:p-7 rounded-2xl border border-slate-200/90 hover:border-publisherPurple/40 hover:shadow-lg transition-all space-y-3.5">
-                                        <div className="w-12 h-12 bg-purple-50 text-publisherPurple rounded-xl flex items-center justify-center text-xl">
+                                    <div className="bg-white p-4 rounded-xl border border-slate-200/90 hover:border-publisherPurple/40 transition-all space-y-1.5">
+                                        <div className="w-9 h-9 bg-purple-50 text-publisherPurple rounded-lg flex items-center justify-center text-sm">
                                             <i className="fa-solid fa-feather-pointed"></i>
                                         </div>
-                                        <h3 className="font-extrabold text-navyDark text-base sm:text-lg">Publisher & Author Portal</h3>
-                                        <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">Publish your original homeopathic research, clinical case studies, or new translations to a worldwide audience of 60,000+ doctors.</p>
+                                        <h3 className="font-semibold text-navyDark text-xs sm:text-sm leading-tight">Publisher & Author Portal</h3>
+                                        <p className="text-[11px] text-slate-600 leading-snug">Publish your original homeopathic research, clinical case studies, or new translations to a worldwide audience of 60,000+ doctors.</p>
                                     </div>
 
-                                    <div className="bg-creamBg p-6 sm:p-7 rounded-2xl border border-slate-200/90 hover:border-amber-400/60 hover:shadow-lg transition-all space-y-3.5">
-                                        <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center text-xl">
+                                    <div className="bg-white p-4 rounded-xl border border-slate-200/90 hover:border-amber-400/60 transition-all space-y-1.5">
+                                        <div className="w-9 h-9 bg-amber-50 text-amber-600 rounded-lg flex items-center justify-center text-sm">
                                             <i className="fa-solid fa-shield-halved"></i>
                                         </div>
-                                        <h3 className="font-extrabold text-navyDark text-base sm:text-lg">Copyright & Anti-Piracy DRM</h3>
-                                        <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">Protected license signatures and dynamic visible watermarks prevent illegal copying, ensuring author copyrights remain protected.</p>
+                                        <h3 className="font-semibold text-navyDark text-xs sm:text-sm leading-tight">Copyright & Anti-Piracy DRM</h3>
+                                        <p className="text-[11px] text-slate-600 leading-snug">Protected license signatures and dynamic visible watermarks prevent illegal copying, ensuring author copyrights remain protected.</p>
                                     </div>
                                 </div>
                             </div>
                         </section>
 
-                        {/* CONTACT US SECTION */}
-                        <section id="contact" className="py-16 sm:py-20 bg-creamBg">
-                            <div className="w-full px-4 sm:px-8 lg:px-12">
-                                <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+                        {/* 7. CONTACT US SECTION */}
+                        <section id="contact" className="py-6 sm:py-7 bg-white">
+                            <div className="w-full px-4 sm:px-6 lg:px-10">
+                                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-7 items-start">
 
-                                    {/* LEFT SUPPORT INFO CARDS */}
-                                    <div className="lg:col-span-5 space-y-6">
-                                        <div>
-                                            <span className="text-xs font-extrabold uppercase tracking-wider text-emeraldPrimary">Get in Touch</span>
-                                            <h2 className="text-2xl sm:text-3xl font-extrabold text-navyDark mt-1">Contact Customer & Reader Support</h2>
-                                            <p className="text-slate-600 text-xs sm:text-sm leading-relaxed mt-2">
+                                    <div className="lg:col-span-5 space-y-3">
+                                        <div className="space-y-0.5">
+                                            <span className="text-[10px] font-bold uppercase tracking-wide text-emeraldPrimary">Get in Touch</span>
+                                            <h2 className="text-lg sm:text-xl font-bold text-navyDark leading-snug">Contact Customer & Reader Support</h2>
+                                            <p className="text-slate-600 text-[11px] sm:text-xs leading-snug">
                                                 Have questions about your subscription plan, book licenses, or submitting a manuscript for publication? Our team is available to assist you.
                                             </p>
                                         </div>
 
-                                        <div className="space-y-3 text-xs">
-                                            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 flex items-start gap-3.5 shadow-2xs">
-                                                <div className="w-10 h-10 bg-emeraldLight text-emeraldPrimary rounded-xl flex items-center justify-center text-sm shrink-0">
+                                        <div className="space-y-2 text-[11px]">
+                                            <div className="bg-creamBg p-3 rounded-xl border border-slate-200/80 flex items-start gap-2.5">
+                                                <div className="w-8 h-8 bg-emeraldLight text-emeraldPrimary rounded-lg flex items-center justify-center text-xs shrink-0">
                                                     <i className="fa-solid fa-location-dot"></i>
                                                 </div>
-                                                <div>
-                                                    <span className="font-extrabold text-navyDark block">Headquarters</span>
-                                                    <span className="text-slate-600 mt-0.5 block">B. Jain Publishers (P) Ltd., D-157, Sector 63, Noida, U.P., India</span>
+                                                <div className="leading-snug">
+                                                    <span className="font-semibold text-navyDark block">Headquarters</span>
+                                                    <span className="text-slate-600 block">B. Jain Publishers (P) Ltd., D-157, Sector 63, Noida, U.P., India</span>
                                                 </div>
                                             </div>
 
-                                            <a href="mailto:support@bjainrx.com" className="bg-white p-4 rounded-2xl border border-slate-200/80 hover:border-emeraldPrimary transition flex items-start gap-3.5 shadow-2xs block">
-                                                <div className="w-10 h-10 bg-emeraldLight text-emeraldPrimary rounded-xl flex items-center justify-center text-sm shrink-0">
+                                            <a href="mailto:support@bjainrx.com" className="bg-creamBg p-3 rounded-xl border border-slate-200/80 hover:border-emeraldPrimary transition flex items-start gap-2.5 block">
+                                                <div className="w-8 h-8 bg-emeraldLight text-emeraldPrimary rounded-lg flex items-center justify-center text-xs shrink-0">
                                                     <i className="fa-solid fa-envelope"></i>
                                                 </div>
-                                                <div>
-                                                    <span className="font-extrabold text-navyDark block">Email Support</span>
-                                                    <span className="text-slate-600 mt-0.5 block">support@bjainrx.com | publisher@bjainrx.com</span>
+                                                <div className="leading-snug">
+                                                    <span className="font-semibold text-navyDark block">Email Support</span>
+                                                    <span className="text-slate-600 block">support@bjainrx.com | publisher@bjainrx.com</span>
                                                 </div>
                                             </a>
 
-                                            <a href="tel:+911204933333" className="bg-white p-4 rounded-2xl border border-slate-200/80 hover:border-emeraldPrimary transition flex items-start gap-3.5 shadow-2xs block">
-                                                <div className="w-10 h-10 bg-emeraldLight text-emeraldPrimary rounded-xl flex items-center justify-center text-sm shrink-0">
+                                            <a href="tel:+911204933333" className="bg-creamBg p-3 rounded-xl border border-slate-200/80 hover:border-emeraldPrimary transition flex items-start gap-2.5 block">
+                                                <div className="w-8 h-8 bg-emeraldLight text-emeraldPrimary rounded-lg flex items-center justify-center text-xs shrink-0">
                                                     <i className="fa-solid fa-phone"></i>
                                                 </div>
-                                                <div>
-                                                    <span className="font-extrabold text-navyDark block">Direct Helpline</span>
-                                                    <span className="text-slate-600 mt-0.5 block">+91 120 493 3333 | Toll Free: 1800 11 1414</span>
+                                                <div className="leading-snug">
+                                                    <span className="font-semibold text-navyDark block">Direct Helpline</span>
+                                                    <span className="text-slate-600 block">+91 120 493 3333 | Toll Free: 1800 11 1414</span>
                                                 </div>
                                             </a>
                                         </div>
                                     </div>
 
-                                    {/* RIGHT CONTACT FORM */}
-                                    <div className="lg:col-span-7 bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-sm">
+                                    <div className="lg:col-span-7 bg-creamBg p-4 sm:p-5 rounded-2xl border border-slate-200">
                                         <form
                                             onSubmit={async (e) => {
                                                 e.preventDefault();
@@ -6476,43 +5740,43 @@ function App() {
                                                     setSendingContact(false);
                                                 }
                                             }}
-                                            className="space-y-4">
-                                            <div className="border-b border-slate-100 pb-3">
-                                                <h3 className="font-extrabold text-navyDark text-base sm:text-lg">Send us a Direct Message</h3>
-                                                <p className="text-xs text-slate-500 mt-0.5">Our support team typically responds within 24 working hours.</p>
+                                            className="space-y-2.5">
+                                            <div className="border-b border-slate-200 pb-2">
+                                                <h3 className="font-semibold text-navyDark text-sm leading-tight">Send us a Direct Message</h3>
+                                                <p className="text-[11px] text-slate-500 leading-snug">Our support team typically responds within 24 working hours.</p>
                                             </div>
 
-                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                                 <div>
-                                                    <label className="block text-xs font-bold text-slate-700 mb-1">Your Name *</label>
+                                                    <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">Your Name *</label>
                                                     <input
                                                         type="text"
                                                         required
                                                         placeholder="Dr. Sharma"
                                                         value={contactForm.senderName}
                                                         onChange={e => setContactForm({ ...contactForm, senderName: e.target.value })}
-                                                        className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emeraldPrimary transition"
+                                                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emeraldPrimary transition"
                                                     />
                                                 </div>
                                                 <div>
-                                                    <label className="block text-xs font-bold text-slate-700 mb-1">Email Address *</label>
+                                                    <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">Email Address *</label>
                                                     <input
                                                         type="email"
                                                         required
                                                         placeholder="doctor@clinic.com"
                                                         value={contactForm.emailAddress}
                                                         onChange={e => setContactForm({ ...contactForm, emailAddress: e.target.value })}
-                                                        className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emeraldPrimary transition"
+                                                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emeraldPrimary transition"
                                                     />
                                                 </div>
                                             </div>
 
                                             <div>
-                                                <label className="block text-xs font-bold text-slate-700 mb-1">Inquiry Category</label>
+                                                <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">Inquiry Category</label>
                                                 <select
                                                     value={contactForm.inquiryCategory}
                                                     onChange={e => setContactForm({ ...contactForm, inquiryCategory: e.target.value })}
-                                                    className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emeraldPrimary transition">
+                                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emeraldPrimary transition">
                                                     <option value="Reader Subscription Assistance">Reader Subscription Assistance</option>
                                                     <option value="Publisher / Author Inquiry">Publisher / Author Inquiry</option>
                                                     <option value="Institutional & College Access">Institutional & College Access</option>
@@ -6521,20 +5785,20 @@ function App() {
                                             </div>
 
                                             <div>
-                                                <label className="block text-xs font-bold text-slate-700 mb-1">Your Message *</label>
+                                                <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">Your Message *</label>
                                                 <textarea
-                                                    rows="4"
+                                                    rows="3"
                                                     required
                                                     placeholder="Describe how we can help you..."
                                                     value={contactForm.messageText}
                                                     onChange={e => setContactForm({ ...contactForm, messageText: e.target.value })}
-                                                    className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emeraldPrimary transition"></textarea>
+                                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emeraldPrimary transition"></textarea>
                                             </div>
 
                                             <button
                                                 type="submit"
                                                 disabled={sendingContact}
-                                                className="w-full bg-emeraldPrimary hover:bg-emeraldHover text-white font-bold py-3.5 rounded-xl text-xs sm:text-sm transition shadow-md shadow-emeraldPrimary/20 cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2">
+                                                className="w-full bg-emeraldPrimary hover:bg-emeraldHover text-white font-semibold py-2.5 rounded-lg text-xs transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5">
                                                 <i className="fa-solid fa-paper-plane"></i>
                                                 <span>{sendingContact ? 'Sending Message...' : 'Send Message'}</span>
                                             </button>
@@ -6543,10 +5807,33 @@ function App() {
                                 </div>
                             </div>
                         </section>
+                        
                     </main>
                 )}
             </div>
-
+            {activeTab === 'book-detail' && selectedDetailBook && (
+                <section className="w-full px-4 sm:px-8 lg:px-12 py-8 flex-1">
+                    <BookDetailPage
+                        book={selectedDetailBook}
+                        storeBooks={storeBooks}
+                        categoriesList={categoriesList}
+                        user={user}
+                        hasEverPurchasedPlan={hasEverPurchasedPlan}
+                        checkUserPlanHistory={checkUserPlanHistory}
+                        setPendingBookForPlan={setPendingBookForPlan}
+                        openAuthModal={openAuthModal}
+                        changeNavState={changeNavState}
+                        triggerToast={triggerToast}
+                        handleReadAccess={handleReadAccess}
+                        handleOpenSingleBookCheckoutWithSuggestion={handleOpenSingleBookCheckoutWithSuggestion}
+                        getBookAuthorName={getBookAuthorName}
+                        getBookCategoryName={getBookCategoryName}
+                        setSelectedCategoryFilter={setSelectedCategoryFilter}
+                        onSelectRelatedBook={(relBook) => setSelectedDetailBook(relBook)}
+                        onBackToCatalog={() => changeNavState({ activeTab: 'store' })}
+                    />
+                </section>
+            )}
                         {/* FOOTER */}
                         <footer className="bg-navyDark text-slate-300 py-12 border-t border-white/10">
                             <div className="w-full px-4 sm:px-8 lg:px-12">
