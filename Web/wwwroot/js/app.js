@@ -2975,7 +2975,64 @@ function App() {
             setIsLoadingBookPreview(false);
         }
     };
+    const startSingleBookCheckoutFlow = () => {
+        if (!singleBookCheckoutModal) return;
+        const bk = singleBookPreviewData?.book || singleBookCheckoutModal;
+        const bookId = bk.id || bk.Id || singleBookCheckoutModal.id || singleBookCheckoutModal.Id;
+        const title = bk.itemName || bk.ItemName || bk.title || 'Single Book';
+        const price = Number(bk.price ?? bk.Price ?? 0);
 
+        setCheckoutContext({
+            type: 'single-book',
+            validityDays: selectedAccessDays,
+            item: {
+                id: bookId,
+                planName: `Single Book: ${title}`,
+                price: price,
+                validityInDays: selectedAccessDays,
+                billingPeriod: `${selectedAccessDays} Days Access`,
+                raw: { ...bk, bookId, validityDays: selectedAccessDays }
+            }
+        });
+        setSelectedCheckoutPlan({
+            id: bookId,
+            planName: `Single Book: ${title}`,
+            price: price,
+            validityInDays: selectedAccessDays,
+            billingPeriod: `${selectedAccessDays} Days Access`
+        });
+        setSingleBookCheckoutModal(null);
+        changeNavState({ activeTab: 'subscription-checkout' });
+    };
+    const startBundleCheckoutFlow = (bundleObj) => {
+        if (!bundleObj) return;
+        const bId = bundleObj.bundleId || bundleObj.id || bundleObj.Id;
+        const bName = bundleObj.bundleName || bundleObj.BundleName || 'Book Bundle';
+        const bPrice = Number(bundleObj.finalPrice ?? bundleObj.FinalPrice ?? bundleObj.price ?? 0);
+        const currentBookId = singleBookCheckoutModal?.id || singleBookCheckoutModal?.Id || null;
+
+        setCheckoutContext({
+            type: 'bundle',
+            validityDays: selectedAccessDays,
+            item: {
+                id: bId,
+                planName: `Bundle: ${bName}`,
+                price: bPrice,
+                validityInDays: selectedAccessDays,
+                billingPeriod: `${selectedAccessDays} Days Access`,
+                raw: { ...bundleObj, bundleId: bId, currentBookId, validityDays: selectedAccessDays }
+            }
+        });
+        setSelectedCheckoutPlan({
+            id: bId,
+            planName: `Bundle: ${bName}`,
+            price: bPrice,
+            validityInDays: selectedAccessDays,
+            billingPeriod: `${selectedAccessDays} Days Access`
+        });
+        setSingleBookCheckoutModal(null);
+        changeNavState({ activeTab: 'subscription-checkout' });
+    };
     const handleConfirmSingleBookPurchase = async () => {
         if (!singleBookCheckoutModal) return;
         const targetId = singleBookCheckoutModal.id || singleBookCheckoutModal.Id;
@@ -3096,6 +3153,11 @@ function App() {
 
     const [selectedBookForDrm, setSelectedBookForDrm] = useState(null);
     const [selectedCheckoutPlan, setSelectedCheckoutPlan] = useState(null);
+    const [checkoutContext, setCheckoutContext] = useState({
+        type: 'plan', // 'plan' | 'single-book' | 'bundle'
+        item: null,
+        validityDays: 365
+    });
     const [pendingBookForPlan, setPendingBookForPlan] = useState(null);
     const [hasEverPurchasedPlan, setHasEverPurchasedPlan] = useState(false);
 
@@ -5513,43 +5575,93 @@ function App() {
                     ) : <div className="p-6 text-center font-bold">Loading Plans Component...</div>
                 )}
 
+                
                 {activeTab === 'subscription-checkout' && (
                     typeof window.SubscriptionCheckoutPage === 'function' ? (
                         <window.SubscriptionCheckoutPage
                             user={user}
-                            selectedPlanInput={selectedCheckoutPlan}
-                            triggerToast={triggerToast}
-                            onBackToStore={() => changeNavState({ activeTab: 'store' })}
-                            onOpenManageSubscription={() => changeNavState({ activeTab: 'subscription-management' })}
-                            onSubscriptionActivated={() => {
-                                setHasEverPurchasedPlan(true);
-                                const bookToOpen = pendingBookForPlan;
-                                setPendingBookForPlan(null);
-                                if (bookToOpen) {
-                                    saveReadingProgressToBackend(bookToOpen, 1);
-                                    setSelectedBookForDrm(bookToOpen);
+                            selectedPlanInput={checkoutContext?.item || selectedCheckoutPlan}
+                            onBackToStore={() => {
+                                const raw = checkoutContext?.item?.raw;
+                                if (raw && (checkoutContext?.type === 'single-book' || checkoutContext?.type === 'bundle')) {
+                                    if (typeof setSingleBookCheckoutModal === 'function') {
+                                        setSingleBookCheckoutModal(raw);
+                                    }
+                                }
+                                if (typeof changeNavState === 'function') {
                                     changeNavState({ activeTab: 'store' });
                                 }
+                                if (typeof setActiveTab === 'function') {
+                                    setActiveTab('store');
+                                }
                             }}
-                        />
-                    ) : <div className="p-6 text-center font-bold">Loading Checkout...</div>
-                )}
-                {activeTab === 'subscription-checkout' && (
-                    typeof window.SubscriptionCheckoutPage === 'function' ? (
-                        <window.SubscriptionCheckoutPage
-                            user={user}
-                            selectedPlanInput={selectedCheckoutPlan}
-                            triggerToast={triggerToast}
-                            onBackToStore={() => changeNavState({ activeTab: 'store' })}
-                            onOpenManageSubscription={() => changeNavState({ activeTab: 'subscription-management' })}
-                            onSubscriptionActivated={() => {
-                                setHasEverPurchasedPlan(true);
+                            onSubscriptionActivated={async () => {
+                                if (typeof setHasEverPurchasedPlan === 'function') {
+                                    setHasEverPurchasedPlan(true);
+                                }
+
+                                if (checkoutContext?.type === 'single-book' && checkoutContext?.item?.raw) {
+                                    const bk = checkoutContext.item.raw;
+                                    await fetch('/api/single-book/purchase', {
+                                        method: 'POST',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify({
+                                            bookId: bk.id || bk.Id || bk.bookId,
+                                            validityDays: checkoutContext.validityDays || 365
+                                        })
+                                    }).catch(() => null);
+                                    if (typeof saveReadingProgressToBackend === 'function') {
+                                        saveReadingProgressToBackend(bk, 1);
+                                    }
+                                    if (typeof setSelectedBookForDrm === 'function') {
+                                        setSelectedBookForDrm(bk);
+                                    }
+                                    if (typeof changeNavState === 'function') {
+                                        changeNavState({ activeTab: 'store' });
+                                    }
+                                    if (typeof setActiveTab === 'function') {
+                                        setActiveTab('store');
+                                    }
+                                    return;
+                                }
+
+                                if (checkoutContext?.type === 'bundle' && checkoutContext?.item?.raw) {
+                                    const bnd = checkoutContext.item.raw;
+                                    await fetch('/api/single-book/purchase-bundle', {
+                                        method: 'POST',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify({
+                                            bundleId: bnd.bundleId || bnd.id || bnd.Id,
+                                            currentBookId: bnd.currentBookId || null,
+                                            validityDays: checkoutContext.validityDays || 365
+                                        })
+                                    }).catch(() => null);
+                                    if (typeof changeNavState === 'function') {
+                                        changeNavState({ activeTab: 'store' });
+                                    }
+                                    if (typeof setActiveTab === 'function') {
+                                        setActiveTab('store');
+                                    }
+                                    return;
+                                }
+
                                 const bookToOpen = pendingBookForPlan;
-                                setPendingBookForPlan(null);
+                                if (typeof setPendingBookForPlan === 'function') {
+                                    setPendingBookForPlan(null);
+                                }
                                 if (bookToOpen) {
-                                    saveReadingProgressToBackend(bookToOpen, 1);
-                                    setSelectedBookForDrm(bookToOpen);
-                                    changeNavState({ activeTab: 'store' });
+                                    if (typeof saveReadingProgressToBackend === 'function') {
+                                        saveReadingProgressToBackend(bookToOpen, 1);
+                                    }
+                                    if (typeof setSelectedBookForDrm === 'function') {
+                                        setSelectedBookForDrm(bookToOpen);
+                                    }
+                                    if (typeof changeNavState === 'function') {
+                                        changeNavState({ activeTab: 'store' });
+                                    }
+                                    if (typeof setActiveTab === 'function') {
+                                        setActiveTab('store');
+                                    }
                                 }
                             }}
                         />
@@ -6860,7 +6972,44 @@ function App() {
                                                                     <button
                                                                         type="button"
                                                                         disabled={purchasingBundleId === bnd.bundleId}
-                                                                        onClick={() => handleConfirmBundlePurchaseFromBook(bnd)}
+                                                                        onClick={() => {
+                                                                            if (typeof openBundleSubscriptionCheckout === 'function') {
+                                                                                openBundleSubscriptionCheckout(bnd);
+                                                                            } else if (typeof startBundleCheckoutFlow === 'function') {
+                                                                                startBundleCheckoutFlow(bnd);
+                                                                            } else {
+                                                                                const bId = bnd.bundleId || bnd.id || bnd.Id;
+                                                                                const bName = bnd.bundleName || bnd.BundleName || 'Book Bundle';
+                                                                                const bPrice = Number(bnd.bundlePrice ?? bnd.finalPrice ?? bnd.FinalPrice ?? bnd.price ?? 0);
+                                                                                const currentBookId = singleBookCheckoutModal?.id || singleBookCheckoutModal?.Id || null;
+                                                                                const days = Number(selectedAccessDays || 365);
+
+                                                                                const checkoutItem = {
+                                                                                    id: bId,
+                                                                                    planName: `Bundle: ${bName}`,
+                                                                                    price: bPrice,
+                                                                                    validityInDays: days,
+                                                                                    billingPeriod: `${days} Days Access`,
+                                                                                    raw: { ...bnd, bundleId: bId, currentBookId, validityDays: days }
+                                                                                };
+
+                                                                                if (typeof setCheckoutContext === 'function') {
+                                                                                    setCheckoutContext({ type: 'bundle', validityDays: days, item: checkoutItem });
+                                                                                }
+                                                                                if (typeof setSelectedCheckoutPlan === 'function') {
+                                                                                    setSelectedCheckoutPlan(checkoutItem);
+                                                                                }
+                                                                                if (typeof setSingleBookCheckoutModal === 'function') {
+                                                                                    setSingleBookCheckoutModal(null);
+                                                                                }
+                                                                                if (typeof changeNavState === 'function') {
+                                                                                    changeNavState({ activeTab: 'subscription-checkout' });
+                                                                                }
+                                                                                if (typeof setActiveTab === 'function') {
+                                                                                    setActiveTab('subscription-checkout');
+                                                                                }
+                                                                            }
+                                                                        }}
                                                                         className="bg-indigo-600 hover:bg-indigo-700 text-white font-black px-4 py-2.5 rounded-lg text-xs cursor-pointer flex items-center justify-center gap-1.5 shadow">
                                                                         <i className="fa-solid fa-cart-shopping"></i>
                                                                         {purchasingBundleId === bnd.bundleId
@@ -6921,16 +7070,53 @@ function App() {
                                             </strong>
                                         </div>
 
-                                        <button
-                                            type="button"
-                                            disabled={isPurchasingSingleBook}
-                                            onClick={handleConfirmSingleBookPurchase}
-                                            className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-700 text-white font-black px-8 py-3.5 rounded-xl text-sm shadow-lg transition cursor-pointer flex items-center justify-center gap-2">
-                                            <i className="fa-solid fa-unlock-keyhole"></i>
-                                            {isPurchasingSingleBook
-                                                ? 'Unlocking Book...'
-                                                : `Confirm Purchase (₹${singleBookPreviewData?.price ?? singleBookCheckoutModal.price ?? singleBookCheckoutModal.Price}) & Read`}
-                                        </button>
+                                            <button
+                                                type="button"
+                                                disabled={isPurchasingSingleBook}
+                                                onClick={() => {
+                                                    if (typeof openSingleBookSubscriptionCheckout === 'function') {
+                                                        openSingleBookSubscriptionCheckout();
+                                                    } else if (typeof startSingleBookCheckoutFlow === 'function') {
+                                                        startSingleBookCheckoutFlow();
+                                                    } else {
+                                                        const bk = singleBookPreviewData?.book || singleBookCheckoutModal || {};
+                                                        const bookId = bk.id || bk.Id || singleBookCheckoutModal?.id || singleBookCheckoutModal?.Id;
+                                                        const title = bk.itemName || bk.ItemName || bk.title || 'Single Book';
+                                                        const price = Number(singleBookPreviewData?.price ?? singleBookCheckoutModal?.price ?? singleBookCheckoutModal?.Price ?? bk.price ?? 0);
+                                                        const days = Number(selectedAccessDays || 365);
+
+                                                        const checkoutItem = {
+                                                            id: bookId,
+                                                            planName: `Single Book: ${title}`,
+                                                            price,
+                                                            validityInDays: days,
+                                                            billingPeriod: `${days} Days Access`,
+                                                            raw: { ...bk, bookId, validityDays: days }
+                                                        };
+
+                                                        if (typeof setCheckoutContext === 'function') {
+                                                            setCheckoutContext({ type: 'single-book', validityDays: days, item: checkoutItem });
+                                                        }
+                                                        if (typeof setSelectedCheckoutPlan === 'function') {
+                                                            setSelectedCheckoutPlan(checkoutItem);
+                                                        }
+                                                        if (typeof setSingleBookCheckoutModal === 'function') {
+                                                            setSingleBookCheckoutModal(null);
+                                                        }
+                                                        if (typeof changeNavState === 'function') {
+                                                            changeNavState({ activeTab: 'subscription-checkout' });
+                                                        }
+                                                        if (typeof setActiveTab === 'function') {
+                                                            setActiveTab('subscription-checkout');
+                                                        }
+                                                    }
+                                                }}
+                                                className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-700 text-white font-black px-8 py-3.5 rounded-xl text-sm shadow-lg transition cursor-pointer flex items-center justify-center gap-2">
+                                                <i className="fa-solid fa-unlock-keyhole"></i>
+                                                {isPurchasingSingleBook
+                                                    ? 'Unlocking Book...'
+                                                    : `Confirm Purchase (₹${singleBookPreviewData?.price ?? singleBookCheckoutModal.price ?? singleBookCheckoutModal.Price}) & Read`}
+                                            </button>
                                     </div>
                                 </>
                             )}

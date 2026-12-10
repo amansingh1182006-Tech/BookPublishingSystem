@@ -1,44 +1,86 @@
 ﻿(() => {
     const { useState, useEffect, useMemo } = React;
 
-    const GST_RATE = 0.18; // 18% GST
+    const GST_RATE = 0.18;
+
+    const pickValidPrice = (...candidates) => {
+        for (const c of candidates) {
+            if (c === null || c === undefined || c === '') continue;
+            const cleaned = typeof c === 'string' ? Number(c.replace(/[^0-9.-]/g, '')) : Number(c);
+            if (!Number.isNaN(cleaned) && Number.isFinite(cleaned) && cleaned > 0) {
+                return cleaned;
+            }
+        }
+        return 0;
+    };
 
     const normalizePlanItem = (plan, idx = 0) => {
         const raw = plan?.raw || plan || {};
-        const id = raw.id || raw.planId || raw.PlanId || plan?.id || `plan-${idx}`;
-        const name =
+        const id =
+            raw.bundleId ||
+            raw.BundleId ||
+            raw.bookId ||
+            raw.BookId ||
+            raw.id ||
+            raw.planId ||
+            raw.PlanId ||
+            plan?.id ||
+            `plan-${idx}`;
+
+        const rawTitle =
+            plan?.planName ||
+            plan?.name ||
+            raw.bundleName ||
+            raw.BundleName ||
+            raw.itemName ||
+            raw.ItemName ||
+            raw.title ||
+            raw.Title ||
             raw.planName ||
             raw.PlanName ||
-            plan?.name ||
             `Subscription Plan ${idx + 1}`;
 
-        const rawPrice = Number(
-            raw.priceIncludingTax ??
-            raw.PriceIncludingTax ??
-            raw.price ??
-            raw.Price ??
-            raw.amount ??
-            plan?.price ??
-            0
+        const name = String(rawTitle).trim() || `Subscription Plan ${idx + 1}`;
+
+        const resolvedPrice = pickValidPrice(
+            plan?.price,
+            plan?.Price,
+            plan?.amount,
+            plan?.Amount,
+            raw.bundlePrice,
+            raw.BundlePrice,
+            raw.finalPrice,
+            raw.FinalPrice,
+            raw.offerPrice,
+            raw.OfferPrice,
+            raw.priceIncludingTax,
+            raw.PriceIncludingTax,
+            raw.price,
+            raw.Price,
+            raw.amount,
+            raw.Amount
         );
 
-        const baseAmount = Math.max(0, Math.round(rawPrice));
+        const baseAmount = Math.max(0, Math.round(resolvedPrice));
         const gstAmount = Math.round(baseAmount * GST_RATE);
         const totalPayable = baseAmount + gstAmount;
 
-        const durationDays = Number(
-            raw.validityInDays ||
-            raw.ValidityInDays ||
-            raw.durationDays ||
-            raw.DurationDays ||
-            plan?.validityInDays ||
-            365
-        );
+        const durationDays = pickValidPrice(
+            plan?.validityInDays,
+            plan?.validityDays,
+            raw.validityInDays,
+            raw.ValidityInDays,
+            raw.validityDays,
+            raw.ValidityDays,
+            raw.durationDays,
+            raw.DurationDays
+        ) || 365;
 
         const billingFrequency =
+            plan?.billingPeriod ||
+            plan?.billingFrequency ||
             raw.billingPeriod ||
             raw.BillingPeriod ||
-            plan?.billingPeriod ||
             (durationDays >= 365 ? 'Annually' : durationDays >= 25 ? 'Monthly' : `${durationDays} Days`);
 
         const durationLabel =
@@ -87,7 +129,7 @@
         onOpenManageSubscription,
         onSubscriptionActivated
     }) {
-        const [step, setStep] = useState('checkout'); // 'checkout' | 'review' | 'status'
+        const [step, setStep] = useState('checkout');
 
         const dynamicPlansList = useMemo(() => {
             const list = Array.isArray(availablePlans) && availablePlans.length > 0
@@ -110,10 +152,28 @@
         }, [selectedPlanInput, dynamicPlansList]);
 
         const selectedPlan = useMemo(() => {
+            if (selectedPlanInput) {
+                const normalizedInput = normalizePlanItem(selectedPlanInput);
+                const matched = dynamicPlansList.find((p) => p.id === activePlanId);
+                if (matched && matched.id === normalizedInput.id) {
+                    return {
+                        ...matched,
+                        name: normalizedInput.name || matched.name,
+                        baseAmount: normalizedInput.baseAmount > 0 ? normalizedInput.baseAmount : matched.baseAmount,
+                        gstAmount: normalizedInput.baseAmount > 0 ? normalizedInput.gstAmount : matched.gstAmount,
+                        totalPayable: normalizedInput.baseAmount > 0 ? normalizedInput.totalPayable : matched.totalPayable,
+                        durationDays: normalizedInput.durationDays || matched.durationDays,
+                        durationLabel: normalizedInput.durationLabel || matched.durationLabel,
+                        billingFrequency: normalizedInput.billingFrequency || matched.billingFrequency,
+                        raw: normalizedInput.raw || matched.raw
+                    };
+                }
+                return normalizedInput;
+            }
             if (dynamicPlansList.length > 0) {
                 return dynamicPlansList.find((p) => p.id === activePlanId) || dynamicPlansList[0];
             }
-            return normalizePlanItem(selectedPlanInput || { planName: 'Selected Plan', price: 0, validityInDays: 30 });
+            return normalizePlanItem({ planName: 'Selected Plan', price: 0, validityInDays: 30 });
         }, [dynamicPlansList, activePlanId, selectedPlanInput]);
 
         const [customer, setCustomer] = useState({
@@ -204,6 +264,7 @@
             setStep('review');
             window.scrollTo({ top: 0, behavior: 'smooth' });
         };
+
         const resolveCheckoutUserEmail = (userObj, customerObj) => {
             const email = String(
                 customerObj?.email ||
@@ -223,6 +284,7 @@
             }
             return email;
         };
+
         const persistSubscriptionRecord = (outcomeData) => {
             const userKey = (customer.email || user?.email || 'guest').toLowerCase();
             const historyKey = `bjain_subscription_history_${userKey}`;
@@ -306,7 +368,6 @@
             setStep('status');
             window.scrollTo({ top: 0, behavior: 'smooth' });
 
-            // GST logic & amounts (baseAmount, gstAmount, totalPayable) bilkul same rakhe gaye hain
             const payload = {
                 transactionId: txnId,
                 planId: selectedPlan.id,
@@ -360,6 +421,60 @@
                 const headers = { 'Content-Type': 'application/json' };
                 if (token) headers.Authorization = `Bearer ${token}`;
 
+                const rawItem = selectedPlan?.raw || selectedPlanInput?.raw || selectedPlanInput || {};
+                const isSingleBook =
+                    selectedPlanInput?.itemType === 'single-book' ||
+                    rawItem?.itemType === 'single-book' ||
+                    String(selectedPlan?.name || '').toLowerCase().startsWith('single book');
+                const isBundle =
+                    selectedPlanInput?.itemType === 'bundle' ||
+                    rawItem?.itemType === 'bundle' ||
+                    String(selectedPlan?.name || '').toLowerCase().startsWith('bundle');
+
+                if (isSingleBook || isBundle) {
+                    const endpoint = isBundle
+                        ? '/api/single-book/purchase-bundle'
+                        : '/api/single-book/purchase';
+                    const bodyPayload = isBundle
+                        ? {
+                            bundleId: rawItem.bundleId || rawItem.id || rawItem.Id || selectedPlan.id,
+                            currentBookId: rawItem.currentBookId || null,
+                            validityDays: selectedPlan.durationDays || 365,
+                            amount: pricing.totalPayable,
+                            userEmail: resolvedEmail
+                        }
+                        : {
+                            bookId: rawItem.bookId || rawItem.id || rawItem.Id || selectedPlan.id,
+                            validityDays: selectedPlan.durationDays || 365,
+                            amount: pricing.totalPayable,
+                            userEmail: resolvedEmail
+                        };
+
+                    const itemRes = await fetch(endpoint, {
+                        method: 'POST',
+                        headers,
+                        body: JSON.stringify(bodyPayload)
+                    });
+                    const itemData = await itemRes.json().catch(() => ({}));
+                    if (!itemRes.ok || itemData?.success === false) {
+                        throw new Error(itemData?.message || 'Could not complete purchase.');
+                    }
+
+                    const successData = {
+                        transactionId: itemData?.transactionId || txnId,
+                        paymentStatus: 'SUCCESS',
+                        subscriptionStatus: 'ACTIVE',
+                        mandateStatus: enableAutoDebit ? 'ACTIVE (Auto-Debit Enabled)' : 'DISABLED (Manual Renewal)',
+                        message: itemData?.message || `${selectedPlan.name} unlocked successfully!`
+                    };
+
+                    const savedRecord = persistSubscriptionRecord(successData);
+                    setPaymentResult({ ...successData, record: savedRecord });
+                    if (typeof triggerToast === 'function') triggerToast(successData.message);
+                    if (typeof onSubscriptionActivated === 'function') onSubscriptionActivated(savedRecord, rawItem);
+                    return;
+                }
+
                 const subRes = await fetch('/api/plan/subscribe-direct', {
                     method: 'POST',
                     headers,
@@ -386,7 +501,6 @@
                     throw new Error(backendErr);
                 }
 
-                // Optional endpoint: agar 404/405 aaye to activation ko fail nahi karega
                 await fetch('/api/subscription/checkout-and-activate', {
                     method: 'POST',
                     headers,
@@ -443,6 +557,9 @@
                             <h2 className="text-lg sm:text-xl font-extrabold mt-1">
                                 {selectedPlan.name}
                             </h2>
+                            <div className="text-[11px] font-bold text-emerald-400 mt-0.5">
+                                Item: {selectedPlan.name} ({selectedPlan.billingFrequency})
+                            </div>
                             <p className="text-xs text-slate-300 mt-0.5">
                                 Validity: {selectedPlan.durationLabel} • Amount: {formatINR(selectedPlan.baseAmount)} + 18% GST
                             </p>
@@ -546,15 +663,19 @@
                                 );
                             })}
 
-                            {typeof onBackToStore === 'function' && (
-                                <button
-                                    type="button"
-                                    onClick={onBackToStore}
-                                    className="px-3.5 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
-                                >
-                                    ← Store
-                                </button>
-                            )}
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (typeof onBackToStore === 'function') {
+                                        onBackToStore();
+                                    } else if (window.history.length > 1) {
+                                        window.history.back();
+                                    }
+                                }}
+                                className="px-3.5 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
+                            >
+                                ← Back
+                            </button>
                         </div>
                     </div>
 
