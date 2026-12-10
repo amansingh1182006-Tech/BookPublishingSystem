@@ -172,59 +172,54 @@
 
         const homeopathyBanners = [
             {
-                id: 'banner-welcome-materia-medica',
-                kicker: 'PRINT HOMOEOPATHY EDITION • MATERIA MEDICA',
-                headingPrefix: 'Welcome back,',
-                title: 'Classical & Clinical Materia Medica',
-                subtitle: 'Authentic homoeopathic remedies, keynote symptom charts & clinical prescribing references',
-                remedyTag: 'Nux Vomica • Sulphur • Pulsatilla • Lycopodium',
-                accentBg: 'from-[#f3f8f5] via-[#ebf4ef] to-[#e2efe8]',
-                accentBorder: 'border-emerald-200/90',
-                badgeClass: 'bg-emerald-100 text-[#0b5d3b]'
+                id: 'banner-01',
+                image: '/images/HomePageBanner/Anatomy_and_Physiology_Learning_Banner.png',
+                alt: 'Anatomy and Physiology Learning Banner'
             },
             {
-                id: 'banner-welcome-repertory',
-                kicker: 'PRINT HOMOEOPATHY EDITION • REPERTORY & CASE TAKING',
-                headingPrefix: 'Welcome back,',
-                title: 'Repertorial Analysis & Clinical Rubrics',
-                subtitle: 'Structured homoeopathic repertory guides, case-taking methods & symptom cross-references',
-                remedyTag: 'Kent Repertory • Boenninghausen • Synthesis',
-                accentBg: 'from-[#f4f7f5] via-[#eef3f1] to-[#e5ece9]',
-                accentBorder: 'border-teal-200/90',
-                badgeClass: 'bg-teal-100 text-teal-900'
+                id: 'banner-02',
+                image: '/images/HomePageBanner/BJAIN_Rx_Pharmacy_Manual_Banner.png',
+                alt: 'BJAIN Rx Pharmacy Manual Banner'
             },
             {
-                id: 'banner-welcome-organon',
-                kicker: 'PRINT HOMOEOPATHY EDITION • ORGANON OF MEDICINE',
-                headingPrefix: 'Welcome back,',
-                title: 'Hahnemannian Philosophy & Potency Science',
-                subtitle: 'Classical aphorisms, miasmatic evaluation & individualized potency selection',
-                remedyTag: '6th Edition Organon • Miasms • Posology',
-                accentBg: 'from-[#f6f8f2] via-[#eff3e7] to-[#e6ecdc]',
-                accentBorder: 'border-lime-200/90',
-                badgeClass: 'bg-lime-100 text-lime-900'
+                id: 'banner-03',
+                image: '/images/HomePageBanner/Enhance_Clinical_Practice_with_Materia_Medica.png',
+                alt: 'Enhance Clinical Practice with Materia Medica'
             },
             {
-                id: 'banner-welcome-therapeutics',
-                kicker: 'PRINT HOMOEOPATHY EDITION • CLINICAL THERAPEUTICS',
-                headingPrefix: 'Welcome back,',
-                title: 'Practical Homoeopathic Therapeutics',
-                subtitle: 'Verified clinical management notes, acute & chronic remedy indications',
-                remedyTag: 'Arsenicum Album • Belladonna • Gelsemium • Sepia',
-                accentBg: 'from-[#f2f7f8] via-[#e8f1f4] to-[#ddeaf0]',
-                accentBorder: 'border-sky-200/90',
-                badgeClass: 'bg-sky-100 text-sky-900'
+                id: 'banner-04',
+                image: '/images/HomePageBanner/Foundations_of_Homeopathic_Philosophy__1_.png',
+                alt: 'Foundations of Homeopathic Philosophy'
             },
             {
-                id: 'banner-welcome-journals',
-                kicker: 'PRINT HOMOEOPATHY EDITION • HOMOEOPATHIC JOURNALS',
-                headingPrefix: 'Welcome back,',
-                title: 'Homoeopathic Journals & Heritage Archives',
-                subtitle: 'Peer-reviewed homoeopathic research papers, case reports & historical print archives',
-                remedyTag: 'Clinical Case Studies • Research • Heritage',
-                accentBg: 'from-[#f5f6fa] via-[#edeff7] to-[#e3e7f3]',
-                accentBorder: 'border-indigo-200/90',
-                badgeClass: 'bg-indigo-100 text-indigo-900'
+                id: 'banner-05',
+                image: '/images/HomePageBanner/How_to_Succeed_in_Homoeopathic_Practice.png',
+                alt: 'How to Succeed in Homoeopathic Practice'
+            },
+            {
+                id: 'banner-06',
+                image: '/images/HomePageBanner/Learn_from_Lesser_Writings.png',
+                alt: 'Learn from Lesser Writings'
+            },
+            {
+                id: 'banner-07',
+                image: '/images/HomePageBanner/MATERIA_MEDICA.png',
+                alt: 'Materia Medica Banner'
+            },
+            {
+                id: 'banner-08',
+                image: '/images/HomePageBanner/MATERIA_MEDICA__2_.png',
+                alt: 'Materia Medica Edition 2 Banner'
+            },
+            {
+                id: 'banner-09',
+                image: '/images/HomePageBanner/Organon_Study_Collection_on_Display.png',
+                alt: 'Organon Study Collection on Display'
+            },
+            {
+                id: 'banner-10',
+                image: '/images/HomePageBanner/Therapeutics_Books_on_a_Wooden_Table.png',
+                alt: 'Therapeutics Books on a Wooden Table'
             }
         ];
 
@@ -2899,117 +2894,42 @@
 
                     <main className="lg:col-span-9 xl:col-span-10 w-full max-w-none p-3.5 sm:p-5 space-y-4">
                         {(() => {
-                            const readerDisplayName = profileForm.fullName || user?.fullName || 'Reader';
-                            const totalSlides = homeopathyBanners.length;
-                            const safeIdx = activeBannerIdx % totalSlides;
+                            const totalSlides = Array.isArray(homeopathyBanners) ? homeopathyBanners.length : 0;
+                            if (!totalSlides) return null;
+                            const safeIdx = ((Number(activeBannerIdx) || 0) % totalSlides + totalSlides) % totalSlides;
 
                             return (
                                 <div
-                                    onMouseEnter={() => setIsBannerPaused(true)}
-                                    onMouseLeave={() => setIsBannerPaused(false)}
-                                    className="w-full relative overflow-hidden rounded-xl border border-emerald-200/80 bg-white"
+                                    onMouseEnter={() => {
+                                        if (typeof setIsBannerPaused === 'function') {
+                                            setIsBannerPaused(true);
+                                        }
+                                    }}
+                                    onMouseLeave={() => {
+                                        if (typeof setIsBannerPaused === 'function') {
+                                            setIsBannerPaused(false);
+                                        }
+                                    }}
+                                    className="w-full relative overflow-hidden rounded-xl border border-slate-200 bg-white"
                                 >
                                     <div
                                         className="flex w-full transition-transform duration-700 ease-in-out"
                                         style={{ transform: `translateX(-${safeIdx * 100}%)` }}
                                     >
-                                        {homeopathyBanners.map((bn, bIdx) => (
+                                        {homeopathyBanners.map((bn, idx) => (
                                             <div
-                                                key={bn.id}
-                                                className={`w-full shrink-0 bg-gradient-to-r ${bn.accentBg} p-4 sm:p-5`}
+                                                key={bn?.id || `home-banner-${idx}`}
+                                                className="w-full shrink-0"
                                             >
-                                                <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-                                                    <div className="space-y-1.5 min-w-0">
-                                                        <div className="flex items-center gap-2 flex-wrap">
-                                                            <span className={`px-2.5 py-0.5 rounded-full text-[9px] sm:text-[10px] font-semibold tracking-wide uppercase ${bn.badgeClass}`}>
-                                                                {bn.kicker}
-                                                            </span>
-                                                            <span className="text-[10px] font-medium text-slate-600">
-                                                                Banner {bIdx + 1} of {totalSlides} • Auto-Scroll
-                                                            </span>
-                                                        </div>
-
-                                                        <h1 className="text-xl sm:text-2xl font-bold text-slate-900 leading-snug">
-                                                            Welcome back, {readerDisplayName}
-                                                        </h1>
-
-                                                        <div className="text-xs sm:text-sm font-semibold text-[#0b5d3b] leading-snug">
-                                                            {bn.title}
-                                                        </div>
-
-                                                        <p className="text-xs text-slate-600 leading-snug max-w-3xl">
-                                                            {bn.subtitle}
-                                                        </p>
-
-                                                        <div className="text-[11px] font-medium text-slate-700 pt-0.5 leading-snug">
-                                                            {bn.remedyTag}
-                                                        </div>
-                                                    </div>
-
-                                                    <div className="flex flex-col sm:flex-row lg:flex-col items-start sm:items-center lg:items-end justify-between gap-2 shrink-0">
-                                                        <div className="flex items-center gap-2 flex-wrap">
-                                                            {selectedCategoryFilter !== 'ALL' && (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => setSelectedCategoryFilter('ALL')}
-                                                                    className="px-2.5 py-1 rounded-lg bg-white/90 border border-emerald-200 text-[#0b5d3b] text-xs font-semibold cursor-pointer leading-none"
-                                                                >
-                                                                    Category: {selectedCategoryFilter} ✕
-                                                                </button>
-                                                            )}
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => setActiveSection('profile-details')}
-                                                                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium cursor-pointer leading-none"
-                                                            >
-                                                                Profile Details
-                                                            </button>
-                                                            <span className="px-2.5 py-1 rounded-full bg-white/90 border border-emerald-200/80 text-[#0b5d3b] text-[11px] font-semibold leading-none">
-                                                                ● {badgeLabel}
-                                                            </span>
-                                                        </div>
-
-                                                        <div className="flex items-center gap-1.5 pt-1">
-                                                            <button
-                                                                type="button"
-                                                                onClick={() =>
-                                                                    setActiveBannerIdx((prev) =>
-                                                                        (prev - 1 + totalSlides) % totalSlides
-                                                                    )
-                                                                }
-                                                                className="px-2 py-0.5 rounded bg-white/85 hover:bg-white border border-slate-200 text-[10px] font-semibold text-slate-700 cursor-pointer leading-tight"
-                                                                title="Previous Banner"
-                                                            >
-                                                                ‹ Prev
-                                                            </button>
-                                                            {homeopathyBanners.map((dotBn, dIdx) => {
-                                                                const isCurrentSlide = dIdx === safeIdx;
-                                                                return (
-                                                                    <button
-                                                                        key={dotBn.id}
-                                                                        type="button"
-                                                                        onClick={() => setActiveBannerIdx(dIdx)}
-                                                                        aria-label={`Show banner ${dIdx + 1}`}
-                                                                        className={`h-2 rounded-full transition-all cursor-pointer ${isCurrentSlide
-                                                                            ? 'w-5 bg-[#0b5d3b]'
-                                                                            : 'w-2 bg-slate-300 hover:bg-slate-400'
-                                                                            }`}
-                                                                    />
-                                                                );
-                                                            })}
-                                                            <button
-                                                                type="button"
-                                                                onClick={() =>
-                                                                    setActiveBannerIdx((prev) => (prev + 1) % totalSlides)
-                                                                }
-                                                                className="px-2 py-0.5 rounded bg-white/85 hover:bg-white border border-slate-200 text-[10px] font-semibold text-slate-700 cursor-pointer leading-tight"
-                                                                title="Next Banner"
-                                                            >
-                                                                Next ›
-                                                            </button>
-                                                        </div>
-                                                    </div>
-                                                </div>
+                                                <img
+                                                    src={bn?.image || '/images/default-cover.png'}
+                                                    alt={bn?.alt || `Banner ${idx + 1}`}
+                                                    onError={(e) => {
+                                                        e.currentTarget.onerror = null;
+                                                        e.currentTarget.src = '/images/default-cover.png';
+                                                    }}
+                                                    className="w-full h-[220px] sm:h-[300px] lg:h-[360px] object-cover object-center block select-none"
+                                                />
                                             </div>
                                         ))}
                                     </div>

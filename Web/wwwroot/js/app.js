@@ -1659,118 +1659,109 @@ const BJAINRX_HERO_BANNERS = [
     {
         id: 1,
         code: "01",
-        tag: "Homeopathy Library",
-        title: "Authentic Homeopathy Book Library",
-        subtitle: "Materia Medica, Repertory, Organon, Clinical Therapeutics & Homeopathy Pharmacy editions in one place.",
-        ctaText: "Browse All Books",
+        image: "/images/01_digital-home_desktop_1920x650.png",
+        fallbackImages: [
+            "/01_digital-home_desktop_1920x650.png",
+            "/assets/01_digital-home_desktop_1920x650.png",
+            "/img/01_digital-home_desktop_1920x650.png"
+        ],
+        alt: "A Digital Home for Homeopathy Knowledge",
         targetId: "all-books-sidebar-section"
     },
     {
         id: 2,
         code: "02",
-        tag: "Materia Medica",
-        title: "Classical & Clinical Materia Medica",
-        subtitle: "Remedy pictures, keynotes, provings, and clinical reference volumes for practitioners and students.",
-        ctaText: "Explore Materia Medica",
-        targetId: "all-books-sidebar-section",
-        category: "Materia Medica"
+        image: "/images/02_legacy-ebooks_desktop_1920x650.png",
+        fallbackImages: [
+            "/02_legacy-ebooks_desktop_1920x650.jpg",
+            "/assets/02_legacy-ebooks_desktop_1920x650.png",
+            "/img/02_legacy-ebooks_desktop_1920x650.png"
+        ],
+        alt: "500+ BJain Legacy eBooks at Your Fingertips",
+        targetId: "all-books-sidebar-section"
     },
     {
         id: 3,
         code: "03",
-        tag: "Repertory",
-        title: "Homoeopathic Repertories & Rubrics",
-        subtitle: "Structured repertory reference books for accurate rubric selection and case analysis.",
-        ctaText: "Explore Repertory",
-        targetId: "all-books-sidebar-section",
-        category: "Repertory"
+        image: "/images/03_anytime-reading_desktop_1920x650.png",
+        fallbackImages: [
+            "/03_anytime-reading_desktop_1920x650.png",
+            "/assets/03_anytime-reading_desktop_1920x650.png",
+            "/img/03_anytime-reading_desktop_1920x650.png"
+        ],
+        alt: "Your Knowledge. Your Library. Anytime.",
+        targetId: "most-read-section"
     },
     {
         id: 4,
         code: "04",
-        tag: "Organon",
-        title: "Organon of Medicine & Philosophy",
-        subtitle: "Hahnemannian principles, aphorisms, miasmatic concepts, and foundational homeopathy literature.",
-        ctaText: "Explore Organon",
+        image: "/images/04_specialties_desktop_1920x650.png",
+        fallbackImages: [
+            "/04_specialties_desktop_1920x650.png",
+            "/assets/04_specialties_desktop_1920x650.png",
+            "/img/04_specialties_desktop_1920x650.png"
+        ],
+        alt: "Explore Homeopathy by Specialty",
         targetId: "all-books-sidebar-section",
-        category: "Organon"
+        category: "Materia Medica"
     },
     {
         id: 5,
         code: "05",
-        tag: "Clinical",
-        title: "Homeopathic Clinical Practice Guides",
-        subtitle: "Practical therapeutic references for acute and chronic clinical conditions.",
-        ctaText: "Explore Clinical",
-        targetId: "all-books-sidebar-section",
-        category: "Clinical"
-    },
-    {
-        id: 6,
-        code: "06",
-        tag: "Pharmacy",
-        title: "Homoeopathic Pharmacy & Posology",
-        subtitle: "Potency scales, mother tinctures, drug preparation, and pharmacopoeia texts.",
-        ctaText: "Explore Pharmacy",
-        targetId: "all-books-sidebar-section",
-        category: "Pharmacy"
-    },
-    {
-        id: 7,
-        code: "07",
-        tag: "New Releases",
-        title: "Newly Released Homeopathy Books",
-        subtitle: "Latest editions, updated titles, and newly added homeopathy books in the catalog.",
-        ctaText: "View New Releases",
+        image: "/images/05_knowledge-pass_desktop_1920x650.png",
+        fallbackImages: [
+            "/05_knowledge-pass_desktop_1920x650.png",
+            "/assets/05_knowledge-pass_desktop_1920x650.png",
+            "/img/05_knowledge-pass_desktop_1920x650.png"
+        ],
+        alt: "Simple Access to a World of Homeopathic Literature",
         targetId: "new-releases-section"
-    },
-    {
-        id: 8,
-        code: "08",
-        tag: "Most Read",
-        title: "Most Read Homeopathy Editions",
-        subtitle: "Popular titles widely read by homeopathic doctors, researchers, and BHMS students.",
-        ctaText: "View Most Read",
-        targetId: "most-read-section"
-    },
-    {
-        id: 9,
-        code: "09",
-        tag: "Journals",
-        title: "Homeopathy Journals & Periodicals",
-        subtitle: "Research journals, clinical case reports, and academic homeopathy publications.",
-        ctaText: "View Journals",
-        targetId: "journals-section"
-    },
-    {
-        id: 10,
-        code: "10",
-        tag: "Digital Reader",
-        title: "Protected Online Homeopathy Reading",
-        subtitle: "Search by book name, author, ISBN, or category and open any accessible edition directly.",
-        ctaText: "Search & Read",
-        targetId: "all-books-sidebar-section"
     }
 ];
 
+function HeroBannerSlideImage({ banner }) {
+    const candidates = useMemo(() => {
+        const list = [banner.image, ...(banner.fallbackImages || [])].filter(Boolean);
+        return Array.from(new Set(list));
+    }, [banner]);
+
+    const [srcIdx, setSrcIdx] = useState(0);
+    const [hidden, setHidden] = useState(false);
+
+    useEffect(() => {
+        setSrcIdx(0);
+        setHidden(false);
+    }, [banner.id]);
+
+    const currentSrc = candidates[srcIdx];
+
+    if (hidden || !currentSrc) return null;
+
+    return (
+        <img
+            src={currentSrc}
+            alt={banner.alt || `Banner ${banner.code}`}
+            onError={() => {
+                if (srcIdx + 1 < candidates.length) {
+                    setSrcIdx(prev => prev + 1);
+                } else {
+                    setHidden(true);
+                }
+            }}
+            className="w-full h-[260px] sm:h-[380px] lg:h-[460px] object-cover object-center block select-none"
+        />
+    );
+}
+
 function Hero3DBannerShowcase({
-    searchQuery,
-    setSearchQuery,
     setSelectedCategoryFilter,
-    scrollToHomeSection,
-    searchFieldMode = 'all',
-    setSearchFieldMode,
-    selectedCategoryFilter = 'All',
-    categoriesList = [],
-    isListeningVoice = false,
-    voiceSearchNotice = '',
-    handleToggleVoiceSearch
+    scrollToHomeSection
 }) {
     const [activeIdx, setActiveIdx] = useState(0);
     const [paused, setPaused] = useState(false);
 
     const total = BJAINRX_HERO_BANNERS.length;
-    const banner = BJAINRX_HERO_BANNERS[activeIdx] || BJAINRX_HERO_BANNERS[0];
+    const safeIdx = activeIdx >= 0 && activeIdx < total ? activeIdx : 0;
 
     const nextBanner = useCallback(() => {
         setActiveIdx(prev => (prev + 1) % total);
@@ -1788,157 +1779,59 @@ function Hero3DBannerShowcase({
         return () => clearInterval(timer);
     }, [paused, nextBanner]);
 
-    const categoryOptions = Array.isArray(categoriesList) && categoriesList.length > 0
-        ? categoriesList.map(c => c.categoryName || c.name).filter(Boolean)
-        : ['Materia Medica', 'Repertory', 'Organon', 'Clinical', 'Pharmacy'];
-
     return (
         <section
             onMouseEnter={() => setPaused(true)}
             onMouseLeave={() => setPaused(false)}
-            className="bg-[#FAF7F2] border-b border-[#E5DEC9] py-5 sm:py-6">
-            <div className="w-full px-4 sm:px-6 lg:px-10">
-                <div className="rounded-xl bg-white border border-[#E5DEC9] p-4 sm:p-5 space-y-3">
-                    {/* Top Banner Controls */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#EFE9DC]">
-                        <div className="flex items-center gap-2">
-                            <span className="px-2.5 py-0.5 rounded-full bg-[#EAF3EF] text-[#1B5E4B] text-[11px] font-semibold">
-                                Banner {banner.code} / 10
-                            </span>
-                            <span className="px-2.5 py-0.5 rounded-full bg-[#FDF6E7] text-[#9A6518] text-[11px] font-medium">
-                                {banner.tag}
-                            </span>
-                        </div>
-
-                        <div className="flex items-center gap-1">
-                            <button
-                                type="button"
-                                onClick={prevBanner}
-                                className="w-7 h-7 rounded-lg border border-slate-200 hover:bg-[#FAF7F2] text-slate-700 flex items-center justify-center text-xs cursor-pointer">
-                                <i className="fa-solid fa-chevron-left"></i>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setPaused(p => !p)}
-                                className="px-2.5 h-7 rounded-lg border border-slate-200 hover:bg-[#FAF7F2] text-slate-700 text-[11px] font-semibold cursor-pointer">
-                                {paused ? 'Resume' : 'Auto'}
-                            </button>
-                            <button
-                                type="button"
-                                onClick={nextBanner}
-                                className="w-7 h-7 rounded-lg border border-slate-200 hover:bg-[#FAF7F2] text-slate-700 flex items-center justify-center text-xs cursor-pointer">
-                                <i className="fa-solid fa-chevron-right"></i>
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Printed Banner Copy */}
-                    <div className="max-w-3xl space-y-1">
-                        <h1 className="text-lg sm:text-2xl font-bold text-[#16262E] leading-snug tracking-tight">
-                            {banner.title}
-                        </h1>
-                        <p className="text-slate-600 text-xs sm:text-[13px] leading-snug">
-                            {banner.subtitle}
-                        </p>
-                    </div>
-
-                    {/* Search Bar */}
-                    <div className="bg-[#FAF7F2] p-2.5 rounded-xl border border-[#E5DEC9] space-y-2 max-w-3xl">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                            {[
-                                { id: 'all', label: 'All' },
-                                { id: 'title', label: 'Book / Author' },
-                                { id: 'isbn', label: 'ISBN' },
-                                { id: 'category', label: 'Category' }
-                            ].map(m => (
-                                <button
-                                    key={m.id}
-                                    type="button"
-                                    onClick={() => setSearchFieldMode && setSearchFieldMode(m.id)}
-                                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold cursor-pointer ${searchFieldMode === m.id
-                                        ? 'bg-[#1B5E4B] text-white'
-                                        : 'bg-white text-slate-700 border border-[#E5DEC9]'}`}>
-                                    {m.label}
-                                </button>
-                            ))}
-
-                            <select
-                                aria-label="Category"
-                                value={selectedCategoryFilter || 'All'}
-                                onChange={(e) => setSelectedCategoryFilter && setSelectedCategoryFilter(e.target.value)}
-                                className="bg-white text-slate-800 border border-[#E5DEC9] rounded-md px-2 py-0.5 text-[11px] font-medium outline-none cursor-pointer">
-                                <option value="All">All Categories</option>
-                                {categoryOptions.map(cat => (
-                                    <option key={cat} value={cat}>{cat}</option>
-                                ))}
-                            </select>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                            <input
-                                type="text"
-                                value={searchQuery || ''}
-                                onChange={(e) => setSearchQuery && setSearchQuery(e.target.value)}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                        e.preventDefault();
-                                        scrollToHomeSection && scrollToHomeSection('all-books-sidebar-section');
-                                    }
-                                }}
-                                placeholder="Search homeopathy books, authors, ISBN, or categories..."
-                                className="flex-1 bg-white border border-[#E5DEC9] focus:border-[#1B5E4B] rounded-lg px-3 py-1.5 text-xs text-slate-800 outline-none"
-                            />
-                            <button
-                                type="button"
-                                onClick={() => handleToggleVoiceSearch && handleToggleVoiceSearch()}
-                                title="Voice Search"
-                                className={`w-8 h-8 rounded-lg border flex items-center justify-center text-xs cursor-pointer ${isListeningVoice
-                                    ? 'bg-rose-600 text-white border-rose-600'
-                                    : 'bg-white text-[#1B5E4B] border-[#E5DEC9]'}`}>
-                                <i className={`fa-solid ${isListeningVoice ? 'fa-microphone-lines' : 'fa-microphone'}`}></i>
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => scrollToHomeSection && scrollToHomeSection('all-books-sidebar-section')}
-                                className="bg-[#1B5E4B] hover:bg-[#144839] text-white font-semibold text-xs px-4 py-1.5 rounded-lg cursor-pointer">
-                                Search
-                            </button>
-                        </div>
-
-                        {voiceSearchNotice && (
-                            <p className="text-[11px] font-medium text-[#1B5E4B] leading-snug">{voiceSearchNotice}</p>
-                        )}
-                    </div>
-
-                    {/* Action + 10 Banner Tabs */}
-                    <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
-                        <button
-                            type="button"
+            className="relative w-full overflow-hidden border-b border-slate-200 bg-white">
+            <div className="relative w-full overflow-hidden">
+                {/* 5 BANNERS ONE-BY-ONE SLIDING TRACK (NO TEXT / NO SEARCH / NO NUMBERS OVERLAY) */}
+                <div
+                    style={{
+                        width: `${total * 100}%`,
+                        transform: `translateX(-${(safeIdx * 100) / total}%)`
+                    }}
+                    className="flex transition-transform duration-700 ease-in-out">
+                    {BJAINRX_HERO_BANNERS.map((b) => (
+                        <div
+                            key={b.id}
+                            style={{ width: `${100 / total}%` }}
                             onClick={() => {
-                                if (banner.category && setSelectedCategoryFilter) {
-                                    setSelectedCategoryFilter(banner.category);
+                                if (b.category && setSelectedCategoryFilter) {
+                                    setSelectedCategoryFilter(b.category);
                                 }
-                                scrollToHomeSection && scrollToHomeSection(banner.targetId || 'all-books-sidebar-section');
+                                if (b.targetId && scrollToHomeSection) {
+                                    scrollToHomeSection(b.targetId);
+                                }
                             }}
-                            className="bg-[#1B5E4B] hover:bg-[#144839] text-white font-semibold px-4 py-2 rounded-lg text-xs cursor-pointer">
-                            {banner.ctaText}
-                        </button>
-
-                        <div className="flex items-center gap-1 overflow-x-auto max-w-full pb-0.5">
-                            {BJAINRX_HERO_BANNERS.map((b, idx) => (
-                                <button
-                                    key={b.id}
-                                    type="button"
-                                    onClick={() => setActiveIdx(idx)}
-                                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold whitespace-nowrap cursor-pointer border ${idx === activeIdx
-                                        ? 'bg-[#1B5E4B] text-white border-[#1B5E4B]'
-                                        : 'bg-[#FAF7F2] text-slate-700 border-[#E5DEC9]'}`}>
-                                    {b.code}
-                                </button>
-                            ))}
+                            className="shrink-0 cursor-pointer">
+                            <HeroBannerSlideImage banner={b} />
                         </div>
-                    </div>
+                    ))}
                 </div>
+
+                {/* LEFT / RIGHT SLIDE ARROWS */}
+                <button
+                    type="button"
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        prevBanner();
+                    }}
+                    aria-label="Previous Banner"
+                    className="absolute left-3 top-1/2 -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-black/35 hover:bg-black/55 text-white flex items-center justify-center text-xs cursor-pointer transition">
+                    <i className="fa-solid fa-chevron-left"></i>
+                </button>
+
+                <button
+                    type="button"
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        nextBanner();
+                    }}
+                    aria-label="Next Banner"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-black/35 hover:bg-black/55 text-white flex items-center justify-center text-xs cursor-pointer transition">
+                    <i className="fa-solid fa-chevron-right"></i>
+                </button>
             </div>
         </section>
     );
@@ -3960,7 +3853,7 @@ function App() {
                             className="flex items-center space-x-3 cursor-pointer shrink-0">
                             <div className="w-11 h-11 rounded-xl flex items-center justify-center overflow-hidden shrink-0">
                                 <img
-                                    src="/images/B.jainLogo.png"
+                                    src="/images/B.JainRX logo.png"
                                     alt="B.JainRx Logo"
                                     className="w-full h-full object-contain"
                                 />
