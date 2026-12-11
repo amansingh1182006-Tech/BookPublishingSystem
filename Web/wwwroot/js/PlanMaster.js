@@ -960,6 +960,28 @@
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">Manage custom plans with manual text names, billing cycles, book limits & included books.</p>
                 </div>
+                <div className="flex items-center gap-2">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            window.dispatchEvent(
+                                new CustomEvent('bjain:open-subscription-plans', {
+                                    detail: { section: 'subscription', fullScreen: true }
+                                })
+                            );
+                        }}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-lg text-xs cursor-pointer flex items-center gap-1.5 shadow-xs">
+                        <i className="fa-solid fa-up-right-from-square"></i>
+                        <span>Open New Plan Page</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => resetAndOpenForm(null)}
+                        className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-4 py-2 rounded-lg text-xs cursor-pointer flex items-center gap-1.5 shadow-xs">
+                        <i className="fa-solid fa-plus"></i>
+                        <span>Configure Plan</span>
+                    </button>
+                </div>
             </div>
 
             {loading ? (
@@ -1123,7 +1145,9 @@
                             </div>
                         );
                     })}
-                </div>
+
+                        </div>
+
             )}
         </div>
     );

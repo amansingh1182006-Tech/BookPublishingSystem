@@ -1922,6 +1922,81 @@ function Hero3DBannerShowcase({
         </section>
     );
 }
+function SingleRowAutoCarousel({
+    items,
+    renderItem,
+    stepPx = 200,
+    intervalMs = 2800,
+    emptyState = null
+}) {
+    const trackRef = useRef(null);
+    const [isPaused, setIsPaused] = useState(false);
+
+    const scrollStep = useCallback((direction = 'next') => {
+        const el = trackRef.current;
+        if (!el) return;
+
+        if (direction === 'prev') {
+            if (el.scrollLeft <= 2) {
+                el.scrollTo({ left: Math.max(0, el.scrollWidth - el.clientWidth), behavior: 'smooth' });
+            } else {
+                el.scrollBy({ left: -stepPx, behavior: 'smooth' });
+            }
+            return;
+        }
+
+        const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+        if (maxScroll <= 2) return;
+
+        if (el.scrollLeft + el.clientWidth >= el.scrollWidth - 4) {
+            el.scrollTo({ left: 0, behavior: 'smooth' });
+        } else {
+            el.scrollBy({ left: stepPx, behavior: 'smooth' });
+        }
+    }, [stepPx]);
+
+    useEffect(() => {
+        if (isPaused || !Array.isArray(items) || items.length <= 1) return;
+        const timer = setInterval(() => {
+            scrollStep('next');
+        }, intervalMs);
+        return () => clearInterval(timer);
+    }, [isPaused, items, intervalMs, scrollStep]);
+
+    if (!Array.isArray(items) || items.length === 0) {
+        return emptyState;
+    }
+
+    return (
+        <div
+            onMouseEnter={() => setIsPaused(true)}
+            onMouseLeave={() => setIsPaused(false)}
+            className="relative w-full">
+            <div className="flex items-center justify-end gap-1.5 mb-2">
+                <button
+                    type="button"
+                    onClick={() => scrollStep('prev')}
+                    aria-label="Previous Item"
+                    className="w-7 h-7 rounded-full bg-navyDark hover:bg-emeraldPrimary text-white flex items-center justify-center text-xs transition cursor-pointer shadow-xs">
+                    <i className="fa-solid fa-chevron-left"></i>
+                </button>
+                <button
+                    type="button"
+                    onClick={() => scrollStep('next')}
+                    aria-label="Next Item"
+                    className="w-7 h-7 rounded-full bg-navyDark hover:bg-emeraldPrimary text-white flex items-center justify-center text-xs transition cursor-pointer shadow-xs">
+                    <i className="fa-solid fa-chevron-right"></i>
+                </button>
+            </div>
+
+            <div
+                ref={trackRef}
+                className="flex flex-nowrap items-stretch gap-4 overflow-x-hidden scroll-smooth">
+                {items.map((item, index) => renderItem(item, index))}
+            </div>
+        </div>
+    );
+}
 
 // ----------------------------------------------------------------------
 // MAIN APPLICATION COMPONENT WITH INTERNAL BROWSER HISTORY ROUTER
@@ -1946,6 +2021,7 @@ function App() {
 
     const [profileDropdown, setProfileDropdown] = useState(false);
     const [activeTab, setActiveTab] = useState('store');
+    const [profileSectionState, setProfileSectionState] = useState(null);
 
     const [searchFieldMode, setSearchFieldMode] = useState('all'); // 'all' | 'title' | 'isbn' | 'category'
     const [isListeningVoice, setIsListeningVoice] = useState(false);
@@ -2627,6 +2703,9 @@ function App() {
         if (newState.categoryPageMode !== undefined) setCategoryPageMode(newState.categoryPageMode);
         if (newState.languagePageMode !== undefined) setLanguagePageMode(newState.languagePageMode);
         if (newState.planPageMode !== undefined) setPlanPageMode(newState.planPageMode);
+        if (newState.profileSection !== undefined && typeof setProfileSectionState === 'function') {
+            setProfileSectionState(newState.profileSection);
+        }
     };
 
     const triggerToast = (message, type = 'success') => {
@@ -2669,7 +2748,30 @@ function App() {
         changeNavState({ activeTab: tabName });
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
+    const openSubscriptionPlansFullScreen = useCallback(() => {
+        setIsAuthOpen(false);
+        setProfileDropdown(false);
+        if (typeof setIsPlanModalOpen === 'function') setIsPlanModalOpen(false);
+        if (typeof setSelectedBookForDrm === 'function') setSelectedBookForDrm(null);
 
+        const targetTab = user?.isLoggedIn ? 'reader-profile' : 'user-plans';
+        setActiveTab(targetTab);
+        changeNavState({ activeTab: targetTab, profileSection: 'subscription' });
+
+        setTimeout(() => {
+            window.dispatchEvent(
+                new CustomEvent('bjain:open-subscription-plans', {
+                    detail: { section: 'subscription', fullScreen: true }
+                })
+            );
+        }, 0);
+
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    }, [user?.isLoggedIn]);
+
+    useEffect(() => {
+        window.openSubscriptionPlansFullScreen = openSubscriptionPlansFullScreen;
+    }, [openSubscriptionPlansFullScreen]);
     const handleSelectAllMasterRows = (e, items) => {
         if (e.target.checked) {
             const allIds = items.map(item => item.id);
@@ -4014,7 +4116,7 @@ function App() {
                                 type="button"
                                 onClick={() => {
                                     if (!user.isLoggedIn) openAuthModal('login');
-                                    else changeNavState({ activeTab: 'user-plans' });
+                                    else openSubscriptionPlansFullScreen();
                                 }}
                                 className="transition cursor-pointer hover:text-emeraldPrimary"
                             >
@@ -4823,6 +4925,8 @@ function App() {
                             user={user}
                             forceProfileOnboarding={forceProfileOnboarding}
                             onOnboardingDone={() => setForceProfileOnboarding(false)}
+                            initialSection={profileSectionState || 'overview'}
+                            profileSection={profileSectionState}
                             triggerToast={triggerToast}
                             onOpenBook={handleReadAccess}
                             onOpenBookCheckout={(bk) => {
@@ -4846,25 +4950,29 @@ function App() {
                 )}
 
                 {activeTab === 'user-plans' && (
-                    window.UserPlansPage ? (
-                        <window.UserPlansPage
+                    window.EmbeddedReaderProfile ? (
+                        <EmbeddedReaderProfile
                             user={user}
-                            pendingBook={pendingBookForPlan}
+                            initialSection="subscription"
+                            profileSection="subscription"
                             triggerToast={triggerToast}
-                            onOpenCheckout={(planObj) => {
-                                setSelectedCheckoutPlan(planObj || null);
-                                changeNavState({ activeTab: 'subscription-checkout' });
-                            }}
-                            onOpenSubscriptionManagement={() => changeNavState({ activeTab: 'subscription-management' })}
-                            onCompleteAccess={(bookToOpen) => {
-                                setHasEverPurchasedPlan(true);
-                                setPendingBookForPlan(null);
-                                changeNavState({ activeTab: 'store' });
-                                if (bookToOpen) {
-                                    saveReadingProgressToBackend(bookToOpen, 1);
-                                    setSelectedBookForDrm(bookToOpen);
+                            onOpenBook={handleReadAccess}
+                            onOpenBookCheckout={(bk) => {
+                                if (typeof handleOpenSingleBookCheckoutWithSuggestion === 'function') {
+                                    handleOpenSingleBookCheckoutWithSuggestion(bk);
+                                } else {
+                                    setPendingBookForPlan(bk);
+                                    openSubscriptionPlansFullScreen();
                                 }
                             }}
+                            onGoHome={() => {
+                                setSelectedCategoryFilter('All');
+                                setSearchQuery('');
+                                setActiveTab('store');
+                                changeNavState({ activeTab: 'store', profileSection: null });
+                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                            onLogout={handleLogout}
                         />
                     ) : <div className="p-6 text-center font-bold">Loading Plans Component...</div>
                 )}
@@ -5107,12 +5215,12 @@ function App() {
                             </div>
                         </section>
 
-                        {/* 1. NEW RELEASES WITH CATEGORIES SIDEBAR ON THE SIDE */}
+                        {/* 1. NEW RELEASES (SINGLE LINE AUTO-SCROLL, NO PRICE, 5 STARS + TITLE + AUTHOR ONLY) */}
                         <section id="new-releases-section" className="py-6 bg-white border-b border-slate-200">
                             <div className="w-full px-4 sm:px-6 lg:px-10">
                                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
 
-                                    {/* LEFT SIDEBAR: CATEGORIES (BESIDE NEW RELEASES) */}
+                                    {/* LEFT SIDEBAR: CATEGORIES */}
                                     <aside className="lg:col-span-3 bg-white rounded-xl border border-slate-200 overflow-hidden lg:sticky lg:top-24">
                                         <div className="bg-navyDark text-white px-3.5 py-2.5 text-xs font-bold uppercase tracking-wide flex items-center justify-between">
                                             <span>Categories</span>
@@ -5143,8 +5251,8 @@ function App() {
                                         </div>
                                     </aside>
 
-                                    {/* RIGHT MAIN AREA: NEW RELEASES BOOKS */}
-                                    <div className="lg:col-span-9 space-y-3">
+                                    {/* RIGHT MAIN AREA: SINGLE LINE AUTO-SCROLL BOOK SHELF */}
+                                    <div className="lg:col-span-9 space-y-3 min-w-0">
                                         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-1.5">
                                             <div>
                                                 <span className="text-[10px] font-semibold uppercase tracking-wide text-emeraldPrimary">Latest Additions</span>
@@ -5178,67 +5286,59 @@ function App() {
                                                 </button>
                                             </div>
                                         ) : (
-                                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 gap-2.5 sm:gap-3">
-                                                {filteredStoreBooks.slice(0, 7).map(b => {
+                                            <SingleRowAutoCarousel
+                                                items={filteredStoreBooks}
+                                                stepPx={192}
+                                                intervalMs={2800}
+                                                renderItem={(b) => {
                                                     const coverSrc = b.image || b.Image || '/images/default-cover.png';
                                                     const bookTitle = b.itemName || b.ItemName || 'Untitled Edition';
-                                                    const bookPrice = b.price !== undefined ? b.price : (b.Price ?? 0);
-                                                    const bookLang = b.language || b.Language || 'English';
+                                                    const authorName = getBookAuthorName(b);
 
                                                     return (
                                                         <div
                                                             key={`new-${b.id || b.Id}`}
                                                             onClick={() => handleOpenBookDetail(b)}
-                                                            className="bg-creamBg rounded-lg border border-slate-200/90 overflow-hidden hover:border-emeraldPrimary/50 hover:shadow-xs transition-all flex flex-col justify-between group cursor-pointer">
-                                                            <div>
-                                                                <div className="relative aspect-[3/4] w-full bg-white p-2 flex items-center justify-center overflow-hidden border-b border-slate-100">
-                                                                    <img
-                                                                        src={coverSrc}
-                                                                        alt={bookTitle}
-                                                                        loading="lazy"
-                                                                        onError={(e) => { e.currentTarget.src = '/images/default-cover.png'; }}
-                                                                        className="max-h-full max-w-full w-auto h-auto object-contain rounded group-hover:scale-103 transition-transform duration-300"
-                                                                    />
-                                                                    <span className="absolute top-1.5 left-1.5 bg-navyDark/85 text-white text-[8px] font-semibold px-1.5 py-0.5 rounded uppercase tracking-wide truncate max-w-[78%]">
-                                                                        {getBookCategoryName(b)}
-                                                                    </span>
-                                                                </div>
-
-                                                                <div className="p-2 space-y-0.5">
-                                                                    <span className="inline-block text-[9px] font-medium bg-white text-slate-600 px-1.5 py-0.2 rounded border border-slate-200 leading-tight">
-                                                                        {bookLang}
-                                                                    </span>
-                                                                    <h3
-                                                                        className="font-semibold text-navyDark text-[11px] sm:text-xs leading-tight line-clamp-2 min-h-[1.8rem] group-hover:text-emeraldPrimary transition-colors"
-                                                                        title={bookTitle}>
-                                                                        {bookTitle}
-                                                                    </h3>
-                                                                    <p className="text-[10px] text-slate-500 leading-tight truncate">
-                                                                        by <span className="text-slate-700 font-medium">{getBookAuthorName(b)}</span>
-                                                                    </p>
-                                                                </div>
+                                                            className="w-40 sm:w-44 shrink-0 bg-white rounded-lg border border-slate-200/80 p-2.5 hover:border-emeraldPrimary/50 transition-all flex flex-col items-center text-center group cursor-pointer">
+                                                            <div className="w-full h-44 bg-slate-50 rounded-md p-2 flex items-center justify-center overflow-hidden mb-2">
+                                                                <img
+                                                                    src={coverSrc}
+                                                                    alt={bookTitle}
+                                                                    loading="lazy"
+                                                                    onError={(e) => { e.currentTarget.src = '/images/default-cover.png'; }}
+                                                                    className="max-h-full max-w-full w-auto h-auto object-contain group-hover:scale-105 transition-transform duration-300"
+                                                                />
                                                             </div>
 
-                                                            <div className="px-2 pb-2 pt-1 border-t border-slate-200/70 flex items-center justify-between">
-                                                                <span className="text-xs font-bold text-navyDark leading-none">
-                                                                    ₹{Number(bookPrice).toLocaleString('en-IN')}
-                                                                </span>
-                                                                <span className="text-[10px] font-medium text-emeraldPrimary leading-none">
-                                                                    Details →
-                                                                </span>
+                                                            <div className="flex items-center justify-center gap-0.5 text-amber-400 text-xs mb-1" aria-label="5 out of 5 stars">
+                                                                <i className="fa-solid fa-star"></i>
+                                                                <i className="fa-solid fa-star"></i>
+                                                                <i className="fa-solid fa-star"></i>
+                                                                <i className="fa-solid fa-star"></i>
+                                                                <i className="fa-solid fa-star"></i>
                                                             </div>
+
+                                                            <h3
+                                                                className="font-semibold text-navyDark text-xs leading-snug line-clamp-2 group-hover:text-emeraldPrimary transition-colors"
+                                                                title={bookTitle}>
+                                                                {bookTitle}
+                                                            </h3>
+
+                                                            <p className="text-[11px] text-slate-500 leading-snug mt-0.5 line-clamp-1" title={authorName}>
+                                                                {authorName}
+                                                            </p>
                                                         </div>
                                                     );
-                                                })}
-                                            </div>
+                                                }}
+                                            />
                                         )}
                                     </div>
 
                                 </div>
                             </div>
                         </section>
-
-                        {/* 2. MOST READ SECTION */}
+                        
+                        {/* 2. MOST READ SECTION (SINGLE LINE AUTO-SCROLL, NO PRICE, 5 STARS + TITLE + AUTHOR ONLY) */}
                         <section id="most-read-section" className="py-6 bg-creamBg border-b border-slate-200">
                             <div className="w-full px-4 sm:px-6 lg:px-10 space-y-3">
                                 <div>
@@ -5249,72 +5349,65 @@ function App() {
                                 {loadingBooks ? (
                                     <div className="py-6 text-center text-xs font-medium text-slate-500">Loading Most Read Books...</div>
                                 ) : (
-                                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 gap-2.5 sm:gap-3">
-                                        {[...filteredStoreBooks].reverse().slice(0, 7).map(b => {
+                                    <SingleRowAutoCarousel
+                                        items={[...filteredStoreBooks].reverse()}
+                                        stepPx={192}
+                                        intervalMs={2800}
+                                        renderItem={(b) => {
                                             const coverSrc = b.image || b.Image || '/images/default-cover.png';
                                             const bookTitle = b.itemName || b.ItemName || 'Untitled Edition';
-                                            const bookPrice = b.price !== undefined ? b.price : (b.Price ?? 0);
-                                            const bookLang = b.language || b.Language || 'English';
+                                            const authorName = getBookAuthorName(b);
 
                                             return (
                                                 <div
                                                     key={`read-${b.id || b.Id}`}
                                                     onClick={() => handleOpenBookDetail(b)}
-                                                    className="bg-white rounded-lg border border-slate-200/90 overflow-hidden hover:border-emeraldPrimary/50 hover:shadow-xs transition-all flex flex-col justify-between group cursor-pointer">
-                                                    <div>
-                                                        <div className="relative aspect-[3/4] w-full bg-slate-50 p-2 flex items-center justify-center overflow-hidden border-b border-slate-100">
-                                                            <img
-                                                                src={coverSrc}
-                                                                alt={bookTitle}
-                                                                loading="lazy"
-                                                                onError={(e) => { e.currentTarget.src = '/images/default-cover.png'; }}
-                                                                className="max-h-full max-w-full w-auto h-auto object-contain rounded group-hover:scale-103 transition-transform duration-300"
-                                                            />
-                                                            <span className="absolute top-1.5 left-1.5 bg-navyDark/85 text-white text-[8px] font-semibold px-1.5 py-0.5 rounded uppercase tracking-wide truncate max-w-[78%]">
-                                                                {getBookCategoryName(b)}
-                                                            </span>
-                                                        </div>
-
-                                                        <div className="p-2 space-y-0.5">
-                                                            <span className="inline-block text-[9px] font-medium bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded leading-tight">
-                                                                {bookLang}
-                                                            </span>
-                                                            <h3
-                                                                className="font-semibold text-navyDark text-[11px] sm:text-xs leading-tight line-clamp-2 min-h-[1.8rem] group-hover:text-emeraldPrimary transition-colors"
-                                                                title={bookTitle}>
-                                                                {bookTitle}
-                                                            </h3>
-                                                            <p className="text-[10px] text-slate-500 leading-tight truncate">
-                                                                by <span className="text-slate-700 font-medium">{getBookAuthorName(b)}</span>
-                                                            </p>
-                                                        </div>
+                                                    className="w-40 sm:w-44 shrink-0 bg-white rounded-lg border border-slate-200/80 p-2.5 hover:border-emeraldPrimary/50 transition-all flex flex-col items-center text-center group cursor-pointer">
+                                                    <div className="w-full h-44 bg-slate-50 rounded-md p-2 flex items-center justify-center overflow-hidden mb-2">
+                                                        <img
+                                                            src={coverSrc}
+                                                            alt={bookTitle}
+                                                            loading="lazy"
+                                                            onError={(e) => { e.currentTarget.src = '/images/default-cover.png'; }}
+                                                            className="max-h-full max-w-full w-auto h-auto object-contain group-hover:scale-105 transition-transform duration-300"
+                                                        />
                                                     </div>
 
-                                                    <div className="px-2 pb-2 pt-1 border-t border-slate-100 flex items-center justify-between">
-                                                        <span className="text-xs font-bold text-navyDark leading-none">
-                                                            ₹{Number(bookPrice).toLocaleString('en-IN')}
-                                                        </span>
-                                                        <span className="text-[10px] font-medium text-emeraldPrimary leading-none">
-                                                            Details →
-                                                        </span>
+                                                    <div className="flex items-center justify-center gap-0.5 text-amber-400 text-xs mb-1" aria-label="5 out of 5 stars">
+                                                        <i className="fa-solid fa-star"></i>
+                                                        <i className="fa-solid fa-star"></i>
+                                                        <i className="fa-solid fa-star"></i>
+                                                        <i className="fa-solid fa-star"></i>
+                                                        <i className="fa-solid fa-star"></i>
                                                     </div>
+
+                                                    <h3
+                                                        className="font-semibold text-navyDark text-xs leading-snug line-clamp-2 group-hover:text-emeraldPrimary transition-colors"
+                                                        title={bookTitle}>
+                                                        {bookTitle}
+                                                    </h3>
+
+                                                    <p className="text-[11px] text-slate-500 leading-snug mt-0.5 line-clamp-1" title={authorName}>
+                                                        {authorName}
+                                                    </p>
                                                 </div>
                                             );
-                                        })}
-                                    </div>
+                                        }}
+                                    />
                                 )}
                             </div>
                         </section>
+                        
 
                         {/* 3. ACADEMIC & CLINICAL JOURNALS SECTION */}
                         {filteredStoreJournals.length > 0 && (
                             <section id="journals-section" className="py-6 bg-white border-b border-slate-200">
-                                <div className="w-full px-4 sm:px-6 lg:px-10 space-y-3">
+                                <div className="w-full px-4 sm:px-6 lg:px-10 space-y-2">
                                     <div className="flex items-center justify-between gap-2">
                                         <div>
                                             <span className="text-[10px] font-semibold uppercase tracking-wide text-publisherPurple">Peer-Reviewed Research</span>
                                             <h2 className="text-lg sm:text-xl font-bold text-navyDark flex items-center gap-2">
-                                                <i className="fa-solid fa-newspaper text-publisherPurple text-sm"></i> Academic & Clinical Journals
+                                                <i className="fa-solid fa-newspaper text-publisherPurple text-sm"></i> Academic &amp; Clinical Journals
                                             </h2>
                                         </div>
                                         <span className="bg-purple-50 text-publisherPurple border border-publisherPurple/20 text-[11px] font-semibold px-2.5 py-0.5 rounded-full">
@@ -5322,8 +5415,11 @@ function App() {
                                         </span>
                                     </div>
 
-                                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 gap-2.5 sm:gap-3">
-                                        {filteredStoreJournals.map(j => {
+                                    <SingleRowAutoCarousel
+                                        items={filteredStoreJournals}
+                                        stepPx={192}
+                                        intervalMs={2800}
+                                        renderItem={(j) => {
                                             const journalAsItem = {
                                                 ...j,
                                                 itemName: j.name,
@@ -5337,49 +5433,43 @@ function App() {
                                                 <div
                                                     key={j.id}
                                                     onClick={() => handleOpenBookDetail(journalAsItem)}
-                                                    className="bg-white rounded-lg border border-slate-200 overflow-hidden hover:border-publisherPurple/50 hover:shadow-xs transition-all duration-300 flex flex-col justify-between group cursor-pointer">
-                                                    <div>
-                                                        <div className="relative aspect-[3/4] w-full bg-slate-50 p-2 flex items-center justify-center overflow-hidden border-b border-slate-100">
-                                                            <img
-                                                                src={j.coverImagePath || '/images/default-cover.png'}
-                                                                alt={j.name}
-                                                                loading="lazy"
-                                                                onError={(e) => { e.currentTarget.src = '/images/default-cover.png'; }}
-                                                                className="max-h-full max-w-full w-auto h-auto object-contain rounded group-hover:scale-103 transition-transform duration-300"
-                                                            />
-                                                            <span className="absolute top-1.5 left-1.5 bg-publisherPurple text-white text-[8px] font-semibold px-1.5 py-0.5 rounded uppercase">
-                                                                {j.frequency || 'Journal'}
-                                                            </span>
-                                                            {j.issn && (
-                                                                <span className="absolute bottom-1.5 right-1.5 bg-navyDark/85 text-white text-[8px] font-mono px-1.5 py-0.5 rounded">
-                                                                    ISSN: {j.issn}
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                        <div className="p-2 space-y-0.5">
-                                                            <h3 className="font-semibold text-navyDark text-[11px] sm:text-xs leading-tight line-clamp-2 min-h-[1.8rem] group-hover:text-publisherPurple transition-colors" title={j.name}>
-                                                                {j.name}
-                                                            </h3>
-                                                            <p className="text-[10px] text-slate-500 leading-tight truncate">{j.publisherName}</p>
-                                                            {j.volumeIssue && <p className="text-[10px] font-medium text-publisherPurple leading-tight truncate">{j.volumeIssue}</p>}
-                                                        </div>
+                                                    className="w-40 sm:w-44 shrink-0 bg-white rounded-lg border border-slate-200/80 p-2.5 hover:border-publisherPurple/50 transition-all flex flex-col items-center text-center group cursor-pointer">
+                                                    <div className="w-full h-44 bg-slate-50 rounded-md p-2 flex items-center justify-center overflow-hidden mb-2">
+                                                        <img
+                                                            src={j.coverImagePath || '/images/default-cover.png'}
+                                                            alt={j.name}
+                                                            loading="lazy"
+                                                            onError={(e) => { e.currentTarget.src = '/images/default-cover.png'; }}
+                                                            className="max-h-full max-w-full w-auto h-auto object-contain group-hover:scale-105 transition-transform duration-300"
+                                                        />
                                                     </div>
 
-                                                    <div className="px-2 pb-2 pt-1 border-t border-slate-100 flex items-center justify-between">
-                                                        <span className="text-xs font-bold text-navyDark leading-none">₹{j.price ?? 0}</span>
-                                                        <span className="text-[10px] font-medium text-publisherPurple leading-none">
-                                                            Details →
-                                                        </span>
+                                                    <div className="flex items-center justify-center gap-0.5 text-amber-400 text-xs mb-1" aria-label="5 out of 5 stars">
+                                                        <i className="fa-solid fa-star"></i>
+                                                        <i className="fa-solid fa-star"></i>
+                                                        <i className="fa-solid fa-star"></i>
+                                                        <i className="fa-solid fa-star"></i>
+                                                        <i className="fa-solid fa-star"></i>
                                                     </div>
+
+                                                    <h3 className="font-semibold text-navyDark text-xs leading-snug line-clamp-2 group-hover:text-publisherPurple transition-colors" title={j.name}>
+                                                        {j.name}
+                                                    </h3>
+
+                                                    <p className="text-[11px] text-slate-500 leading-snug mt-0.5 line-clamp-1" title={j.publisherName}>
+                                                        {j.publisherName}
+                                                    </p>
                                                 </div>
                                             );
-                                        })}
-                                    </div>
+                                        }}
+                                    />
                                 </div>
                             </section>
                         )}
+                        
 
-                        {/* 4. ALL BOOKS + PRINTED HOMEOPATHY BANNER */}
+                        
+                        {/* 4. ALL BOOKS CATALOG SECTION */}
                         <section id="catalog-section" className="py-6 bg-creamBg border-b border-slate-200">
                             <div className="w-full px-4 sm:px-6 lg:px-10 space-y-3">
                                 <div className="bg-white rounded-xl border border-slate-200 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -5394,7 +5484,7 @@ function App() {
                                             )}
                                         </h2>
                                         <p className="text-xs text-slate-600">
-                                            Homeopathy Books, Materia Medica, Repertory, Organon & Clinical Editions.
+                                            Homeopathy Books, Materia Medica, Repertory, Organon &amp; Clinical Editions.
                                         </p>
                                     </div>
                                     <div className="text-xs font-medium text-slate-500 shrink-0">
@@ -5456,86 +5546,63 @@ function App() {
                                         <i className="fa-solid fa-spinner fa-spin text-lg text-emeraldPrimary"></i>
                                         <span>Loading Publications from BJainRx Library...</span>
                                     </div>
-                                ) : filteredStoreBooks.length === 0 ? (
-                                    <div className="bg-white rounded-xl border border-slate-200 p-6 text-center space-y-1.5">
-                                        <p className="text-xs sm:text-sm font-semibold text-navyDark">No publications found matching your filter.</p>
-                                        <button
-                                            type="button"
-                                            onClick={() => { setSelectedCategoryFilter('All'); setSearchQuery(''); }}
-                                            className="text-xs font-semibold text-emeraldPrimary hover:underline cursor-pointer">
-                                            Reset Filters
-                                        </button>
-                                    </div>
                                 ) : (
-                                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 gap-2.5 sm:gap-3">
-                                        {filteredStoreBooks.map(b => {
+                                    <SingleRowAutoCarousel
+                                        items={filteredStoreBooks}
+                                        stepPx={192}
+                                        intervalMs={2800}
+                                        emptyState={
+                                            <div className="bg-white rounded-xl border border-slate-200 p-6 text-center space-y-1.5">
+                                                <p className="text-xs sm:text-sm font-semibold text-navyDark">No publications found matching your filter.</p>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => { setSelectedCategoryFilter('All'); setSearchQuery(''); }}
+                                                    className="text-xs font-semibold text-emeraldPrimary hover:underline cursor-pointer">
+                                                    Reset Filters
+                                                </button>
+                                            </div>
+                                        }
+                                        renderItem={(b) => {
                                             const coverSrc = b.image || b.Image || '/images/default-cover.png';
                                             const bookTitle = b.itemName || b.ItemName || 'Untitled Edition';
-                                            const bookPrice = b.price !== undefined ? b.price : (b.Price ?? 0);
-                                            const pageCount = b.noOfPages || b.NoOfPages;
-                                            const bookLang = b.language || b.Language || 'English';
+                                            const authorName = getBookAuthorName(b);
 
                                             return (
                                                 <div
                                                     key={b.id || b.Id}
                                                     onClick={() => handleOpenBookDetail(b)}
-                                                    className="bg-white rounded-lg border border-slate-200/90 overflow-hidden hover:border-emeraldPrimary/50 hover:shadow-xs transition-all flex flex-col justify-between group cursor-pointer">
-                                                    <div>
-                                                        <div className="relative aspect-[3/4] w-full bg-slate-50 p-2 flex items-center justify-center overflow-hidden border-b border-slate-100">
-                                                            <img
-                                                                src={coverSrc}
-                                                                alt={bookTitle}
-                                                                loading="lazy"
-                                                                onError={(e) => { e.currentTarget.src = '/images/default-cover.png'; }}
-                                                                className="max-h-full max-w-full w-auto h-auto object-contain rounded group-hover:scale-103 transition-transform duration-300"
-                                                            />
-
-                                                            <div className="absolute top-1.5 left-1.5 right-1.5 z-10 flex items-start justify-between gap-1 pointer-events-none">
-                                                                <span className="bg-navyDark/85 text-white text-[8px] font-semibold px-1.5 py-0.5 rounded uppercase tracking-wide truncate max-w-[74%]">
-                                                                    {getBookCategoryName(b)}
-                                                                </span>
-
-                                                                {(b.isRoyaltyApplicable || b.IsRoyaltyApplicable) && (
-                                                                    <span className="bg-goldAccent text-navyDark text-[8px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5 shrink-0">
-                                                                        <i className="fa-solid fa-crown text-[7px]"></i>
-                                                                        <span className="hidden sm:inline">Royalty</span>
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                        </div>
-
-                                                        <div className="p-2 space-y-0.5">
-                                                            <div className="flex items-center flex-wrap gap-1 text-[9px] font-medium text-slate-500">
-                                                                <span className="bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded leading-tight">{bookLang}</span>
-                                                                {pageCount > 0 && (
-                                                                    <span className="bg-emeraldLight/70 text-emeraldPrimary px-1.5 py-0.2 rounded leading-tight">{pageCount}p</span>
-                                                                )}
-                                                            </div>
-
-                                                            <h3
-                                                                className="font-semibold text-navyDark text-[11px] sm:text-xs leading-tight line-clamp-2 min-h-[1.8rem] group-hover:text-emeraldPrimary transition-colors"
-                                                                title={bookTitle}>
-                                                                {bookTitle}
-                                                            </h3>
-
-                                                            <p className="text-[10px] text-slate-500 leading-tight truncate">
-                                                                by <span className="text-slate-700 font-medium">{getBookAuthorName(b)}</span>
-                                                            </p>
-                                                        </div>
+                                                    className="w-40 sm:w-44 shrink-0 bg-white rounded-lg border border-slate-200/80 p-2.5 hover:border-emeraldPrimary/50 transition-all flex flex-col items-center text-center group cursor-pointer">
+                                                    <div className="w-full h-44 bg-slate-50 rounded-md p-2 flex items-center justify-center overflow-hidden mb-2">
+                                                        <img
+                                                            src={coverSrc}
+                                                            alt={bookTitle}
+                                                            loading="lazy"
+                                                            onError={(e) => { e.currentTarget.src = '/images/default-cover.png'; }}
+                                                            className="max-h-full max-w-full w-auto h-auto object-contain group-hover:scale-105 transition-transform duration-300"
+                                                        />
                                                     </div>
 
-                                                    <div className="px-2 pb-2 pt-1 border-t border-slate-100 flex items-center justify-between">
-                                                        <span className="text-xs font-bold text-navyDark leading-none">
-                                                            ₹{Number(bookPrice).toLocaleString('en-IN')}
-                                                        </span>
-                                                        <span className="text-[10px] font-medium text-emeraldPrimary leading-none">
-                                                            Details →
-                                                        </span>
+                                                    <div className="flex items-center justify-center gap-0.5 text-amber-400 text-xs mb-1" aria-label="5 out of 5 stars">
+                                                        <i className="fa-solid fa-star"></i>
+                                                        <i className="fa-solid fa-star"></i>
+                                                        <i className="fa-solid fa-star"></i>
+                                                        <i className="fa-solid fa-star"></i>
+                                                        <i className="fa-solid fa-star"></i>
                                                     </div>
+
+                                                    <h3
+                                                        className="font-semibold text-navyDark text-xs leading-snug line-clamp-2 group-hover:text-emeraldPrimary transition-colors"
+                                                        title={bookTitle}>
+                                                        {bookTitle}
+                                                    </h3>
+
+                                                    <p className="text-[11px] text-slate-500 leading-snug mt-0.5 line-clamp-1" title={authorName}>
+                                                        {authorName}
+                                                    </p>
                                                 </div>
                                             );
-                                        })}
-                                    </div>
+                                        }}
+                                    />
                                 )}
                             </div>
                         </section>
@@ -5785,7 +5852,7 @@ function App() {
                                                     onChange={e => setContactForm({ ...contactForm, inquiryCategory: e.target.value })}
                                                     className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emeraldPrimary transition">
                                                     <option value="Reader Subscription Assistance">Reader Subscription Assistance</option>
-                                                    <option value="Publisher / Author Inquiry">Publisher / Author Inquiry</option>
+                                  
                                                     <option value="Institutional & College Access">Institutional & College Access</option>
                                                     <option value="General Support">General Support</option>
                                                 </select>
@@ -5841,70 +5908,64 @@ function App() {
                     />
                 </section>
             )}
-                        {/* FOOTER */}
-                        <footer className="bg-navyDark text-slate-300 py-12 border-t border-white/10">
-                            <div className="w-full px-4 sm:px-8 lg:px-12">
-                                <div className="grid grid-cols-1 md:grid-cols-4 gap-8 pb-8 border-b border-slate-800 text-xs">
-                                    <div className="space-y-3">
-                                        <div className="flex items-center space-x-2">
-                                            <span className="text-2xl font-extrabold text-white">B.Jain</span>
-                                            <span className="text-2xl font-black text-emeraldPrimary">Rx</span>
-                                        </div>
-                                        <p className="text-slate-400 leading-relaxed">
-                                            The world's most trusted homeopathic publishing platform, serving digital e-books globally since 1966.
-                                        </p>
-                                        <p className="text-emeraldPrimary font-bold">www.bjainrx.com</p>
-                                    </div>
-
-                                    <div>
-                                        <h4 className="text-white font-bold mb-3 uppercase tracking-wider text-xs">Navigation</h4>
-                                        <ul className="space-y-2 text-slate-400">
-                                            <li><button type="button" onClick={() => scrollToHomeSection('about-us')} className="hover:text-emeraldPrimary cursor-pointer">About Us</button></li>
-                                            <li><button type="button" onClick={() => scrollToHomeSection('plans')} className="hover:text-emeraldPrimary cursor-pointer">Subscriptions</button></li>
-                                            <li><button type="button" onClick={() => scrollToHomeSection('services')} className="hover:text-emeraldPrimary cursor-pointer">Publisher Services</button></li>
-                                            <li><button type="button" onClick={() => scrollToHomeSection('contact')} className="hover:text-emeraldPrimary cursor-pointer">Contact Us</button></li>
-                                        </ul>
-                                    </div>
-
-                                    <div>
-                                        <h4 className="text-white font-bold mb-3 uppercase tracking-wider text-xs">Book Categories</h4>
-                                        <ul className="space-y-2 text-slate-400">
-                                            <li><button type="button" onClick={() => { setSelectedCategoryFilter('Materia Medica'); scrollToHomeSection('catalog-section'); }} className="hover:text-emeraldPrimary cursor-pointer">Materia Medica</button></li>
-                                            <li><button type="button" onClick={() => { setSelectedCategoryFilter('Repertory'); scrollToHomeSection('catalog-section'); }} className="hover:text-emeraldPrimary cursor-pointer">Repertory Books</button></li>
-                                            <li><button type="button" onClick={() => { setSelectedCategoryFilter('Organon'); scrollToHomeSection('catalog-section'); }} className="hover:text-emeraldPrimary cursor-pointer">Organon of Medicine</button></li>
-                                            <li><button type="button" onClick={() => { setSelectedCategoryFilter('Clinical'); scrollToHomeSection('catalog-section'); }} className="hover:text-emeraldPrimary cursor-pointer">Clinical Therapeutics</button></li>
-                                        </ul>
-                                    </div>
-
-                                    <div>
-                                        <h4 className="text-white font-bold mb-3 uppercase tracking-wider text-xs">Account Portals</h4>
-                                        <div className="space-y-2">
-                                            <button
-                                                type="button"
-                                                onClick={() => openAuthModal('login')}
-                                                className="w-full bg-emeraldPrimary/20 text-emeraldPrimary hover:bg-emeraldPrimary hover:text-white font-bold py-2 rounded-xl text-xs transition border border-emeraldPrimary/30 cursor-pointer">
-                                                Reader Sign In
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => { setSelectedRoleInput('Author'); openAuthModal('register'); }}
-                                                className="w-full bg-publisherPurple/20 text-indigo-300 hover:bg-publisherPurple hover:text-white font-bold py-2 rounded-xl text-xs transition border border-publisherPurple/30 cursor-pointer">
-                                                Publisher / Author Portal
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div className="pt-6 flex flex-col sm:flex-row justify-between items-center text-xs text-slate-500">
-                                    <p>&copy; 2026 B. Jain Publishers Pvt. Ltd. & BJainRx (www.bjainrx.com). All rights reserved.</p>
-                                    <div className="flex space-x-4 mt-4 sm:mt-0">
-                                        <a href="#contact" className="hover:text-emeraldPrimary"><i className="fa-brands fa-facebook text-base"></i></a>
-                                        <a href="#contact" className="hover:text-emeraldPrimary"><i className="fa-brands fa-twitter text-base"></i></a>
-                                        <a href="#contact" className="hover:text-emeraldPrimary"><i className="fa-brands fa-linkedin text-base"></i></a>
-                                    </div>
-                                </div>
+            {/* FOOTER */}
+            <footer className="bg-navyDark text-slate-300 py-12 border-t border-white/10">
+                <div className="w-full px-4 sm:px-8 lg:px-12">
+                    <div className="grid grid-cols-1 md:grid-cols-4 gap-8 pb-8 border-b border-slate-800 text-xs">
+                        <div className="space-y-3">
+                            <div className="flex items-center space-x-2">
+                                <span className="text-2xl font-extrabold text-white">B.Jain</span>
+                                <span className="text-2xl font-black text-emeraldPrimary">Rx</span>
                             </div>
-                        </footer>
+                            <p className="text-slate-400 leading-relaxed">
+                                The world's most trusted homeopathic publishing platform, serving digital e-books globally since 1966.
+                            </p>
+                            <p className="text-emeraldPrimary font-bold">www.bjainrx.com</p>
+                        </div>
+
+                        <div>
+                            <h4 className="text-white font-bold mb-3 uppercase tracking-wider text-xs">Navigation</h4>
+                            <ul className="space-y-2 text-slate-400">
+                                <li><button type="button" onClick={() => scrollToHomeSection('about-us')} className="hover:text-emeraldPrimary cursor-pointer">About Us</button></li>
+                                <li><button type="button" onClick={() => scrollToHomeSection('plans')} className="hover:text-emeraldPrimary cursor-pointer">Subscriptions</button></li>
+                                <li><button type="button" onClick={() => scrollToHomeSection('services')} className="hover:text-emeraldPrimary cursor-pointer">Publisher Services</button></li>
+                                <li><button type="button" onClick={() => scrollToHomeSection('contact')} className="hover:text-emeraldPrimary cursor-pointer">Contact Us</button></li>
+                            </ul>
+                        </div>
+
+                        <div>
+                            <h4 className="text-white font-bold mb-3 uppercase tracking-wider text-xs">Book Categories</h4>
+                            <ul className="space-y-2 text-slate-400">
+                                <li><button type="button" onClick={() => { setSelectedCategoryFilter('Materia Medica'); scrollToHomeSection('catalog-section'); }} className="hover:text-emeraldPrimary cursor-pointer">Materia Medica</button></li>
+                                <li><button type="button" onClick={() => { setSelectedCategoryFilter('Repertory'); scrollToHomeSection('catalog-section'); }} className="hover:text-emeraldPrimary cursor-pointer">Repertory Books</button></li>
+                                <li><button type="button" onClick={() => { setSelectedCategoryFilter('Organon'); scrollToHomeSection('catalog-section'); }} className="hover:text-emeraldPrimary cursor-pointer">Organon of Medicine</button></li>
+                                <li><button type="button" onClick={() => { setSelectedCategoryFilter('Clinical'); scrollToHomeSection('catalog-section'); }} className="hover:text-emeraldPrimary cursor-pointer">Clinical Therapeutics</button></li>
+                            </ul>
+                        </div>
+
+                        <div>
+                            <h4 className="text-white font-bold mb-3 uppercase tracking-wider text-xs">Account Portals</h4>
+                            <div className="space-y-2">
+                                <button
+                                    type="button"
+                                    onClick={() => openAuthModal('login')}
+                                    className="w-full bg-emeraldPrimary/20 text-emeraldPrimary hover:bg-emeraldPrimary hover:text-white font-bold py-2 rounded-xl text-xs transition border border-emeraldPrimary/30 cursor-pointer">
+                                    Reader Sign In
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="pt-6 flex flex-col sm:flex-row justify-between items-center text-xs text-slate-500">
+                        <p>&copy; 2026 B. Jain Publishers Pvt. Ltd. & BJainRx (www.bjainrx.com). All rights reserved.</p>
+                        <div className="flex space-x-4 mt-4 sm:mt-0">
+                            <a href="#contact" className="hover:text-emeraldPrimary"><i className="fa-brands fa-facebook text-base"></i></a>
+                            <a href="#contact" className="hover:text-emeraldPrimary"><i className="fa-brands fa-twitter text-base"></i></a>
+                            <a href="#contact" className="hover:text-emeraldPrimary"><i className="fa-brands fa-linkedin text-base"></i></a>
+                        </div>
+                    </div>
+                </div>
+            </footer>
                    
                 )
                 

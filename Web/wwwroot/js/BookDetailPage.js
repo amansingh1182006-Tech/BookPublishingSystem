@@ -199,13 +199,24 @@
             openAuthModal && openAuthModal('login');
             return;
         }
+
         const hasPlanHistory = hasEverPurchasedPlan || (typeof checkUserPlanHistory === 'function' ? await checkUserPlanHistory() : false);
         if (!hasPlanHistory) {
             setPendingBookForPlan && setPendingBookForPlan(mergedBook);
-            changeNavState && changeNavState({ activeTab: 'user-plans' });
+            if (typeof window.openSubscriptionPlansFullScreen === 'function') {
+                window.openSubscriptionPlansFullScreen();
+            } else {
+                window.dispatchEvent(
+                    new CustomEvent('bjain:open-profile-section', {
+                        detail: { section: 'subscription', fullScreen: true }
+                    })
+                );
+            }
+            changeNavState && changeNavState({ activeTab: 'reader-profile', profileSection: 'subscription' });
             triggerToast && triggerToast("Please choose a Subscription Plan first!");
             return;
         }
+
         handleOpenSingleBookCheckoutWithSuggestion && handleOpenSingleBookCheckoutWithSuggestion(mergedBook);
     };
 

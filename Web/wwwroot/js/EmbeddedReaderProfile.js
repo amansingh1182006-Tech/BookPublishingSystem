@@ -1,7 +1,87 @@
 ﻿(() => {
+    const ReaderAutoScrollRow = ({
+        items,
+        renderItem,
+        stepPx = 196,
+        intervalMs = 2800,
+        emptyState = null
+    }) => {
+        const trackRef = React.useRef(null);
+        const [isPaused, setIsPaused] = React.useState(false);
+
+        const scrollStep = React.useCallback((direction = 'next') => {
+            const el = trackRef.current;
+            if (!el) return;
+
+            if (direction === 'prev') {
+                if (el.scrollLeft <= 2) {
+                    el.scrollTo({ left: Math.max(0, el.scrollWidth - el.clientWidth), behavior: 'smooth' });
+                } else {
+                    el.scrollBy({ left: -stepPx, behavior: 'smooth' });
+                }
+                return;
+            }
+
+            const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+            if (maxScroll <= 2) return;
+
+            if (el.scrollLeft + el.clientWidth >= el.scrollWidth - 4) {
+                el.scrollTo({ left: 0, behavior: 'smooth' });
+            } else {
+                el.scrollBy({ left: stepPx, behavior: 'smooth' });
+            }
+        }, [stepPx]);
+
+        React.useEffect(() => {
+            if (isPaused || !Array.isArray(items) || items.length <= 1) return;
+            const timer = setInterval(() => {
+                scrollStep('next');
+            }, intervalMs);
+            return () => clearInterval(timer);
+        }, [isPaused, items, intervalMs, scrollStep]);
+
+        if (!Array.isArray(items) || items.length === 0) {
+            return emptyState;
+        }
+
+        return (
+            <div
+                onMouseEnter={() => setIsPaused(true)}
+                onMouseLeave={() => setIsPaused(false)}
+                className="relative w-full"
+            >
+                <div className="flex items-center justify-end gap-1.5 mb-2">
+                    <button
+                        type="button"
+                        onClick={() => scrollStep('prev')}
+                        aria-label="Previous"
+                        className="w-6 h-6 rounded-full bg-slate-800 hover:bg-[#0b5d3b] text-white flex items-center justify-center text-[10px] transition cursor-pointer"
+                    >
+                        ◀
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => scrollStep('next')}
+                        aria-label="Next"
+                        className="w-6 h-6 rounded-full bg-slate-800 hover:bg-[#0b5d3b] text-white flex items-center justify-center text-[10px] transition cursor-pointer"
+                    >
+                        ▶
+                    </button>
+                </div>
+
+                <div
+                    ref={trackRef}
+                    className="flex flex-nowrap items-stretch gap-3 overflow-x-hidden scroll-smooth"
+                >
+                    {items.map((item, idx) => renderItem(item, idx))}
+                </div>
+            </div>
+        );
+    };
     const EmbeddedReaderProfile = ({
         user,
         initialSection = 'overview',
+        profileSection = null,
         forceProfileOnboarding = false,
         onOnboardingDone,
         triggerToast,
@@ -65,6 +145,13 @@
                 window.removeEventListener('bjain:open-subscription-plans', handleSectionEvent);
             };
         }, []);
+        React.useEffect(() => {
+            if (profileSection) {
+                setIsEditingProfile(false);
+                setMobileNavOpen(false);
+                setActiveSection(resolveInitialSection(profileSection));
+            }
+        }, [profileSection]);
 
         const userKey = (user?.email || user?.id || 'guest').toLowerCase();
         const doneFlagKey = `bjain_reader_profile_done_${userKey}`;
@@ -1801,11 +1888,9 @@
             const title = getBookTitle(bk);
             const author = getBookAuthor(bk);
             const cover = getBookCover(bk);
-            const price = getBookPrice(bk);
             const cat = forceJournalBadge ? 'JOURNAL' : getBookCategory(bk);
             const lang = getBookLanguage(bk);
             const pages = getBookPages(bk);
-            const royalty = isRoyaltyBook(bk);
             const pct = progressData?.percent ?? 0;
             const curPage = progressData?.currentPage ?? 0;
             const totPages = progressData?.totalPages ?? pages;
@@ -1822,34 +1907,31 @@
                             handleOpenBookDetails(bk);
                         }
                     }}
-                    className="bg-white border border-slate-200/90 rounded-lg overflow-hidden flex flex-col justify-between transition hover:border-emerald-300 cursor-pointer"
+                    className="w-32 sm:w-36 shrink-0 bg-white border border-slate-200/90 rounded-lg overflow-hidden flex flex-col justify-between transition hover:border-emerald-300 cursor-pointer"
                 >
                     <div>
-                        <div className="relative aspect-[3/4] w-full bg-slate-50 flex items-center justify-center p-2 border-b border-slate-100">
-                            <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-slate-800/85 text-white text-[8px] font-semibold tracking-wide uppercase truncate max-w-[52%]">
+                        <div className="relative h-36 sm:h-40 w-full bg-slate-50 flex items-center justify-center p-1.5 border-b border-slate-100">
+                            <span
+                                title={cat}
+                                className="absolute top-1 left-1 px-1 py-0.5 rounded bg-slate-800/85 text-white text-[7px] font-semibold tracking-wide uppercase truncate max-w-[60%]"
+                            >
                                 {cat}
                             </span>
 
-                            <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
-                                {royalty && (
-                                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[8px] font-semibold border border-amber-200">
-                                        ★ Royalty
-                                    </span>
-                                )}
-                                <button
-                                    type="button"
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        toggleBookmark(bk);
-                                    }}
-                                    className={`px-1.5 py-0.5 rounded text-[8px] font-semibold border cursor-pointer leading-tight ${bookmarked
-                                        ? 'bg-[#0b5d3b] text-white border-[#0b5d3b]'
-                                        : 'bg-white/95 text-slate-700 border-slate-200 hover:bg-slate-50'
-                                        }`}
-                                >
-                                    {bookmarked ? '★ Saved' : '☆ Save'}
-                                </button>
-                            </div>
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleBookmark(bk);
+                                }}
+                                title={bookmarked ? 'Saved Bookmark' : 'Save Bookmark'}
+                                className={`absolute top-1 right-1 px-1.5 py-0.5 rounded text-[8px] font-semibold border cursor-pointer leading-none whitespace-nowrap ${bookmarked
+                                    ? 'bg-[#0b5d3b] text-white border-[#0b5d3b]'
+                                    : 'bg-white/95 text-slate-700 border-slate-200 hover:bg-slate-50'
+                                    }`}
+                            >
+                                {bookmarked ? '★ Saved' : '☆ Save'}
+                            </button>
 
                             <img
                                 src={cover}
@@ -1860,12 +1942,12 @@
                             />
                         </div>
 
-                        <div className="p-2 space-y-0.5">
-                            <div className="flex items-center gap-1 text-[9px] font-medium flex-wrap leading-tight">
-                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">{lang}</span>
-                                <span className="px-1.5 py-0.5 rounded bg-emerald-50/90 text-[#0b5d3b]">{pages}p</span>
+                        <div className="p-2 text-center space-y-1">
+                            <div className="flex items-center justify-center gap-1 text-[8px] font-medium flex-wrap leading-none">
+                                <span className="px-1 py-0.5 rounded bg-slate-100 text-slate-600 whitespace-nowrap">{lang}</span>
+                                <span className="px-1 py-0.5 rounded bg-emerald-50 text-[#0b5d3b] whitespace-nowrap">{pages}p</span>
                                 <span
-                                    className={`px-1.5 py-0.5 rounded ${unlocked
+                                    className={`px-1 py-0.5 rounded whitespace-nowrap ${unlocked
                                         ? 'bg-emerald-50 text-[#0b5d3b] border border-emerald-200/70'
                                         : 'bg-amber-50 text-amber-800 border border-amber-200/70'
                                         }`}
@@ -1874,15 +1956,24 @@
                                 </span>
                             </div>
 
-                            <div className="text-[11px] sm:text-xs font-semibold text-slate-900 leading-tight line-clamp-2 min-h-[1.75rem]" title={title}>
+                            <div className="flex items-center justify-center gap-0.5 text-amber-400 text-[11px] leading-none pt-0.5" aria-label="5 out of 5 stars">
+                                <span>★</span>
+                                <span>★</span>
+                                <span>★</span>
+                                <span>★</span>
+                                <span>★</span>
+                            </div>
+
+                            <div className="text-[11px] font-semibold text-slate-900 leading-tight line-clamp-2 min-h-[1.6rem]" title={title}>
                                 {title}
                             </div>
-                            <div className="text-[10px] text-slate-500 leading-tight truncate">
-                                by {author}
+
+                            <div className="text-[10px] text-slate-500 leading-tight truncate" title={author}>
+                                {author}
                             </div>
 
                             {showProgress && (
-                                <div className="pt-1 space-y-0.5">
+                                <div className="pt-1 space-y-0.5 text-left">
                                     <div className="flex items-center justify-between text-[9px] text-slate-600 leading-tight">
                                         <span>Page {curPage}/{totPages}</span>
                                         <span className="font-semibold text-[#0b5d3b]">{pct}%</span>
@@ -1896,15 +1987,6 @@
                                 </div>
                             )}
                         </div>
-                    </div>
-
-                    <div className="px-2 pb-2 pt-1 border-t border-slate-100 flex items-center justify-between gap-1">
-                        <div className="text-[11px] font-semibold text-slate-900 leading-none">
-                            {price <= 0 ? 'Free' : `₹${price.toLocaleString('en-IN')}`}
-                        </div>
-                        <span className="text-[10px] font-medium text-[#0b5d3b] leading-none">
-                            Details →
-                        </span>
                     </div>
                 </div>
             );
@@ -2659,7 +2741,7 @@
                 </div>
             );
         };
-
+        window.SubscriptionPlansPageView = renderSubscriptionFullScreenView;
         if (isEditingProfile) {
             return (
                 <div className="w-full min-h-[calc(100vh-120px)] bg-slate-50 px-3 sm:px-6 lg:px-8 py-4">
@@ -3133,7 +3215,7 @@
                                             setIsBannerPaused(false);
                                         }
                                     }}
-                                    className="w-full relative overflow-hidden rounded-xl border border-slate-200 bg-white"
+                                    className="w-full relative overflow-hidden rounded-xl border border-slate-200 bg-slate-900"
                                 >
                                     <div
                                         className="flex w-full transition-transform duration-700 ease-in-out"
@@ -3142,7 +3224,7 @@
                                         {homeopathyBanners.map((bn, idx) => (
                                             <div
                                                 key={bn?.id || `home-banner-${idx}`}
-                                                className="w-full shrink-0"
+                                                className="w-full shrink-0 flex items-center justify-center bg-slate-900"
                                             >
                                                 <img
                                                     src={bn?.image || '/images/default-cover.png'}
@@ -3151,7 +3233,7 @@
                                                         e.currentTarget.onerror = null;
                                                         e.currentTarget.src = '/images/default-cover.png';
                                                     }}
-                                                    className="w-full h-[220px] sm:h-[300px] lg:h-[360px] object-cover object-center block select-none"
+                                                    className="w-full h-auto max-h-[210px] sm:h-[290px] sm:max-h-none lg:h-[360px] object-contain sm:object-cover object-center block select-none"
                                                 />
                                             </div>
                                         ))}
@@ -3551,14 +3633,29 @@
                                         </div>
                                     </div>
 
-                                    <div className="lg:col-span-8 xl:col-span-9 bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5">
-                                        <div className="flex flex-wrap items-center justify-between gap-2 leading-tight">
+                                    <div className="lg:col-span-8 xl:col-span-9 bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5 min-w-0">
+                                        <div className="flex flex-wrap items-start sm:items-center justify-between gap-2 leading-tight">
                                             <div>
                                                 <div className="text-[10px] font-semibold tracking-wide uppercase text-emerald-700">
                                                     Latest Additions
                                                 </div>
-                                                <h3 className="text-sm font-bold text-slate-900 mt-0.5">New Release Books</h3>
-                                                <p className="text-[11px] text-slate-500">
+                                                <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                                                    <h3 className="text-sm font-bold text-slate-900">New Release Books</h3>
+                                                    <select
+                                                        aria-label="Filter by Category"
+                                                        value={selectedCategoryFilter}
+                                                        onChange={(e) => setSelectedCategoryFilter(e.target.value)}
+                                                        className="lg:hidden rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-800 focus:outline-none focus:border-[#0b5d3b]"
+                                                    >
+                                                        <option value="ALL">All ({catalogBooks.length})</option>
+                                                        {categoryOptions.map((catName) => (
+                                                            <option key={catName} value={catName}>
+                                                                {catName}
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                </div>
+                                                <p className="text-[11px] text-slate-500 mt-0.5">
                                                     Click any book card to view complete book details.
                                                 </p>
                                             </div>
@@ -3567,19 +3664,21 @@
                                             </span>
                                         </div>
 
-                                        {newReleaseBooks.length > 0 ? (
-                                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5">
-                                                {newReleaseBooks.map((bk, idx) => renderHomeStyleBookCard(bk, idx))}
-                                            </div>
-                                        ) : (
-                                            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-500">
-                                                No new release books available right now.
-                                            </div>
-                                        )}
+                                        <ReaderAutoScrollRow
+                                            items={newReleaseBooks}
+                                            stepPx={188}
+                                            intervalMs={2800}
+                                            emptyState={
+                                                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-500">
+                                                    No new release books available right now.
+                                                </div>
+                                            }
+                                            renderItem={(bk, idx) => renderHomeStyleBookCard(bk, idx)}
+                                        />
                                     </div>
                                 </div>
 
-                                <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+                                <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5 min-w-0">
                                     <div className="flex flex-wrap items-center justify-between gap-2 leading-tight">
                                         <div>
                                             <div className="text-[10px] font-semibold tracking-wide uppercase text-emerald-700">
@@ -3595,18 +3694,20 @@
                                         </span>
                                     </div>
 
-                                    {mostReadBooks.length > 0 ? (
-                                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 gap-2.5">
-                                            {mostReadBooks.map((bk, idx) => renderHomeStyleBookCard(bk, idx))}
-                                        </div>
-                                    ) : (
-                                        <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-500">
-                                            No most read books available right now.
-                                        </div>
-                                    )}
+                                    <ReaderAutoScrollRow
+                                        items={mostReadBooks}
+                                        stepPx={188}
+                                        intervalMs={2800}
+                                        emptyState={
+                                            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-500">
+                                                No most read books available right now.
+                                            </div>
+                                        }
+                                        renderItem={(bk, idx) => renderHomeStyleBookCard(bk, idx)}
+                                    />
                                 </div>
 
-                                <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+                                <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5 min-w-0">
                                     <div className="flex flex-wrap items-center justify-between gap-2 leading-tight">
                                         <div>
                                             <div className="text-[10px] font-semibold tracking-wide uppercase text-emerald-700">
@@ -3622,20 +3723,22 @@
                                         </span>
                                     </div>
 
-                                    {filteredJournals.length > 0 ? (
-                                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 gap-2.5">
-                                            {filteredJournals.map((bk, idx) =>
-                                                renderHomeStyleBookCard(bk, idx, { forceJournalBadge: true })
-                                            )}
-                                        </div>
-                                    ) : (
-                                        <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-500">
-                                            No journals available right now.
-                                        </div>
-                                    )}
+                                    <ReaderAutoScrollRow
+                                        items={filteredJournals}
+                                        stepPx={188}
+                                        intervalMs={2800}
+                                        emptyState={
+                                            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-500">
+                                                No journals available right now.
+                                            </div>
+                                        }
+                                        renderItem={(bk, idx) =>
+                                            renderHomeStyleBookCard(bk, idx, { forceJournalBadge: true })
+                                        }
+                                    />
                                 </div>
 
-                                <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+                                <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5 min-w-0">
                                     <div className="flex flex-wrap items-center justify-between gap-2 leading-tight">
                                         <div>
                                             <div className="text-[10px] font-semibold tracking-wide uppercase text-emerald-700">
@@ -3651,15 +3754,20 @@
                                         </span>
                                     </div>
 
-                                    {filteredCatalogBooks.length > 0 ? (
-                                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 gap-2.5">
-                                            {filteredCatalogBooks.map((bk, idx) => renderHomeStyleBookCard(bk, idx))}
-                                        </div>
-                                    ) : (
-                                        <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-5 text-xs text-slate-500">
-                                            Catalog books are loading or unavailable.
-                                        </div>
-                                    )}
+                                    <ReaderAutoScrollRow
+                                        items={filteredCatalogBooks}
+                                        stepPx={188}
+                                        intervalMs={2800}
+                                        emptyState={
+                                            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-5 text-xs text-slate-500">
+                                                Catalog books are loading or unavailable.
+                                            </div>
+                                        }
+                                        renderItem={(bk, idx) => renderHomeStyleBookCard(bk, idx)}
+                                    />
+                                
+
+                                  
                                 </div>
                             </div>
                         )}
