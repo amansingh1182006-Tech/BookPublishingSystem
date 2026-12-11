@@ -63,3 +63,23 @@ body {
     -ms-user-select: none;
     user-select: none;
 }
+/* Light gray background for page & sections, while keeping cards & inputs white */
+html,
+body,
+#root,
+section,
+main,
+.bg-creamBg,
+.bg-slate-50,
+.bg-slate-50\/70 {
+    background-color: #f3f6f8 !important;
+}
+
+.bg-white,
+.bg-white\/90,
+.bg-white\/95,
+input,
+select,
+textarea {
+    background-color: #f3f6f8 !important;
+}

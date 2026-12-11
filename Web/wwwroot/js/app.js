@@ -412,12 +412,14 @@ function SecurePdfViewerModal({ book, user, onClose }) {
     const pageCanvasRefs = useRef({});
     const pageTextLayerRefs = useRef({});
     const pageCardRefs = useRef({});
-    const renderedPagesRef = useRef(new Set());
+    const activeRenderTasksRef = useRef({});
+    const renderedKeyPerPageRef = useRef({});
     const containerRef = useRef(null);
     const touchGestureRef = useRef({ mode: null, startX: 0, startY: 0, startDist: 0, baseZoom: 1.0, moved: false });
     const isProgrammaticScrollRef = useRef(false);
+    const isZoomingRef = useRef(false);
     const scrollRafRef = useRef(null);
-    const zoomAnchorRef = useRef(null);
+    const zoomSettleTimerRef = useRef(null);
 
     const [loading, setLoading] = useState(true);
     const [renderingPage, setRenderingPage] = useState(false);
@@ -436,24 +438,25 @@ function SecurePdfViewerModal({ book, user, onClose }) {
 
     const isMobileViewport = viewportSize.width < 640;
 
-    // Page Zoom Scale (0.7 = 70%, 1.0 = Full-Width Cover 100%, up to 2.6 = 260%)
-    const [zoomLevel, setZoomLevel] = useState(1.0);
+    // Safe Page Zoom Limit (Screen ke andar bounded)
+    const MIN_PAGE_ZOOM = 0.80;
+    const MAX_PAGE_ZOOM = 1.25;
 
-    // PDF Text Scale (0.85 = 85%, 1.0 = 100%, up to 2.0 = 200%)
+    // Controlled Text Zoom Limit (Same format & structure preserved)
+    const MIN_TEXT_ZOOM = 0.90;
+    const MAX_TEXT_ZOOM = 1.35;
+
+    const [zoomLevel, setZoomLevel] = useState(1.0);
     const [textZoomLevel, setTextZoomLevel] = useState(1.0);
 
-    // Continuous PDF Page Scroll Mode
     const [continuousScrollMode, setContinuousScrollMode] = useState(true);
-
-    // Active chapter range when user clicks a chapter in TOC
     const [activeChapterRange, setActiveChapterRange] = useState(null);
 
-    // Normal eReader UI States
     const [readerTheme, setReaderTheme] = useState('light');
     const [sidebarOpen, setSidebarOpen] = useState(() =>
         typeof window !== 'undefined' ? window.innerWidth >= 768 : true
     );
-    const [sidebarTab, setSidebarTab] = useState('toc'); // 'toc' | 'index'
+    const [sidebarTab, setSidebarTab] = useState('toc');
     const [tocSearch, setTocSearch] = useState('');
     const [tocSections, setTocSections] = useState([]);
     const [bookmarks, setBookmarks] = useState([]);
@@ -470,13 +473,27 @@ function SecurePdfViewerModal({ book, user, onClose }) {
     const userEmail = user?.email || user?.Email || "reader@bjain.com";
     const bookmarkStorageKey = `bjain_drm_bookmarks_${realId || 'default'}`;
 
+    const cancelAllActiveRenderTasks = useCallback(async () => {
+        const entries = Object.entries(activeRenderTasksRef.current);
+        activeRenderTasksRef.current = {};
+        for (const [, task] of entries) {
+            if (task && typeof task.cancel === 'function') {
+                try {
+                    task.cancel();
+                    if (task.promise) await task.promise.catch(() => { });
+                } catch (_) { }
+            }
+        }
+    }, []);
+
     useEffect(() => {
         return () => {
             if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
+            if (zoomSettleTimerRef.current) clearTimeout(zoomSettleTimerRef.current);
+            cancelAllActiveRenderTasks();
         };
-    }, []);
+    }, [cancelAllActiveRenderTasks]);
 
-    // Track Fullscreen State
     useEffect(() => {
         const onFsChange = () => {
             setIsBrowserFullscreen(Boolean(document.fullscreenElement));
@@ -492,15 +509,15 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             } else {
                 document.exitFullscreen?.().catch(() => { });
             }
-        } catch (e) { }
+        } catch (_) { }
     }, []);
 
-    // Track Mobile / Tablet / Desktop viewport & orientation changes
     useEffect(() => {
         const handleResize = () => {
-            const w = window.innerWidth;
-            const h = window.innerHeight;
-            setViewportSize({ width: w, height: h });
+            setViewportSize({
+                width: window.innerWidth,
+                height: window.innerHeight
+            });
         };
         window.addEventListener('resize', handleResize);
         window.addEventListener('orientationchange', handleResize);
@@ -510,7 +527,14 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         };
     }, []);
 
-    // Inject Smooth Full-Width Continuous PDF Page Scroll, Text Layer & Watermark Styles
+    const clampPageZoom = useCallback((val) => {
+        return Math.max(MIN_PAGE_ZOOM, Math.min(MAX_PAGE_ZOOM, Number(Number(val).toFixed(2))));
+    }, []);
+
+    const clampTextZoom = useCallback((val) => {
+        return Math.max(MIN_TEXT_ZOOM, Math.min(MAX_TEXT_ZOOM, Number(Number(val).toFixed(2))));
+    }, []);
+
     useEffect(() => {
         const oldStyle = document.getElementById('bjain-physical-book-flip-css');
         if (oldStyle) oldStyle.remove();
@@ -519,38 +543,60 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         st.id = 'bjain-physical-book-flip-css';
         st.innerHTML = `
             .drm-reader-canvas-stage {
-                background-color: #e5e7eb;
+                background: linear-gradient(180deg, #eef2f6 0%, #e2e8f0 100%);
                 -webkit-overflow-scrolling: touch;
                 overflow-anchor: none;
+                overflow-x: hidden;
             }
             .drm-reader-canvas-stage.theme-sepia {
-                background-color: #dfd4be;
+                background: linear-gradient(180deg, #efe6d4 0%, #dfd3ba 100%);
             }
             .drm-reader-canvas-stage.theme-dark {
-                background-color: #090f1a;
+                background: linear-gradient(180deg, #0b1220 0%, #060a13 100%);
             }
             .drm-pdf-scroll-stack {
                 display: flex;
                 flex-direction: column;
-                align-items: stretch;
-                gap: 12px;
-                padding: 8px;
+                align-items: center;
+                gap: 14px;
+                padding: 10px;
                 min-height: 100%;
                 width: 100%;
+                max-width: 100%;
                 box-sizing: border-box;
                 overflow-anchor: none;
+                overflow-x: hidden;
+            }
+            @media (min-width: 768px) {
+                .drm-pdf-scroll-stack {
+                    gap: 18px;
+                    padding: 16px;
+                }
             }
             .drm-pdf-page-sheet {
                 width: 100%;
-                border-radius: 4px;
-                box-shadow: 0 2px 10px rgba(15, 23, 42, 0.1);
-                border: 1px solid rgba(100, 116, 139, 0.22);
+                max-width: 100%;
+                border-radius: 10px;
+                box-shadow: 0 8px 24px -6px rgba(15, 23, 42, 0.12), 0 2px 6px -1px rgba(15, 23, 42, 0.06);
+                border: 1px solid rgba(100, 116, 139, 0.18);
                 overflow: hidden;
                 flex-shrink: 0;
                 box-sizing: border-box;
                 overflow-anchor: none;
             }
-            /* Persistent Non-Removable DRM Watermark Guard */
+            .drm-page-frame-wrap {
+                position: relative;
+                max-width: 100%;
+                overflow: hidden;
+                border-radius: 6px;
+            }
+            .drm-page-canvas-el {
+                display: block;
+                max-width: 100%;
+                transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+                transform-origin: center top;
+                will-change: transform;
+            }
             .drm-persistent-watermark-layer {
                 position: absolute;
                 inset: 0;
@@ -568,26 +614,27 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                 font-size: 11px;
                 font-weight: 800;
                 letter-spacing: 0.04em;
-                color: rgba(190, 30, 45, 0.22);
+                color: rgba(190, 30, 45, 0.20);
                 transform: rotate(-28deg);
                 white-space: nowrap;
                 user-select: none;
                 pointer-events: none;
             }
-            /* PDF.js Text Layer aligned directly over each page */
             .drm-pdf-text-layer {
                 position: absolute;
                 left: 0;
                 top: 0;
+                width: 100%;
+                height: 100%;
                 overflow: hidden;
-                opacity: 0.22;
-                line-height: 1;
                 pointer-events: none;
                 z-index: 15;
-                transform-origin: 0 0;
+                box-sizing: border-box;
+                transform-origin: center center;
+                transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+                will-change: transform;
             }
             .drm-pdf-text-layer > span {
-                color: transparent;
                 position: absolute;
                 white-space: pre;
                 transform-origin: 0% 0%;
@@ -600,7 +647,6 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         }
     }, []);
 
-    // Stable page list for current chapter or default batch
     const visiblePages = useMemo(() => {
         if (!numPages || numPages <= 0) return [];
         if (!continuousScrollMode) return [pageNumber];
@@ -620,39 +666,91 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         return pages;
     }, [numPages, continuousScrollMode, activeChapterRange, pageNumber, startPage]);
 
-    // Capture current visible page & vertical offset before zoom changes so page doesn't jump up/down
-    const captureZoomAnchor = useCallback((nextZoom) => {
-        const scrollRoot = containerRef.current;
-        const cardEl = pageCardRefs.current[pageNumber];
-        if (!scrollRoot || !cardEl) {
-            zoomAnchorRef.current = null;
-            return;
-        }
-        const rootRect = scrollRoot.getBoundingClientRect();
-        const cardRect = cardEl.getBoundingClientRect();
-        const offsetInsideCard = Math.max(0, rootRect.top - cardRect.top);
-        const ratioInsideCard = cardRect.height > 0 ? offsetInsideCard / cardRect.height : 0;
-
-        zoomAnchorRef.current = {
-            page: pageNumber,
-            ratioInsideCard,
-            prevZoom: zoomLevel,
-            nextZoom
-        };
-    }, [pageNumber, zoomLevel]);
+    const markZoomingTemporarily = useCallback(() => {
+        isZoomingRef.current = true;
+        if (zoomSettleTimerRef.current) clearTimeout(zoomSettleTimerRef.current);
+        zoomSettleTimerRef.current = setTimeout(() => {
+            isZoomingRef.current = false;
+        }, 260);
+    }, []);
 
     const applyZoomChange = useCallback((nextZoom) => {
-        const clamped = Math.max(0.7, Math.min(2.6, Number(nextZoom.toFixed(2))));
-        if (clamped === zoomLevel) return;
-        captureZoomAnchor(clamped);
-        setZoomLevel(clamped);
-    }, [zoomLevel, captureZoomAnchor]);
+        const clamped = clampPageZoom(nextZoom);
+        markZoomingTemporarily();
+        setZoomLevel(prev => (prev === clamped ? prev : clamped));
+    }, [clampPageZoom, markZoomingTemporarily]);
 
-    // Touch Support for Mobile & Tablet (2-finger pinch zoom)
+    const applyTextZoomChange = useCallback((nextTextZoom) => {
+        const clamped = clampTextZoom(nextTextZoom);
+        markZoomingTemporarily();
+        setTextZoomLevel(prev => (prev === clamped ? prev : clamped));
+    }, [clampTextZoom, markZoomingTemporarily]);
+
+    const themeConfig = useMemo(() => ({
+        light: {
+            stageClass: '',
+            paperBg: 'bg-white text-slate-800',
+            sidebarBg: 'bg-white border-slate-200 text-slate-800',
+            sidebarSub: 'text-slate-500',
+            footerBg: 'bg-white border-slate-200 text-slate-700',
+            canvasFilter: 'none',
+            surfaceBg: 'rgba(255, 255, 255, 0.96)',
+            textColor: '#0f172a'
+        },
+        sepia: {
+            stageClass: 'theme-sepia',
+            paperBg: 'bg-[#f4ebd7] text-[#3d3222]',
+            sidebarBg: 'bg-[#f5efe2] border-[#dfd3ba] text-[#4a3d2b]',
+            sidebarSub: 'text-[#8c7a5e]',
+            footerBg: 'bg-[#f2ead8] border-[#dfd3ba] text-[#4a3d2b]',
+            canvasFilter: 'sepia(0.32) contrast(0.97) brightness(0.98)',
+            surfaceBg: 'rgba(244, 235, 215, 0.97)',
+            textColor: '#3d3222'
+        },
+        dark: {
+            stageClass: 'theme-dark',
+            paperBg: 'bg-[#131d31] text-slate-200',
+            sidebarBg: 'bg-[#0f172a] border-slate-800 text-slate-200',
+            sidebarSub: 'text-slate-400',
+            footerBg: 'bg-[#0f172a] border-slate-800 text-slate-200',
+            canvasFilter: 'invert(0.89) hue-rotate(180deg) contrast(0.95)',
+            surfaceBg: 'rgba(19, 29, 49, 0.97)',
+            textColor: '#f1f5f9'
+        }
+    }[readerTheme]), [readerTheme]);
+
+    const isTextZoomed = Math.abs(textZoomLevel - 1.0) > 0.01;
+
+    const syncTextLayerZoomStyles = useCallback((textLayerEl, scaleFactor, zoomedTextFlag, colors) => {
+        if (!textLayerEl) return;
+        const clampedScale = clampTextZoom(scaleFactor);
+
+        textLayerEl.style.transform = zoomedTextFlag ? `scale(${clampedScale})` : 'scale(1)';
+        textLayerEl.style.opacity = zoomedTextFlag ? '0.95' : '0.16';
+        textLayerEl.style.backgroundColor = zoomedTextFlag ? colors.surfaceBg : 'transparent';
+
+        const spans = textLayerEl.querySelectorAll('span');
+        spans.forEach((span) => {
+            span.style.color = zoomedTextFlag ? colors.textColor : 'transparent';
+        });
+    }, [clampTextZoom]);
+
+    useEffect(() => {
+        Object.values(pageTextLayerRefs.current).forEach((el) => {
+            if (el) {
+                syncTextLayerZoomStyles(el, textZoomLevel, isTextZoomed, {
+                    surfaceBg: themeConfig.surfaceBg,
+                    textColor: themeConfig.textColor
+                });
+            }
+        });
+    }, [textZoomLevel, isTextZoomed, themeConfig.surfaceBg, themeConfig.textColor, syncTextLayerZoomStyles, visiblePages]);
+
     const handleTouchStart = (e) => {
         if (e.touches.length === 2) {
             const dx = e.touches[0].clientX - e.touches[1].clientX;
             const dy = e.touches[0].clientY - e.touches[1].clientY;
+            markZoomingTemporarily();
             touchGestureRef.current = {
                 mode: 'pinch',
                 startDist: Math.hypot(dx, dy) || 1,
@@ -681,8 +779,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             const dy = e.touches[0].clientY - e.touches[1].clientY;
             const dist = Math.hypot(dx, dy) || g.startDist;
             const ratio = dist / g.startDist;
-            const nextZoom = Math.max(0.7, Math.min(2.6, Number((g.baseZoom * ratio).toFixed(2))));
-            applyZoomChange(nextZoom);
+            applyZoomChange(g.baseZoom * ratio);
         } else if (e.touches.length === 1) {
             const dx = e.touches[0].clientX - g.startX;
             const dy = e.touches[0].clientY - g.startY;
@@ -699,12 +796,11 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         }, 0);
     };
 
-    // Load Bookmarks
     useEffect(() => {
         try {
             const saved = localStorage.getItem(bookmarkStorageKey);
             if (saved) setBookmarks(JSON.parse(saved));
-        } catch (e) { }
+        } catch (_) { }
     }, [bookmarkStorageKey]);
 
     const toggleBookmark = () => {
@@ -725,50 +821,58 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             }
             try {
                 localStorage.setItem(bookmarkStorageKey, JSON.stringify(updated));
-            } catch (e) { }
+            } catch (_) { }
             return updated;
         });
     };
 
     const isCurrentPageBookmarked = bookmarks.some(b => b.page === pageNumber);
 
-    // Full-Width Cover Dimensions
     const getTargetPageDimensions = useCallback((page) => {
         const baseViewport = page.getViewport({ scale: 1 });
         const availW = containerRef.current ? containerRef.current.clientWidth : viewportSize.width;
 
         const sheetSidePad = availW < 640 ? 24 : 44;
-        const fullWidthAvailable = Math.max(240, availW - sheetSidePad);
+        const fullWidthAvailable = Math.max(220, availW - sheetSidePad);
+        const safeZoom = clampPageZoom(zoomLevel);
 
-        const widthCoverScale = fullWidthAvailable / baseViewport.width;
-        const displayWidth = Math.max(240, Math.round(baseViewport.width * widthCoverScale * zoomLevel));
-        const displayHeight = Math.max(300, Math.round(baseViewport.height * widthCoverScale * zoomLevel));
+        const displayWidth = Math.max(
+            200,
+            Math.min(fullWidthAvailable, Math.round(fullWidthAvailable * safeZoom))
+        );
+        const aspect = baseViewport.width > 0 ? baseViewport.height / baseViewport.width : defaultPageAspect;
+        const displayHeight = Math.max(260, Math.round(displayWidth * aspect));
 
         const dpr = Math.min(window.devicePixelRatio || 1.5, 2.5);
-        const renderScale = Math.max(widthCoverScale * zoomLevel * dpr, 0.5);
+        const renderScale = Math.max((displayWidth / Math.max(1, baseViewport.width)) * dpr, 0.5);
 
         return { displayWidth, displayHeight, renderScale };
-    }, [zoomLevel, viewportSize.width]);
+    }, [zoomLevel, viewportSize.width, clampPageZoom, defaultPageAspect]);
 
-    // Pre-allocated placeholder height
     const estimatedPageHeight = useMemo(() => {
         const availW = containerRef.current ? containerRef.current.clientWidth : viewportSize.width;
         const sheetSidePad = availW < 640 ? 24 : 44;
-        const fullWidthAvailable = Math.max(240, availW - sheetSidePad);
-        return Math.max(320, Math.round(fullWidthAvailable * defaultPageAspect * zoomLevel));
-    }, [viewportSize.width, defaultPageAspect, zoomLevel]);
+        const fullWidthAvailable = Math.max(220, availW - sheetSidePad);
+        const safeZoom = clampPageZoom(zoomLevel);
+        const displayWidth = Math.max(
+            200,
+            Math.min(fullWidthAvailable, Math.round(fullWidthAvailable * safeZoom))
+        );
+        return Math.max(280, Math.round(displayWidth * defaultPageAspect));
+    }, [viewportSize.width, defaultPageAspect, zoomLevel, clampPageZoom]);
 
-    // Render PDF.js Text Layer with T+ / T- Font Scale
     const renderPdfTextLayer = useCallback(async (page, textLayerEl, displayWidth, displayHeight) => {
         if (!textLayerEl || !window.pdfjsLib?.renderTextLayer) return;
 
+        const baseScale = displayWidth / Math.max(1, page.getViewport({ scale: 1 }).width);
         textLayerEl.innerHTML = '';
         textLayerEl.style.width = `${displayWidth}px`;
         textLayerEl.style.height = `${displayHeight}px`;
+        textLayerEl.style.setProperty('--scale-factor', String(baseScale));
 
         try {
             const textContent = await page.getTextContent();
-            const textViewport = page.getViewport({ scale: (displayWidth / page.getViewport({ scale: 1 }).width) * textZoomLevel });
+            const textViewport = page.getViewport({ scale: baseScale });
 
             const task = window.pdfjsLib.renderTextLayer({
                 textContentSource: textContent,
@@ -777,10 +881,14 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                 textDivs: []
             });
             if (task?.promise) await task.promise;
-        } catch (e) { }
-    }, [textZoomLevel]);
 
-    // Draw Diagonal DRM Watermark Grid Across Canvas
+            syncTextLayerZoomStyles(textLayerEl, textZoomLevel, isTextZoomed, {
+                surfaceBg: themeConfig.surfaceBg,
+                textColor: themeConfig.textColor
+            });
+        } catch (_) { }
+    }, [textZoomLevel, isTextZoomed, themeConfig.surfaceBg, themeConfig.textColor, syncTextLayerZoomStyles]);
+
     const drawWatermarkOnCanvas = (canvasEl, renderScale, email) => {
         if (!canvasEl) return;
         const ctx = canvasEl.getContext('2d');
@@ -790,7 +898,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         const safeScale = Math.max(0.65, renderScale || 1);
         const fontSize = Math.max(15, Math.round(15 * safeScale));
         ctx.font = `900 ${fontSize}px 'Segoe UI', Arial, sans-serif`;
-        ctx.fillStyle = "rgba(190, 30, 45, 0.22)";
+        ctx.fillStyle = "rgba(190, 30, 45, 0.20)";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.rotate((-28 * Math.PI) / 180);
@@ -810,11 +918,23 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         ctx.restore();
     };
 
-    const renderSinglePdfPage = useCallback(async (pageNum) => {
+    const renderKey = `${clampPageZoom(zoomLevel)}_${viewportSize.width}_${sidebarOpen ? 1 : 0}`;
+
+    const renderSinglePdfPage = useCallback(async (pageNum, expectedRenderKey) => {
         if (!pdfDoc) return;
         const canvasEl = pageCanvasRefs.current[pageNum];
         const textLayerEl = pageTextLayerRefs.current[pageNum];
         if (!canvasEl) return;
+
+        if (renderedKeyPerPageRef.current[pageNum] === expectedRenderKey) return;
+
+        const prevTask = activeRenderTasksRef.current[pageNum];
+        if (prevTask && typeof prevTask.cancel === 'function') {
+            try {
+                prevTask.cancel();
+                if (prevTask.promise) await prevTask.promise.catch(() => { });
+            } catch (_) { }
+        }
 
         const page = await pdfDoc.getPage(pageNum);
         const rawVp = page.getViewport({ scale: 1 });
@@ -832,56 +952,40 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         canvasEl.style.width = `${displayWidth}px`;
         canvasEl.style.height = `${displayHeight}px`;
 
-        await page.render({ canvasContext: context, viewport }).promise;
+        const renderTask = page.render({ canvasContext: context, viewport });
+        activeRenderTasksRef.current[pageNum] = renderTask;
+
+        try {
+            await renderTask.promise;
+        } catch (renderErr) {
+            if (renderErr?.name === 'RenderingCancelledException') return;
+            throw renderErr;
+        } finally {
+            if (activeRenderTasksRef.current[pageNum] === renderTask) {
+                delete activeRenderTasksRef.current[pageNum];
+            }
+        }
+
         drawWatermarkOnCanvas(canvasEl, renderScale, userEmail);
 
         if (textLayerEl) {
             await renderPdfTextLayer(page, textLayerEl, displayWidth, displayHeight);
         }
 
-        renderedPagesRef.current.add(pageNum);
+        renderedKeyPerPageRef.current[pageNum] = expectedRenderKey;
     }, [pdfDoc, userEmail, getTargetPageDimensions, renderPdfTextLayer]);
 
-    // Reset rendered cache when zoom or layout dimensions change
-    useEffect(() => {
-        renderedPagesRef.current.clear();
-    }, [zoomLevel, textZoomLevel, sidebarOpen, viewportSize.width, viewportSize.height, activeChapterRange, continuousScrollMode]);
-
-    // Restore scroll anchor smoothly after zoom change so page stays put vertically
-    useEffect(() => {
-        const anchor = zoomAnchorRef.current;
-        if (!anchor) return;
-
-        requestAnimationFrame(() => {
-            const scrollRoot = containerRef.current;
-            const cardEl = pageCardRefs.current[anchor.page];
-            if (scrollRoot && cardEl) {
-                isProgrammaticScrollRef.current = true;
-                const rootRect = scrollRoot.getBoundingClientRect();
-                const cardRect = cardEl.getBoundingClientRect();
-                const desiredOffsetInCard = cardRect.height * anchor.ratioInsideCard;
-                const delta = (cardRect.top + desiredOffsetInCard) - rootRect.top;
-                scrollRoot.scrollTop = Math.max(0, scrollRoot.scrollTop + delta);
-                setTimeout(() => {
-                    isProgrammaticScrollRef.current = false;
-                }, 120);
-            }
-            zoomAnchorRef.current = null;
-        });
-    }, [zoomLevel, estimatedPageHeight]);
-
-    // Render visible PDF pages smoothly
     useEffect(() => {
         if (!pdfDoc || visiblePages.length === 0) return;
         let cancelled = false;
+        const currentKey = renderKey;
 
-        const renderAllPages = async () => {
+        const runSequentialRenders = async () => {
             setRenderingPage(true);
             try {
                 for (const pNum of visiblePages) {
                     if (cancelled) break;
-                    if (renderedPagesRef.current.has(pNum)) continue;
-                    await renderSinglePdfPage(pNum);
+                    await renderSinglePdfPage(pNum, currentKey);
                 }
             } catch (err) {
                 if (err?.name !== 'RenderingCancelledException') {
@@ -892,15 +996,15 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             }
         };
 
-        renderAllPages();
-        return () => { cancelled = true; };
-    }, [pdfDoc, visiblePages, zoomLevel, textZoomLevel, sidebarOpen, viewportSize.width, viewportSize.height, renderSinglePdfPage]);
+        runSequentialRenders();
+        return () => {
+            cancelled = true;
+        };
+    }, [pdfDoc, visiblePages, renderKey, renderSinglePdfPage]);
 
-    // Smoothly select a chapter and position cleanly at its first page without vertical jitter
     const handleSelectChapter = useCallback((startPg, endPg) => {
         const scrollRoot = containerRef.current;
         isProgrammaticScrollRef.current = true;
-        zoomAnchorRef.current = null;
 
         setActiveChapterRange({ start: startPg, end: endPg });
         setPageNumber(startPg);
@@ -926,7 +1030,6 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         if (isMobileViewport) setSidebarOpen(false);
     }, [isMobileViewport]);
 
-    // Scroll to a specific PDF page card when jumping or stepping pages
     const scrollToPageCard = useCallback((targetPg) => {
         const cardEl = pageCardRefs.current[targetPg];
         const scrollRoot = containerRef.current;
@@ -942,17 +1045,16 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         }
     }, []);
 
-    // Lightweight scroll listener: updates current page indicator smoothly
     const handleContainerScroll = useCallback(() => {
-        if (!continuousScrollMode || isProgrammaticScrollRef.current) return;
+        if (!continuousScrollMode || isProgrammaticScrollRef.current || isZoomingRef.current) return;
         if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
 
         scrollRafRef.current = requestAnimationFrame(() => {
             const scrollRoot = containerRef.current;
-            if (!scrollRoot) return;
+            if (!scrollRoot || isZoomingRef.current) return;
 
             const rootRect = scrollRoot.getBoundingClientRect();
-            const focusY = rootRect.top + rootRect.height * 0.3;
+            const focusY = rootRect.top + rootRect.height * 0.35;
 
             let closestPage = null;
             let minDist = Infinity;
@@ -994,7 +1096,6 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         requestAnimationFrame(() => scrollToPageCard(nextPg));
     }, [pdfDoc, loading, numPages, pageNumber, activeChapterRange, scrollToPageCard]);
 
-    // DRM Anti-Copy, Print, DevTools & Keyboard Shortcuts
     useEffect(() => {
         const blockShortcuts = (e) => {
             if (
@@ -1008,33 +1109,33 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             }
             if ((e.ctrlKey || e.metaKey) && e.altKey && (e.key === '+' || e.key === '=')) {
                 e.preventDefault();
-                setTextZoomLevel(prev => Math.min(Number((prev + 0.15).toFixed(2)), 2.0));
+                applyTextZoomChange(textZoomLevel + 0.05);
                 return false;
             }
             if ((e.ctrlKey || e.metaKey) && e.altKey && e.key === '-') {
                 e.preventDefault();
-                setTextZoomLevel(prev => Math.max(Number((prev - 0.15).toFixed(2)), 0.85));
+                applyTextZoomChange(textZoomLevel - 0.05);
                 return false;
             }
             if ((e.ctrlKey || e.metaKey) && e.altKey && e.key === '0') {
                 e.preventDefault();
-                setTextZoomLevel(1.0);
+                applyTextZoomChange(1.0);
                 return false;
             }
             if ((e.ctrlKey || e.metaKey) && (e.key === '+' || e.key === '=')) {
                 e.preventDefault();
-                applyZoomChange(zoomLevel + 0.2);
+                applyZoomChange(zoomLevel + 0.05);
                 return false;
             }
             if ((e.ctrlKey || e.metaKey) && e.key === '-') {
                 e.preventDefault();
-                applyZoomChange(zoomLevel - 0.2);
+                applyZoomChange(zoomLevel - 0.05);
                 return false;
             }
             if ((e.ctrlKey || e.metaKey) && e.key === '0') {
                 e.preventDefault();
                 applyZoomChange(1.0);
-                setTextZoomLevel(1.0);
+                applyTextZoomChange(1.0);
                 return false;
             }
             if (e.key === 'PrintScreen') {
@@ -1080,13 +1181,13 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             const existingStyle = document.getElementById('drm-print-blocker');
             if (existingStyle) existingStyle.remove();
         };
-    }, [handlePageChange, applyZoomChange, zoomLevel]);
+    }, [handlePageChange, applyZoomChange, applyTextZoomChange, zoomLevel, textZoomLevel]);
 
-    // Load PDF Stream & Extract Chapters / Outline
     useEffect(() => {
         let isMounted = true;
         setLoading(true);
         setErrorMsg('');
+        renderedKeyPerPageRef.current = {};
 
         const loadPdfStream = async () => {
             try {
@@ -1114,7 +1215,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                         } else {
                             lastStatus = res.status;
                         }
-                    } catch (e) { }
+                    } catch (_) { }
                 }
 
                 if (!arrayBuffer || arrayBuffer.byteLength === 0) {
@@ -1150,7 +1251,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                                         const idx = await pdf.getPageIndex(dest[0]);
                                         destPage = idx + 1;
                                     }
-                                } catch (e) { }
+                                } catch (_) { }
                                 resolvedSections.push({
                                     title: item.title || `Section ${i + 1}`,
                                     page: destPage,
@@ -1173,7 +1274,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                             }
                             if (isMounted) setTocSections(generated);
                         }
-                    } catch (outlineErr) { }
+                    } catch (_) { }
 
                     setLoading(false);
                 }
@@ -1189,7 +1290,6 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         return () => { isMounted = false; };
     }, [realId]);
 
-    // Auto-Save Reading Progress
     useEffect(() => {
         if (!pdfDoc || !realId || numPages <= 0) return;
         if (book?.itemType === 'Journal' || (book?.streamUrl && book.streamUrl.includes('/journal/'))) return;
@@ -1204,18 +1304,18 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                     totalPages: numPages
                 })
             }).catch(() => { });
-        }, 500);
+        }, 1200);
 
         return () => clearTimeout(saveTimer);
     }, [pdfDoc, realId, pageNumber, numPages, book]);
 
-    const handleZoomIn = () => applyZoomChange(zoomLevel + 0.2);
-    const handleZoomOut = () => applyZoomChange(zoomLevel - 0.2);
+    const handleZoomIn = () => applyZoomChange(zoomLevel + 0.05);
+    const handleZoomOut = () => applyZoomChange(zoomLevel - 0.05);
     const handleZoomReset = () => applyZoomChange(1.0);
 
-    const handleTextZoomIn = () => setTextZoomLevel(prev => Math.min(Number((prev + 0.15).toFixed(2)), 2.0));
-    const handleTextZoomOut = () => setTextZoomLevel(prev => Math.max(Number((prev - 0.15).toFixed(2)), 0.85));
-    const handleTextZoomReset = () => setTextZoomLevel(1.0);
+    const handleTextZoomIn = () => applyTextZoomChange(textZoomLevel + 0.05);
+    const handleTextZoomOut = () => applyTextZoomChange(textZoomLevel - 0.05);
+    const handleTextZoomReset = () => applyTextZoomChange(1.0);
 
     const handleWheelScroll = (e) => {
         if (e.ctrlKey || e.metaKey) {
@@ -1246,35 +1346,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         );
     }, [tocSections, tocSearch]);
 
-    const themeConfig = {
-        light: {
-            stageClass: '',
-            paperBg: 'bg-white text-slate-800',
-            sidebarBg: 'bg-white border-slate-200 text-slate-800',
-            sidebarSub: 'text-slate-500',
-            footerBg: 'bg-white border-slate-200 text-slate-700',
-            canvasFilter: 'none'
-        },
-        sepia: {
-            stageClass: 'theme-sepia',
-            paperBg: 'bg-[#f4ebd7] text-[#3d3222]',
-            sidebarBg: 'bg-[#f5efe2] border-[#dfd3ba] text-[#4a3d2b]',
-            sidebarSub: 'text-[#8c7a5e]',
-            footerBg: 'bg-[#f2ead8] border-[#dfd3ba] text-[#4a3d2b]',
-            canvasFilter: 'sepia(0.32) contrast(0.97) brightness(0.98)'
-        },
-        dark: {
-            stageClass: 'theme-dark',
-            paperBg: 'bg-[#131d31] text-slate-200',
-            sidebarBg: 'bg-[#0f172a] border-slate-800 text-slate-200',
-            sidebarSub: 'text-slate-400',
-            footerBg: 'bg-[#0f172a] border-slate-800 text-slate-200',
-            canvasFilter: 'invert(0.89) hue-rotate(180deg) contrast(0.95)'
-        }
-    }[readerTheme];
-
     const isZoomed = Math.abs(zoomLevel - 1.0) > 0.01;
-    const isTextZoomed = Math.abs(textZoomLevel - 1.0) > 0.01;
     const watermarkStamp = `${userEmail} • B. JAIN DRM`;
 
     return (
@@ -1284,21 +1356,21 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             className="fixed inset-0 z-[100] flex flex-col select-none font-sans overflow-hidden bg-white">
 
             {/* TOP HEADER BAR */}
-            <header className="h-12 md:h-13 bg-[#6b1d52] text-white px-2 sm:px-3 md:px-4 flex items-center justify-between border-b border-black/15 shrink-0 z-30 shadow-sm gap-2">
-                <div className="flex items-center gap-2 min-w-0">
+            <header className="h-12 md:h-13 bg-gradient-to-r from-[#5a1544] via-[#6b1d52] to-[#7c2360] text-white px-2 sm:px-3 md:px-4 flex items-center justify-between border-b border-black/15 shrink-0 z-30 shadow-md gap-1.5 sm:gap-2">
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                     <button
                         type="button"
                         onClick={() => setSidebarOpen(prev => !prev)}
                         title="Toggle Chapters & Table of Contents"
-                        className="w-8 h-8 rounded-md bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition cursor-pointer shrink-0">
+                        className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition cursor-pointer shrink-0">
                         <i className="fa-solid fa-bars text-xs"></i>
                     </button>
 
-                    <span className="font-semibold text-xs sm:text-sm tracking-tight whitespace-nowrap">
+                    <span className="font-semibold text-xs sm:text-sm tracking-tight truncate max-w-[90px] sm:max-w-[160px] md:max-w-none">
                         {bookAuthor}
                     </span>
 
-                    <div className="hidden md:flex items-center bg-white text-slate-700 rounded px-2 py-1 w-44 lg:w-56 shadow-inner">
+                    <div className="hidden md:flex items-center bg-white text-slate-700 rounded-md px-2.5 py-1 w-44 lg:w-56 shadow-inner">
                         <i className="fa-solid fa-magnifying-glass text-slate-400 text-xs mr-1.5"></i>
                         <input
                             type="text"
@@ -1330,12 +1402,12 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                         <span className="text-[11px] text-white/85">/ {numPages || '—'}</span>
                         <button
                             type="submit"
-                            className="px-2 py-0.5 rounded bg-[#4e123b] hover:bg-[#3d0c2d] text-white text-[11px] font-bold cursor-pointer border border-white/20">
+                            className="px-2 py-0.5 rounded bg-[#420d31] hover:bg-[#310824] text-white text-[11px] font-bold cursor-pointer border border-white/20">
                             GO
                         </button>
                     </form>
 
-                    <div className="hidden lg:flex items-center bg-black/20 px-1.5 py-1 rounded gap-1">
+                    <div className="hidden lg:flex items-center bg-black/20 px-1.5 py-1 rounded-md gap-1">
                         <button
                             type="button"
                             onClick={() => setReaderTheme('light')}
@@ -1356,39 +1428,41 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                         />
                     </div>
 
-                    <div className="flex items-center bg-black/20 rounded px-1 py-0.5 gap-0.5 text-xs font-bold">
+                    {/* Text Zoom Controls */}
+                    <div className="flex items-center bg-black/25 rounded-md px-1 py-0.5 gap-0.5 text-xs font-bold border border-white/10">
                         <button
                             type="button"
                             onClick={handleTextZoomIn}
-                            disabled={textZoomLevel >= 2.0 || loading}
-                            title="Increase Text Size"
+                            disabled={textZoomLevel >= MAX_TEXT_ZOOM || loading}
+                            title={`Text Zoom In (Max ${Math.round(MAX_TEXT_ZOOM * 100)}%)`}
                             className="px-1.5 py-0.5 rounded hover:bg-white/15 disabled:opacity-40 cursor-pointer">
                             T+
                         </button>
                         <button
                             type="button"
                             onClick={handleTextZoomOut}
-                            disabled={textZoomLevel <= 0.85 || loading}
-                            title="Decrease Text Size"
+                            disabled={textZoomLevel <= MIN_TEXT_ZOOM || loading}
+                            title={`Text Zoom Out (Min ${Math.round(MIN_TEXT_ZOOM * 100)}%)`}
                             className="px-1.5 py-0.5 rounded hover:bg-white/15 disabled:opacity-40 cursor-pointer">
                             T-
                         </button>
                     </div>
 
-                    <div className="flex items-center bg-black/20 rounded px-1 py-0.5 gap-0.5 text-xs font-bold">
+                    {/* Page Zoom Controls */}
+                    <div className="flex items-center bg-black/25 rounded-md px-1 py-0.5 gap-0.5 text-xs font-bold border border-white/10">
                         <button
                             type="button"
                             onClick={handleZoomIn}
-                            disabled={zoomLevel >= 2.6 || loading}
-                            title="Zoom In Page"
+                            disabled={zoomLevel >= MAX_PAGE_ZOOM || loading}
+                            title={`Page Zoom In (Max ${Math.round(MAX_PAGE_ZOOM * 100)}%)`}
                             className="px-1.5 py-0.5 rounded hover:bg-white/15 disabled:opacity-40 cursor-pointer">
                             A+
                         </button>
                         <button
                             type="button"
                             onClick={handleZoomOut}
-                            disabled={zoomLevel <= 0.7 || loading}
-                            title="Zoom Out Page"
+                            disabled={zoomLevel <= MIN_PAGE_ZOOM || loading}
+                            title={`Page Zoom Out (Min ${Math.round(MIN_PAGE_ZOOM * 100)}%)`}
                             className="px-1.5 py-0.5 rounded hover:bg-white/15 disabled:opacity-40 cursor-pointer">
                             A-
                         </button>
@@ -1398,7 +1472,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                         type="button"
                         onClick={() => setContinuousScrollMode(prev => !prev)}
                         title={continuousScrollMode ? 'Continuous PDF Scroll Active' : 'Single Page View'}
-                        className={`hidden md:flex items-center px-2 py-1 rounded text-xs font-bold border transition cursor-pointer ${continuousScrollMode
+                        className={`hidden md:flex items-center px-2 py-1 rounded-md text-xs font-bold border transition cursor-pointer ${continuousScrollMode
                             ? 'bg-amber-400 text-slate-950 border-amber-300'
                             : 'bg-white/10 hover:bg-white/20 text-white border-white/15'
                             }`}>
@@ -1409,7 +1483,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                         type="button"
                         onClick={toggleBookmark}
                         title={isCurrentPageBookmarked ? 'Remove Bookmark' : 'Bookmark Current Page'}
-                        className={`w-8 h-8 rounded flex items-center justify-center transition cursor-pointer ${isCurrentPageBookmarked ? 'bg-amber-400 text-slate-950' : 'bg-white/10 hover:bg-white/20 text-white'}`}>
+                        className={`w-8 h-8 rounded-lg flex items-center justify-center transition cursor-pointer ${isCurrentPageBookmarked ? 'bg-amber-400 text-slate-950' : 'bg-white/10 hover:bg-white/20 text-white'}`}>
                         <i className={`fa-${isCurrentPageBookmarked ? 'solid' : 'regular'} fa-bookmark text-xs`}></i>
                     </button>
 
@@ -1417,7 +1491,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                         type="button"
                         onClick={toggleFullscreenMode}
                         title={isBrowserFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-                        className="w-8 h-8 rounded bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition cursor-pointer">
+                        className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition cursor-pointer">
                         <i className={`fa-solid ${isBrowserFullscreen ? 'fa-compress' : 'fa-expand'} text-xs`}></i>
                     </button>
 
@@ -1425,13 +1499,13 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                         type="button"
                         onClick={onClose}
                         title="Close Reader"
-                        className="w-8 h-8 rounded bg-white/10 hover:bg-red-600 flex items-center justify-center text-white transition cursor-pointer">
+                        className="w-8 h-8 rounded-lg bg-white/10 hover:bg-red-600 flex items-center justify-center text-white transition cursor-pointer">
                         <i className="fa-solid fa-xmark text-sm"></i>
                     </button>
                 </div>
             </header>
 
-            {/* MAIN BODY: LEFT CHAPTER SIDEBAR + SMOOTH CONTINUOUS PDF SCROLL STAGE */}
+            {/* MAIN BODY */}
             <div className="flex-1 flex overflow-hidden relative">
                 {sidebarOpen && (
                     <aside className={`w-64 sm:w-72 border-r shrink-0 flex flex-col justify-between z-20 ${themeConfig.sidebarBg}`}>
@@ -1440,10 +1514,10 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                                 <img
                                     src={bookCoverUrl}
                                     alt={bookTitle}
-                                    className="w-12 h-16 object-cover rounded border border-slate-200 shadow-sm shrink-0"
+                                    className="w-12 h-16 object-cover rounded-md border border-slate-200 shadow-sm shrink-0"
                                 />
                             ) : (
-                                <div className="w-12 h-16 rounded bg-[#6b1d52] text-white flex flex-col items-center justify-center p-1 text-center shrink-0 shadow-sm">
+                                <div className="w-12 h-16 rounded-md bg-[#6b1d52] text-white flex flex-col items-center justify-center p-1 text-center shrink-0 shadow-sm">
                                     <span className="text-[8px] uppercase tracking-wider opacity-80">DRM</span>
                                     <span className="text-[10px] font-extrabold leading-tight mt-0.5">BOOK</span>
                                 </div>
@@ -1542,7 +1616,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                     onTouchStart={handleTouchStart}
                     onTouchMove={handleTouchMove}
                     onTouchEnd={handleTouchEnd}
-                    className={`flex-1 overflow-auto relative drm-reader-canvas-stage ${themeConfig.stageClass}`}>
+                    className={`flex-1 overflow-y-auto overflow-x-hidden relative drm-reader-canvas-stage ${themeConfig.stageClass}`}>
                     <div ref={continuousContainerRef} className="drm-pdf-scroll-stack">
                         {loading ? (
                             <div className="m-auto bg-white px-6 py-5 rounded-xl flex flex-col items-center gap-3 text-slate-800 border border-slate-200 shadow-sm">
@@ -1554,26 +1628,38 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                                 ⚠️ {errorMsg}
                             </div>
                         ) : (
-                            <div className={`flex flex-col items-stretch gap-3 w-full ${isBlurred ? 'blur-xl opacity-30' : ''}`}>
+                            <div className={`w-full flex flex-col items-center gap-3.5 ${isBlurred ? 'blur-xl opacity-30' : ''}`}>
                                 {visiblePages.map((pgNum) => (
                                     <div
                                         key={pgNum}
                                         ref={(el) => { pageCardRefs.current[pgNum] = el; }}
-                                        className={`drm-pdf-page-sheet px-3 py-2.5 sm:px-4 sm:py-3 transition-colors ${themeConfig.paperBg}`}>
+                                        className={`drm-pdf-page-sheet px-3 py-2.5 sm:px-4 sm:py-3 ${themeConfig.paperBg}`}>
 
-                                        <div className="w-full flex items-center justify-between text-[10px] tracking-wider uppercase font-semibold opacity-65 pb-1 mb-2 border-b border-current/15">
-                                            <span>{bookTitle}</span>
-                                            <span>PAGE {pgNum}</span>
+                                        <div className="w-full flex items-center justify-between text-[10px] tracking-wider uppercase font-semibold opacity-65 pb-1.5 mb-2 border-b border-current/15">
+                                            <span className="truncate pr-2">{bookTitle}</span>
+                                            <div className="flex items-center gap-2 shrink-0">
+                                                {isTextZoomed && (
+                                                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold">
+                                                        TXT {Math.round(textZoomLevel * 100)}%
+                                                    </span>
+                                                )}
+                                                {isZoomed && (
+                                                    <span className="px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-700 dark:text-purple-300 font-bold">
+                                                        PAGE {Math.round(zoomLevel * 100)}%
+                                                    </span>
+                                                )}
+                                                <span>PAGE {pgNum}</span>
+                                            </div>
                                         </div>
 
                                         <div
                                             style={{ minHeight: `${estimatedPageHeight}px` }}
-                                            className="w-full flex justify-center items-start">
-                                            <div className="relative inline-block overflow-hidden">
+                                            className="w-full flex justify-center items-start overflow-hidden">
+                                            <div className="relative inline-block max-w-full drm-page-frame-wrap">
                                                 <canvas
                                                     ref={(el) => { pageCanvasRefs.current[pgNum] = el; }}
                                                     style={{ filter: themeConfig.canvasFilter }}
-                                                    className="block select-none pointer-events-none"
+                                                    className="drm-page-canvas-el select-none pointer-events-none"
                                                 />
                                                 <div
                                                     ref={(el) => { pageTextLayerRefs.current[pgNum] = el; }}
@@ -1618,7 +1704,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                             type="button"
                             onClick={handleZoomReset}
                             className="text-[10px] bg-black/10 hover:bg-black/15 px-2 py-0.5 rounded font-bold cursor-pointer">
-                            Zoom {Math.round(zoomLevel * 100)}% (Reset)
+                            Page {Math.round(zoomLevel * 100)}% (Reset)
                         </button>
                     )}
                     {isTextZoomed && (
