@@ -2454,6 +2454,17 @@ function App() {
 
     const checkBookOwnership = async (targetBookId) => {
         if (!targetBookId) return false;
+        try {
+            const emailKey = String(user?.email || user?.id || 'guest').toLowerCase();
+            const cachedRaw = localStorage.getItem(`bjain_reader_profile_cache_${emailKey}`);
+            if (cachedRaw) {
+                const cachedObj = JSON.parse(cachedRaw);
+                const freeList = Array.isArray(cachedObj?.freeBooks) ? cachedObj.freeBooks : [];
+                if (freeList.some(fb => String(fb?.id || fb?.bookId || fb?.itemNo || '').toLowerCase().trim() === cleanTarget)) {
+                    return true;
+                }
+            }
+        } catch (_) { }
         const cleanTarget = String(targetBookId).toLowerCase().trim();
 
         try {
@@ -2971,6 +2982,10 @@ function App() {
         };
 
         if (isAdmin) {
+            await openBookWithSavedProgress();
+            return;
+        }
+        if (bookObj?.isUnlocked === true || bookObj?.hasAccess === true) {
             await openBookWithSavedProgress();
             return;
         }

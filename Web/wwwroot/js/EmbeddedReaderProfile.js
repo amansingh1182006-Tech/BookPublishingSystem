@@ -888,6 +888,7 @@
         const isBookUnlocked = (bk) => {
             if (!bk) return false;
             if (isAdminUser) return true;
+            if (bk?.isUnlocked === true || bk?.hasAccess === true) return true;
 
             const candidateIds = [bk.id, bk.Id, bk.bookId, bk.BookId, bk.itemNo, bk.ItemNo]
                 .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
@@ -1109,11 +1110,13 @@
 
         const handleReadBook = async (bk) => {
             const id = getBookId(bk);
-            if (!id) return;
+            if (!id && !bk?.streamUrl) return;
 
-            setCheckingBookId(id);
+            setCheckingBookId(id || 'book');
             try {
-                const allowed = await verifyItemAccess(bk);
+                const alreadyUnlocked = isBookUnlocked(bk);
+                const allowed = alreadyUnlocked ? true : await verifyItemAccess(bk);
+
                 if (!allowed) {
                     if (user?.isLoggedIn) {
                         openLockedBookDetailsPage(bk);
@@ -1122,12 +1125,14 @@
                 }
 
                 recordBookProgress(bk);
-                const resumePage = readingProgressMap[id]?.currentPage || bk.initialPage || 1;
+                const resumePage = readingProgressMap[String(id || '').toLowerCase()]?.currentPage || bk.initialPage || 1;
                 if (typeof onOpenBook === 'function') {
                     onOpenBook({
                         ...bk,
                         id,
                         bookId: id,
+                        isUnlocked: true,
+                        hasAccess: true,
                         title: getBookTitle(bk),
                         itemName: getBookTitle(bk),
                         authorName: getBookAuthor(bk),
@@ -1963,7 +1968,11 @@
                             }}
                             triggerToast={triggerToast}
                             handleReadAccess={async (bkToRead) => {
-                                await handleReadBook(bkToRead || selectedBookDetail);
+                                const targetBook = bkToRead || selectedBookDetail;
+                                await handleReadBook({
+                                    ...targetBook,
+                                    isUnlocked: isBookUnlocked(targetBook) || targetBook?.isUnlocked || targetBook?.hasAccess
+                                });
                             }}
                             handleOpenSingleBookCheckoutWithSuggestion={async (bkToBuy) => {
                                 await handleBuyBookAction(bkToBuy || selectedBookDetail);

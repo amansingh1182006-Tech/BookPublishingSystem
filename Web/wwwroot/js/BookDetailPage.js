@@ -209,9 +209,44 @@
         handleOpenSingleBookCheckoutWithSuggestion && handleOpenSingleBookCheckoutWithSuggestion(mergedBook);
     };
 
-    const handleReadClick = () => {
-        handleReadAccess && handleReadAccess(mergedBook);
-    };
+    
+    
+const handleReadClick = async () => {
+    const targetBook = typeof mergedBook !== "undefined" ? mergedBook : (typeof book !== "undefined" ? book : null);
+    const bookIsUnlocked =
+        Boolean(
+            targetBook?.isUnlocked ||
+            targetBook?.hasAccess ||
+            (typeof isUnlocked !== "undefined" && isUnlocked)
+        ) || Number(targetBook?.price ?? targetBook?.Price ?? 0) <= 0;
+
+    const bookPayload = targetBook
+        ? {
+            ...targetBook,
+            isUnlocked: bookIsUnlocked ? true : Boolean(targetBook?.isUnlocked),
+            hasAccess: bookIsUnlocked ? true : Boolean(targetBook?.hasAccess),
+        }
+        : null;
+
+    if (bookIsUnlocked) {
+        if (typeof handleReadAccess === "function") {
+            await handleReadAccess(bookPayload);
+        } else if (typeof onReadBook === "function") {
+            await onReadBook(bookPayload);
+        } else if (typeof onOpenBook === "function") {
+            await onOpenBook(bookPayload);
+        }
+        return;
+    }
+
+    if (typeof handleReadAccess === "function") {
+        await handleReadAccess(bookPayload);
+    } else if (typeof onReadBook === "function") {
+        await onReadBook(bookPayload);
+    } else if (typeof onOpenBook === "function") {
+        await onOpenBook(bookPayload);
+    }
+};
 
     return (
         <section id="book-detail-page" className="bg-[#F7F8FA] m-0 p-0 pb-4 border-b border-slate-200">
