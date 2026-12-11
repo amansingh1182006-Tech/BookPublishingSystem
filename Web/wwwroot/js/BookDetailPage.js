@@ -22,39 +22,155 @@
     const [isFavourite, setIsFavourite] = React.useState(false);
     const [newsletterEmail, setNewsletterEmail] = React.useState('');
     const [relatedOffset, setRelatedOffset] = React.useState(0);
+    const [extraMeta, setExtraMeta] = React.useState(null);
 
     React.useEffect(() => {
         setActiveTab('details');
         setSelectedSection('');
         setRelatedOffset(0);
+        setExtraMeta(null);
+    }, [book]);
+
+    const extractYearFromValue = (val) => {
+        if (val === undefined || val === null) return '';
+        const str = String(val).trim();
+        if (!str || str.toUpperCase() === 'N/A' || str === '0') return '';
+
+        // Direct 4-digit year match (e.g., 2024 or 1998)
+        const yearMatch = str.match(/\b(19\d{2}|20\d{2})\b/);
+        if (yearMatch) return yearMatch[1];
+
+        const parsed = new Date(str);
+        if (!Number.isNaN(parsed.getTime())) {
+            const yr = parsed.getFullYear();
+            if (yr >= 1900 && yr <= 2100) return String(yr);
+        }
+        return '';
+    };
+
+    const getCleanString = (val) => {
+        if (val === undefined || val === null) return '';
+        const s = String(val).trim();
+        if (!s || s.toUpperCase() === 'N/A' || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined') {
+            return '';
+        }
+        return s;
+    };
+
+    React.useEffect(() => {
+        if (!book || typeof book !== 'object') return;
+        const targetId = getCleanString(book.id || book.Id || book.bookId || book.raw?.id || book.raw?.Id);
+        if (!targetId) return;
+
+        let cancelled = false;
+        const fetchBookMetaFallback = async () => {
+            const endpoints = [
+                `/api/single-book/book-preview/${encodeURIComponent(targetId)}`,
+                `/api/author/book/${encodeURIComponent(targetId)}`
+            ];
+
+            for (const url of endpoints) {
+                try {
+                    const res = await fetch(url);
+                    if (res.ok) {
+                        const data = typeof window.safeJsonParse === 'function'
+                            ? await window.safeJsonParse(res)
+                            : await res.json();
+                        const nested = (data && typeof data.book === 'object') ? data.book : data;
+                        if (!cancelled && nested && typeof nested === 'object') {
+                            setExtraMeta(nested);
+                            break;
+                        }
+                    }
+                } catch (_) { }
+            }
+        };
+
+        fetchBookMetaFallback();
+        return () => { cancelled = true; };
     }, [book]);
 
     if (!book) return null;
 
-    const bookId = book.id || book.Id;
-    const coverSrc = book.image || book.Image || '/images/default-cover.png';
-    const title = book.itemName || book.ItemName || book.name || 'Untitled Edition';
-    const author = typeof getBookAuthorName === 'function'
-        ? getBookAuthorName(book)
-        : (book.authorName || book.AuthorName || 'Author');
-    const category = typeof getBookCategoryName === 'function'
-        ? getBookCategoryName(book)
-        : (book.categoryName || book.CategoryName || 'Homeopathy');
-    const price = book.price !== undefined ? book.price : (book.Price ?? 0);
-    const isbn = book.isbn || book.ISBN || book.isbnNo || 'N/A';
-    const edition = book.edition || book.Edition || 'Standard Edition';
-    const pubYear = book.publishingYear || book.PublishingYear || book.year || 'N/A';
-    const pages = book.noOfPages || book.NoOfPages || book.pages || 'N/A';
-    const bookType = book.itemType || book.ItemType || 'Book';
-    const affiliation = book.authorAffiliation || book.AuthorAffiliation || book.publisherName || 'B. Jain Publishers';
-    const description = book.description || book.Description || book.shortDescription || `${title} by ${author} — available in ${category}.`;
+    const mergedBook = {
+        ...(book.raw && typeof book.raw === 'object' ? book.raw : {}),
+        ...book,
+        ...(extraMeta && typeof extraMeta === 'object' ? extraMeta : {})
+    };
 
-    const sectionsList = Array.isArray(book.sections) && book.sections.length > 0
-        ? book.sections
+    const bookId = getCleanString(mergedBook.id || mergedBook.Id || mergedBook.bookId);
+    const coverSrc = getCleanString(mergedBook.image || mergedBook.Image || mergedBook.coverImage || mergedBook.coverUrl) || '/images/default-cover.png';
+    const title = getCleanString(mergedBook.itemName || mergedBook.ItemName || mergedBook.name || mergedBook.title) || 'Untitled Edition';
+    const author = typeof getBookAuthorName === 'function'
+        ? getBookAuthorName(mergedBook)
+        : (getCleanString(mergedBook.authorName || mergedBook.AuthorName || mergedBook.author) || 'Author');
+    const category = typeof getBookCategoryName === 'function'
+        ? getBookCategoryName(mergedBook)
+        : (getCleanString(mergedBook.categoryName || mergedBook.CategoryName) || 'Homeopathy');
+    const price = mergedBook.price !== undefined && mergedBook.price !== null ? mergedBook.price : (mergedBook.Price ?? 0);
+
+    const isbnCandidates = [
+        mergedBook.isbn,
+        mergedBook.ISBN,
+        mergedBook.Isbn,
+        mergedBook.isbnNo,
+        mergedBook.IsbnNo,
+        mergedBook.isbnNumber,
+        mergedBook.IsbnNumber,
+        mergedBook.isbn13,
+        mergedBook.ISBN13,
+        mergedBook.isbn10,
+        mergedBook.ISBN10,
+        mergedBook.bookIsbn,
+        mergedBook.BookIsbn
+    ];
+    const isbn = isbnCandidates.map(getCleanString).find(Boolean) || 'N/A';
+
+    const edition = getCleanString(mergedBook.edition || mergedBook.Edition) || 'Standard Edition';
+
+    const yearCandidates = [
+        mergedBook.publishingYear,
+        mergedBook.PublishingYear,
+        mergedBook.publicationYear,
+        mergedBook.PublicationYear,
+        mergedBook.yearOfPublication,
+        mergedBook.YearOfPublication,
+        mergedBook.publishedYear,
+        mergedBook.PublishedYear,
+        mergedBook.year,
+        mergedBook.Year,
+        mergedBook.publishedDate,
+        mergedBook.PublishedDate,
+        mergedBook.publicationDate,
+        mergedBook.PublicationDate,
+        mergedBook.createdAt,
+        mergedBook.CreatedAt
+    ];
+    const pubYear = yearCandidates.map(extractYearFromValue).find(Boolean) || 'N/A';
+
+    const pages = getCleanString(mergedBook.noOfPages || mergedBook.NoOfPages || mergedBook.pages || mergedBook.Pages) || 'N/A';
+    const bookType = getCleanString(mergedBook.itemType || mergedBook.ItemType) || 'Book';
+    const affiliation = getCleanString(
+        mergedBook.authorAffiliation ||
+        mergedBook.AuthorAffiliation ||
+        mergedBook.publisherName ||
+        mergedBook.PublisherName ||
+        mergedBook.vendorName ||
+        mergedBook.VendorName
+    ) || 'B. Jain Publishers';
+    const description = getCleanString(
+        mergedBook.description ||
+        mergedBook.Description ||
+        mergedBook.shortDescription ||
+        mergedBook.ShortDescription
+    ) || `${title} by ${author} — available in ${category}.`;
+
+    const sectionsList = Array.isArray(mergedBook.sections) && mergedBook.sections.length > 0
+        ? mergedBook.sections
         : ['Section 1: Overview & Introduction', 'Section 2: Core Reference & Case Notes', 'Section 3: Index & Appendix'];
 
-    const chaptersList = Array.isArray(book.chapters) && book.chapters.length > 0
-        ? book.chapters
+    const chaptersList = Array.isArray(mergedBook.chapters) && mergedBook.chapters.length > 0
+        ? mergedBook.chapters
         : sectionsList.map((sec, idx) => ({
             id: idx + 1,
             title: typeof sec === 'string' ? sec : (sec.title || `Chapter ${idx + 1}`),
@@ -79,22 +195,22 @@
 
     const handleBuyClick = async () => {
         if (!user?.isLoggedIn) {
-            setPendingBookForPlan && setPendingBookForPlan(book);
+            setPendingBookForPlan && setPendingBookForPlan(mergedBook);
             openAuthModal && openAuthModal('login');
             return;
         }
         const hasPlanHistory = hasEverPurchasedPlan || (typeof checkUserPlanHistory === 'function' ? await checkUserPlanHistory() : false);
         if (!hasPlanHistory) {
-            setPendingBookForPlan && setPendingBookForPlan(book);
+            setPendingBookForPlan && setPendingBookForPlan(mergedBook);
             changeNavState && changeNavState({ activeTab: 'user-plans' });
             triggerToast && triggerToast("Please choose a Subscription Plan first!");
             return;
         }
-        handleOpenSingleBookCheckoutWithSuggestion && handleOpenSingleBookCheckoutWithSuggestion(book);
+        handleOpenSingleBookCheckoutWithSuggestion && handleOpenSingleBookCheckoutWithSuggestion(mergedBook);
     };
 
     const handleReadClick = () => {
-        handleReadAccess && handleReadAccess(book);
+        handleReadAccess && handleReadAccess(mergedBook);
     };
 
     return (

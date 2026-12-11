@@ -4193,6 +4193,7 @@ function App() {
                         const q = adminSearchTerm.toLowerCase();
                         return String(item.id || '').toLowerCase().includes(q) ||
                             String(item.name || '').toLowerCase().includes(q) ||
+                            String(item.raw?.isbn || item.raw?.ISBN || item.raw?.Isbn || '').toLowerCase().includes(q) ||
                             String(item.desc || '').toLowerCase().includes(q) ||
                             String(item.raw?.vendorName || item.raw?.VendorName || '').toLowerCase().includes(q) ||
                             String(item.emailId || '').toLowerCase().includes(q);
@@ -4631,7 +4632,8 @@ function App() {
                                                             <input type="checkbox" checked={isAllSelected} onChange={(e) => handleSelectAllMasterRows(e, paginatedData)} className="w-4 h-4 cursor-pointer accent-[#00A884]" />
                                                         </th>
                                                         <th className="p-3 whitespace-nowrap">Code / ID</th>
-                                                        <th className="p-3 whitespace-nowrap">Name</th>
+                                                                                                                            <th className="p-3 whitespace-nowrap">Name</th>
+                                                                                                                            <th className="p-3 whitespace-nowrap">ISBN</th>
                                                         {selectedMaster === 'messages' ? (
                                                             <>
                                                                 <th className="p-3">Email Address</th>
@@ -4683,6 +4685,11 @@ function App() {
                                                                 </td>
                                                                 <td className="p-3 font-mono font-bold text-indigo-600 max-w-[130px] truncate" title={item.id}>{item.id}</td>
                                                                 <td className="p-3 font-bold text-slate-900 max-w-[200px] truncate" title={item.name}>{item.name}</td>
+                                                                {selectedMaster === 'items' && item.raw && (
+                                                                    <td className="p-3 font-mono font-bold text-slate-700 whitespace-nowrap">
+                                                                        {item.raw.isbn || item.raw.ISBN || item.raw.Isbn || '—'}
+                                                                    </td>
+                                                                )}
                                                                 {selectedMaster === 'messages' && item.raw ? (
                                                                     <>
                                                                         <td className="p-3 font-semibold text-blue-700 whitespace-nowrap">{item.raw.emailAddress}</td>
@@ -4811,7 +4818,13 @@ function App() {
                                     changeNavState({ activeTab: 'user-plans' });
                                 }
                             }}
-                            onGoHome={() => changeNavState({ activeTab: 'home' })}
+                            onGoHome={() => {
+                                setSelectedCategoryFilter('All');
+                                setSearchQuery('');
+                                setActiveTab('store');
+                                changeNavState({ activeTab: 'store' });
+                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
                             onLogout={handleLogout}
                         />
                     ) : <div className="p-6 text-center font-bold">Loading Reader Profile...</div>

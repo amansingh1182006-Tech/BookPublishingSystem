@@ -736,6 +736,68 @@
 
             return rows;
         }, [allPlans, purchasedPlansList, freeBooks, myShelfBooks, resolveBooksFromPlanRaw]);
+        React.useEffect(() => {
+            const freeRow = (planRowsWithBooks || []).find((r) => r && r.kind === 'free');
+            const sourceBooks = Array.isArray(freeRow?.books) && freeRow.books.length > 0
+                ? freeRow.books
+                : (Array.isArray(freeBooks) ? freeBooks : []);
+
+            if (!sourceBooks || sourceBooks.length === 0) return;
+
+            setMyShelfBooks((prev) => {
+                const prevList = Array.isArray(prev) ? prev : [];
+                const existingKeys = new Set();
+
+                prevList.forEach((item) => {
+                    const k = String(item?.id || item?.Id || item?.bookId || item?.BookId || '').trim().toLowerCase();
+                    const tk = String(item?.itemName || item?.ItemName || item?.title || item?.Title || item?.name || '')
+                        .trim()
+                        .toLowerCase()
+                        .replace(/\s+/g, ' ');
+                    if (k) existingKeys.add(`id:${k}`);
+                    if (tk) existingKeys.add(`title:${tk}`);
+                });
+
+                const additions = [];
+                sourceBooks.forEach((bk, idx) => {
+                    if (!bk) return;
+                    const isObj = typeof bk === 'object';
+                    const raw = isObj ? (bk.raw || bk) : null;
+                    const idVal = isObj
+                        ? String(raw?.id || raw?.Id || raw?.bookId || raw?.BookId || raw?.itemNo || raw?.ItemNo || bk.id || '').trim()
+                        : String(bk).trim();
+                    const titleVal = isObj
+                        ? (raw?.itemName || raw?.ItemName || raw?.title || raw?.Title || raw?.name || bk.itemName || bk.title || `Free Book ${idx + 1}`)
+                        : String(bk);
+
+                    const k = idVal.toLowerCase();
+                    const tk = String(titleVal).trim().toLowerCase().replace(/\s+/g, ' ');
+
+                    if ((k && existingKeys.has(`id:${k}`)) || (tk && existingKeys.has(`title:${tk}`))) {
+                        return;
+                    }
+
+                    if (k) existingKeys.add(`id:${k}`);
+                    if (tk) existingKeys.add(`title:${tk}`);
+
+                    additions.push({
+                        ...(isObj ? bk : {}),
+                        id: idVal || `free-book-${idx + 1}`,
+                        bookId: idVal || `free-book-${idx + 1}`,
+                        itemName: titleVal,
+                        title: titleVal,
+                        authorName: raw?.authorName || raw?.AuthorName || raw?.author || bk?.authorName || 'B. Jain Publishers',
+                        image: raw?.image || raw?.Image || raw?.coverImage || raw?.coverImagePath || bk?.image || '/images/default-cover.png',
+                        price: Number(raw?.price ?? raw?.Price ?? bk?.price ?? 0) || 0,
+                        sourcePlan: freeRow?.planName || 'Free Starter Plan',
+                        isUnlocked: true,
+                        hasAccess: true
+                    });
+                });
+
+                return additions.length > 0 ? [...additions, ...prevList] : prevList;
+            });
+        }, [planRowsWithBooks, freeBooks]);
 
         const selectedPlanRow = React.useMemo(() => {
             if (!selectedPlanFilterKey) return null;
@@ -746,7 +808,14 @@
             if (selectedPlanRow && Array.isArray(selectedPlanRow.books) && selectedPlanRow.books.length > 0) {
                 return selectedPlanRow.books;
             }
-            return myShelfBooks;
+            if (Array.isArray(myShelfBooks) && myShelfBooks.length > 0) {
+                return myShelfBooks;
+            }
+            const freeRow = (planRowsWithBooks || []).find((r) => r && r.kind === 'free');
+            if (Array.isArray(freeRow?.books) && freeRow.books.length > 0) {
+                return freeRow.books;
+            }
+            return Array.isArray(freeBooks) ? freeBooks : [];
         }, [selectedPlanRow, myShelfBooks]);
 
         const unlockedBookIdSet = React.useMemo(() => {
@@ -1138,6 +1207,43 @@
                         setAllPlans(plansData);
                     }
                 }
+                const matchedFreePlan = plansData.find((p) => {
+                    const nm = String(p?.planName || p?.PlanName || '').toLowerCase();
+                    const pr = Number(p?.priceIncludingTax ?? p?.PriceIncludingTax ?? p?.price ?? 0);
+                    return nm.includes('free') || pr <= 0;
+                });
+
+                if (matchedFreePlan) {
+                    const resolvedFree = resolveBooksFromPlanRaw(matchedFreePlan);
+                    if (resolvedFree.length > 0) {
+                        setFreeBooks((prevFree) => (prevFree && prevFree.length > 0 ? prevFree : resolvedFree));
+                        setMyShelfBooks((prevShelf) => {
+                            const existing = new Set();
+                            prevShelf.forEach((item) => {
+                                const k = getBookId(item).toLowerCase();
+                                const tk = normalizeTitleKey(getBookTitle(item));
+                                if (k) existing.add(k);
+                                if (tk) existing.add(`t:${tk}`);
+                            });
+
+                            const additions = [];
+                            resolvedFree.forEach((bk) => {
+                                const k = getBookId(bk).toLowerCase();
+                                const tk = normalizeTitleKey(getBookTitle(bk));
+                                if ((!k || !existing.has(k)) && (!tk || !existing.has(`t:${tk}`))) {
+                                    if (k) existing.add(k);
+                                    if (tk) existing.add(`t:${tk}`);
+                                    additions.push({
+                                        ...bk,
+                                        sourcePlan: matchedFreePlan.planName || matchedFreePlan.PlanName || 'Free Starter Plan'
+                                    });
+                                }
+                            });
+
+                            return additions.length > 0 ? [...additions, ...prevShelf] : prevShelf;
+                        });
+                    }
+                }
             } catch (err) {
                 console.error('Store catalog & journals fetch error:', err);
             }
@@ -1372,6 +1478,33 @@
                         if (Array.isArray(data.freeBooks)) {
                             setFreeBooks(data.freeBooks);
                         }
+                        if (Array.isArray(data.freeBooks) && data.freeBooks.length > 0) {
+                            setMyShelfBooks((prev) => {
+                                const existing = new Set();
+                                prev.forEach((item) => {
+                                    const k = getBookId(item).toLowerCase();
+                                    const tk = normalizeTitleKey(getBookTitle(item));
+                                    if (k) existing.add(k);
+                                    if (tk) existing.add(`t:${tk}`);
+                                });
+
+                                const additions = [];
+                                data.freeBooks.forEach((bk) => {
+                                    const k = getBookId(bk).toLowerCase();
+                                    const tk = normalizeTitleKey(getBookTitle(bk));
+                                    if ((!k || !existing.has(k)) && (!tk || !existing.has(`t:${tk}`))) {
+                                        if (k) existing.add(k);
+                                        if (tk) existing.add(`t:${tk}`);
+                                        additions.push({
+                                            ...bk,
+                                            sourcePlan: data.planName || 'Free Starter Plan'
+                                        });
+                                    }
+                                });
+
+                                return additions.length > 0 ? [...additions, ...prev] : prev;
+                            });
+                        }
 
                         const hasServerProfile = Boolean(data.hasProfile || data.requiresProfileForm === false);
                         if (hasServerProfile) {
@@ -1409,6 +1542,52 @@
                 isMountedRef.current = false;
             };
         }, [activeSection, loadMembershipAndPlan, loadStoreCatalogAndJournals]);
+        React.useEffect(() => {
+            if (!Array.isArray(allPlans) || allPlans.length === 0) return;
+
+            const freePlan = allPlans.find((p) => {
+                const nm = String(p?.planName || p?.PlanName || '').toLowerCase();
+                const pr = Number(p?.priceIncludingTax ?? p?.PriceIncludingTax ?? p?.price ?? 0);
+                return nm.includes('free') || pr <= 0;
+            });
+
+            const activeIsFree =
+                !activePlanInfo?.hasActivePlan ||
+                String(activePlanInfo?.planName || '').toLowerCase().includes('free') ||
+                Number(activePlanInfo?.priceIncludingTax ?? activePlanInfo?.price ?? 0) <= 0;
+
+            if (!activeIsFree || !freePlan) return;
+
+            const planBooks = resolveBooksFromPlanRaw(freePlan);
+            const sourceBooks = planBooks.length > 0 ? planBooks : (Array.isArray(freeBooks) ? freeBooks : []);
+            if (sourceBooks.length === 0) return;
+
+            setMyShelfBooks((prev) => {
+                const existing = new Set();
+                prev.forEach((item) => {
+                    const k = getBookId(item).toLowerCase();
+                    const tk = normalizeTitleKey(getBookTitle(item));
+                    if (k) existing.add(k);
+                    if (tk) existing.add(`t:${tk}`);
+                });
+
+                const additions = [];
+                sourceBooks.forEach((bk) => {
+                    const k = getBookId(bk).toLowerCase();
+                    const tk = normalizeTitleKey(getBookTitle(bk));
+                    if ((!k || !existing.has(k)) && (!tk || !existing.has(`t:${tk}`))) {
+                        if (k) existing.add(k);
+                        if (tk) existing.add(`t:${tk}`);
+                        additions.push({
+                            ...bk,
+                            sourcePlan: freePlan.planName || freePlan.PlanName || 'Free Starter Plan'
+                        });
+                    }
+                });
+
+                return additions.length > 0 ? [...additions, ...prev] : prev;
+            });
+        }, [allPlans, activePlanInfo, freeBooks, resolveBooksFromPlanRaw]);
 
         const toggleInterest = (item) => {
             setProfileForm((prev) => {
@@ -1498,17 +1677,48 @@
             setActiveSection('overview');
             if (typeof onOnboardingDone === 'function') onOnboardingDone();
         };
-
         const handleGoHomeAction = () => {
             setIsEditingProfile(false);
             setMobileNavOpen(false);
-            if (typeof onGoHome === 'function') {
-                onGoHome();
-            } else {
-                window.location.hash = '#store';
-            }
-        };
+            setSelectedBookDetail(null);
+            setSelectedPlanFilterKey(null);
+            setSelectedCategoryFilter('ALL');
+            setShowSubMgmt(false);
+            setCheckoutPlan(null);
 
+            try {
+                if (typeof window.__BJAIN_GO_HOME__ === 'function') {
+                    window.__BJAIN_GO_HOME__();
+                }
+            } catch (_) { }
+
+            try {
+                if (typeof onGoHome === 'function') {
+                    onGoHome();
+                }
+            } catch (_) { }
+
+            try {
+                if (typeof window.changeNavState === 'function') {
+                    window.changeNavState({ activeTab: 'store', view: 'store', profileOpen: false });
+                }
+            } catch (_) { }
+
+            try {
+                if (typeof window.setActiveTab === 'function') {
+                    window.setActiveTab('store');
+                }
+            } catch (_) { }
+
+            try {
+                window.dispatchEvent(new CustomEvent('bjain:go-home', {
+                    detail: { target: 'store', closeProfile: true }
+                }));
+            } catch (_) { }
+
+            setActiveSection('overview');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        };
         const handleLogoutAction = () => {
             setIsEditingProfile(false);
             setMobileNavOpen(false);
@@ -2847,7 +3057,11 @@
                                     </button>
                                     <button
                                         type="button"
-                                        onClick={handleGoHomeAction}
+                                        onClick={(e) => {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            handleGoHomeAction();
+                                        }}
                                         className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-700 hover:bg-white/80 flex items-center gap-2 cursor-pointer leading-tight"
                                     >
                                         <span>⌂</span>
