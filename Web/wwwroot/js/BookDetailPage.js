@@ -193,6 +193,44 @@
 
     const visibleRelated = relatedPool.slice(relatedOffset, relatedOffset + 4);
 
+    const isCurrentBookUnlocked = Boolean(
+        mergedBook?.isUnlocked ||
+        mergedBook?.hasAccess ||
+        (typeof isUnlocked !== 'undefined' && isUnlocked)
+    );
+
+    const openSubscriptionPlansView = (bkItem) => {
+        if (!bkItem) return;
+        setPendingBookForPlan && setPendingBookForPlan(bkItem);
+
+        if (typeof window.openSubscriptionPlansFullScreen === 'function') {
+            window.openSubscriptionPlansFullScreen(bkItem);
+            return;
+        }
+
+        if (typeof changeNavState === 'function') {
+            changeNavState({
+                activeTab: 'subscription',
+                section: 'subscription',
+                pendingBook: bkItem
+            });
+        }
+
+        window.dispatchEvent(
+            new CustomEvent('bjain:open-subscription-plans', {
+                detail: {
+                    section: 'subscription',
+                    fullScreen: true,
+                    fromLockedBookAction: true,
+                    userInitiated: true,
+                    pendingBook: bkItem
+                }
+            })
+        );
+
+        triggerToast && triggerToast('This book is locked. Please choose a Subscription Plan.');
+    };
+
     const handleBuyClick = async () => {
         if (!user?.isLoggedIn) {
             setPendingBookForPlan && setPendingBookForPlan(mergedBook);
@@ -200,65 +238,40 @@
             return;
         }
 
-        const hasPlanHistory = hasEverPurchasedPlan || (typeof checkUserPlanHistory === 'function' ? await checkUserPlanHistory() : false);
-        if (!hasPlanHistory) {
-            setPendingBookForPlan && setPendingBookForPlan(mergedBook);
-            if (typeof window.openSubscriptionPlansFullScreen === 'function') {
-                window.openSubscriptionPlansFullScreen();
-            } else {
-                window.dispatchEvent(
-                    new CustomEvent('bjain:open-profile-section', {
-                        detail: { section: 'subscription', fullScreen: true }
-                    })
-                );
-            }
-            changeNavState && changeNavState({ activeTab: 'reader-profile', profileSection: 'subscription' });
-            triggerToast && triggerToast("Please choose a Subscription Plan first!");
+        if (!isCurrentBookUnlocked) {
+            openSubscriptionPlansView(mergedBook);
             return;
         }
 
         handleOpenSingleBookCheckoutWithSuggestion && handleOpenSingleBookCheckoutWithSuggestion(mergedBook);
     };
 
-    
-    
-const handleReadClick = async () => {
-    const targetBook = typeof mergedBook !== "undefined" ? mergedBook : (typeof book !== "undefined" ? book : null);
-    const bookIsUnlocked =
-        Boolean(
-            targetBook?.isUnlocked ||
-            targetBook?.hasAccess ||
-            (typeof isUnlocked !== "undefined" && isUnlocked)
-        ) || Number(targetBook?.price ?? targetBook?.Price ?? 0) <= 0;
-
-    const bookPayload = targetBook
-        ? {
-            ...targetBook,
-            isUnlocked: bookIsUnlocked ? true : Boolean(targetBook?.isUnlocked),
-            hasAccess: bookIsUnlocked ? true : Boolean(targetBook?.hasAccess),
+    const handleReadClick = async () => {
+        if (!user?.isLoggedIn) {
+            setPendingBookForPlan && setPendingBookForPlan(mergedBook);
+            openAuthModal && openAuthModal('login');
+            return;
         }
-        : null;
 
-    if (bookIsUnlocked) {
-        if (typeof handleReadAccess === "function") {
+        if (!isCurrentBookUnlocked) {
+            openSubscriptionPlansView(mergedBook);
+            return;
+        }
+
+        const bookPayload = {
+            ...mergedBook,
+            isUnlocked: true,
+            hasAccess: true
+        };
+
+        if (typeof handleReadAccess === 'function') {
             await handleReadAccess(bookPayload);
-        } else if (typeof onReadBook === "function") {
+        } else if (typeof onReadBook === 'function') {
             await onReadBook(bookPayload);
-        } else if (typeof onOpenBook === "function") {
+        } else if (typeof onOpenBook === 'function') {
             await onOpenBook(bookPayload);
         }
-        return;
-    }
-
-    if (typeof handleReadAccess === "function") {
-        await handleReadAccess(bookPayload);
-    } else if (typeof onReadBook === "function") {
-        await onReadBook(bookPayload);
-    } else if (typeof onOpenBook === "function") {
-        await onOpenBook(bookPayload);
-    }
-};
-
+    };
     return (
         <section id="book-detail-page" className="bg-[#F7F8FA] m-0 p-0 pb-4 border-b border-slate-200">
             <div className="w-full px-3 sm:px-6 lg:px-8 pt-0">

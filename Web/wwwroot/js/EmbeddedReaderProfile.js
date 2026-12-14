@@ -132,6 +132,7 @@
         React.useEffect(() => {
             const handleSectionEvent = (event) => {
                 const detail = event?.detail || {};
+                if (!detail.fromLockedBookAction && !detail.userInitiated) return;
                 const nextSec = detail.section || detail.tab || detail.view || 'subscription';
                 setIsEditingProfile(false);
                 setMobileNavOpen(false);
@@ -1138,8 +1139,8 @@
 
             return false;
         };
-
-        const openLockedBookDetailsPage = (bk) => {
+        const openSubscriptionPlansForLockedBook = (bk) => {
+            if (!bk) return;
             const id = getBookId(bk);
             const bookPayload = {
                 ...bk,
@@ -1150,20 +1151,25 @@
                 authorName: getBookAuthor(bk),
                 image: getBookCover(bk),
                 coverImage: getBookCover(bk),
-                price: getBookPrice(bk)
+                price: getBookPrice(bk),
+                isUnlocked: false,
+                hasAccess: false
             };
 
             if (typeof triggerToast === 'function') {
-                triggerToast("You don't have this book in your bundle and Subscription plane .", 'error');
+                triggerToast('This book is locked. Please choose a Subscription Plan to unlock.', 'error');
             }
 
-            if (typeof onOpenBookCheckout === 'function') {
-                onOpenBookCheckout(bookPayload);
-            } else if (typeof window.handleOpenSingleBookCheckoutWithSuggestion === 'function') {
-                window.handleOpenSingleBookCheckoutWithSuggestion(bookPayload);
-            } else {
-                setActiveSection('subscription');
-            }
+            try {
+                window.__BJAIN_PENDING_PLAN_BOOK__ = bookPayload;
+                if (typeof window.setPendingBookForPlan === 'function') {
+                    window.setPendingBookForPlan(bookPayload);
+                }
+            } catch (_) { }
+
+            setShowSubMgmt(false);
+            setCheckoutPlan(null);
+            setActiveSection('subscription');
         };
 
         const handleOpenBookDetails = (bk) => {
@@ -2051,13 +2057,37 @@
                             triggerToast={triggerToast}
                             handleReadAccess={async (bkToRead) => {
                                 const targetBook = bkToRead || selectedBookDetail;
+                                const unlockedNow = Boolean(
+                                    isBookUnlocked(targetBook) ||
+                                    targetBook?.isUnlocked ||
+                                    targetBook?.hasAccess
+                                );
+                                if (!unlockedNow) {
+                                    openSubscriptionPlansForLockedBook(targetBook);
+                                    return;
+                                }
                                 await handleReadBook({
                                     ...targetBook,
-                                    isUnlocked: isBookUnlocked(targetBook) || targetBook?.isUnlocked || targetBook?.hasAccess
+                                    isUnlocked: true,
+                                    hasAccess: true
                                 });
                             }}
                             handleOpenSingleBookCheckoutWithSuggestion={async (bkToBuy) => {
-                                await handleBuyBookAction(bkToBuy || selectedBookDetail);
+                                const targetBook = bkToBuy || selectedBookDetail;
+                                const unlockedNow = Boolean(
+                                    isBookUnlocked(targetBook) ||
+                                    targetBook?.isUnlocked ||
+                                    targetBook?.hasAccess
+                                );
+                                if (!unlockedNow) {
+                                    openSubscriptionPlansForLockedBook(targetBook);
+                                    return;
+                                }
+                                await handleReadBook({
+                                    ...targetBook,
+                                    isUnlocked: true,
+                                    hasAccess: true
+                                });
                             }}
                             getBookAuthorName={(bkItem) => getBookAuthor(bkItem)}
                             getBookCategoryName={(bkItem) => getBookCategory(bkItem)}

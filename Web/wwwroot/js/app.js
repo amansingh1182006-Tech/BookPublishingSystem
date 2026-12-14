@@ -415,7 +415,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
     const activeRenderTasksRef = useRef({});
     const renderedKeyPerPageRef = useRef({});
     const containerRef = useRef(null);
-    const touchGestureRef = useRef({ mode: null, startX: 0, startY: 0, startDist: 0, baseZoom: 1.0, moved: false });
+    const touchGestureRef = useRef({ mode: null, startX: 0, startY: 0, moved: false });
     const isProgrammaticScrollRef = useRef(false);
     const isZoomingRef = useRef(false);
     const scrollRafRef = useRef(null);
@@ -438,15 +438,10 @@ function SecurePdfViewerModal({ book, user, onClose }) {
 
     const isMobileViewport = viewportSize.width < 640;
 
-    // Safe Page Zoom Limit (Screen ke andar bounded)
-    const MIN_PAGE_ZOOM = 0.80;
-    const MAX_PAGE_ZOOM = 1.25;
-
     // Controlled Text Zoom Limit (Same format & structure preserved)
     const MIN_TEXT_ZOOM = 0.90;
     const MAX_TEXT_ZOOM = 1.35;
 
-    const [zoomLevel, setZoomLevel] = useState(1.0);
     const [textZoomLevel, setTextZoomLevel] = useState(1.0);
 
     const [continuousScrollMode, setContinuousScrollMode] = useState(true);
@@ -525,10 +520,6 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             window.removeEventListener('resize', handleResize);
             window.removeEventListener('orientationchange', handleResize);
         };
-    }, []);
-
-    const clampPageZoom = useCallback((val) => {
-        return Math.max(MIN_PAGE_ZOOM, Math.min(MAX_PAGE_ZOOM, Number(Number(val).toFixed(2))));
     }, []);
 
     const clampTextZoom = useCallback((val) => {
@@ -674,12 +665,6 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         }, 260);
     }, []);
 
-    const applyZoomChange = useCallback((nextZoom) => {
-        const clamped = clampPageZoom(nextZoom);
-        markZoomingTemporarily();
-        setZoomLevel(prev => (prev === clamped ? prev : clamped));
-    }, [clampPageZoom, markZoomingTemporarily]);
-
     const applyTextZoomChange = useCallback((nextTextZoom) => {
         const clamped = clampTextZoom(nextTextZoom);
         markZoomingTemporarily();
@@ -747,17 +732,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
     }, [textZoomLevel, isTextZoomed, themeConfig.surfaceBg, themeConfig.textColor, syncTextLayerZoomStyles, visiblePages]);
 
     const handleTouchStart = (e) => {
-        if (e.touches.length === 2) {
-            const dx = e.touches[0].clientX - e.touches[1].clientX;
-            const dy = e.touches[0].clientY - e.touches[1].clientY;
-            markZoomingTemporarily();
-            touchGestureRef.current = {
-                mode: 'pinch',
-                startDist: Math.hypot(dx, dy) || 1,
-                baseZoom: zoomLevel,
-                moved: true
-            };
-        } else if (e.touches.length === 1) {
+        if (e.touches.length === 1) {
             touchGestureRef.current = {
                 mode: 'scroll',
                 startX: e.touches[0].clientX,
@@ -773,14 +748,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         const g = touchGestureRef.current;
         if (!g.mode) return;
 
-        if (g.mode === 'pinch' && e.touches.length === 2) {
-            g.moved = true;
-            const dx = e.touches[0].clientX - e.touches[1].clientX;
-            const dy = e.touches[0].clientY - e.touches[1].clientY;
-            const dist = Math.hypot(dx, dy) || g.startDist;
-            const ratio = dist / g.startDist;
-            applyZoomChange(g.baseZoom * ratio);
-        } else if (e.touches.length === 1) {
+        if (e.touches.length === 1) {
             const dx = e.touches[0].clientX - g.startX;
             const dy = e.touches[0].clientY - g.startY;
             if (Math.hypot(dx, dy) > 8) {
@@ -834,12 +802,8 @@ function SecurePdfViewerModal({ book, user, onClose }) {
 
         const sheetSidePad = availW < 640 ? 24 : 44;
         const fullWidthAvailable = Math.max(220, availW - sheetSidePad);
-        const safeZoom = clampPageZoom(zoomLevel);
 
-        const displayWidth = Math.max(
-            200,
-            Math.min(fullWidthAvailable, Math.round(fullWidthAvailable * safeZoom))
-        );
+        const displayWidth = Math.max(200, fullWidthAvailable);
         const aspect = baseViewport.width > 0 ? baseViewport.height / baseViewport.width : defaultPageAspect;
         const displayHeight = Math.max(260, Math.round(displayWidth * aspect));
 
@@ -847,19 +811,15 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         const renderScale = Math.max((displayWidth / Math.max(1, baseViewport.width)) * dpr, 0.5);
 
         return { displayWidth, displayHeight, renderScale };
-    }, [zoomLevel, viewportSize.width, clampPageZoom, defaultPageAspect]);
+    }, [viewportSize.width, defaultPageAspect]);
 
     const estimatedPageHeight = useMemo(() => {
         const availW = containerRef.current ? containerRef.current.clientWidth : viewportSize.width;
         const sheetSidePad = availW < 640 ? 24 : 44;
         const fullWidthAvailable = Math.max(220, availW - sheetSidePad);
-        const safeZoom = clampPageZoom(zoomLevel);
-        const displayWidth = Math.max(
-            200,
-            Math.min(fullWidthAvailable, Math.round(fullWidthAvailable * safeZoom))
-        );
+        const displayWidth = Math.max(200, fullWidthAvailable);
         return Math.max(280, Math.round(displayWidth * defaultPageAspect));
-    }, [viewportSize.width, defaultPageAspect, zoomLevel, clampPageZoom]);
+    }, [viewportSize.width, defaultPageAspect]);
 
     const renderPdfTextLayer = useCallback(async (page, textLayerEl, displayWidth, displayHeight) => {
         if (!textLayerEl || !window.pdfjsLib?.renderTextLayer) return;
@@ -918,7 +878,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         ctx.restore();
     };
 
-    const renderKey = `${clampPageZoom(zoomLevel)}_${viewportSize.width}_${sidebarOpen ? 1 : 0}`;
+    const renderKey = `1_${viewportSize.width}_${sidebarOpen ? 1 : 0}`;
 
     const renderSinglePdfPage = useCallback(async (pageNum, expectedRenderKey) => {
         if (!pdfDoc) return;
@@ -1122,20 +1082,8 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                 applyTextZoomChange(1.0);
                 return false;
             }
-            if ((e.ctrlKey || e.metaKey) && (e.key === '+' || e.key === '=')) {
+            if ((e.ctrlKey || e.metaKey) && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '0')) {
                 e.preventDefault();
-                applyZoomChange(zoomLevel + 0.05);
-                return false;
-            }
-            if ((e.ctrlKey || e.metaKey) && e.key === '-') {
-                e.preventDefault();
-                applyZoomChange(zoomLevel - 0.05);
-                return false;
-            }
-            if ((e.ctrlKey || e.metaKey) && e.key === '0') {
-                e.preventDefault();
-                applyZoomChange(1.0);
-                applyTextZoomChange(1.0);
                 return false;
             }
             if (e.key === 'PrintScreen') {
@@ -1181,7 +1129,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             const existingStyle = document.getElementById('drm-print-blocker');
             if (existingStyle) existingStyle.remove();
         };
-    }, [handlePageChange, applyZoomChange, applyTextZoomChange, zoomLevel, textZoomLevel]);
+    }, [handlePageChange, applyTextZoomChange, textZoomLevel]);
 
     useEffect(() => {
         let isMounted = true;
@@ -1309,10 +1257,6 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         return () => clearTimeout(saveTimer);
     }, [pdfDoc, realId, pageNumber, numPages, book]);
 
-    const handleZoomIn = () => applyZoomChange(zoomLevel + 0.05);
-    const handleZoomOut = () => applyZoomChange(zoomLevel - 0.05);
-    const handleZoomReset = () => applyZoomChange(1.0);
-
     const handleTextZoomIn = () => applyTextZoomChange(textZoomLevel + 0.05);
     const handleTextZoomOut = () => applyTextZoomChange(textZoomLevel - 0.05);
     const handleTextZoomReset = () => applyTextZoomChange(1.0);
@@ -1320,8 +1264,6 @@ function SecurePdfViewerModal({ book, user, onClose }) {
     const handleWheelScroll = (e) => {
         if (e.ctrlKey || e.metaKey) {
             e.preventDefault();
-            if (e.deltaY < 0) handleZoomIn();
-            else if (e.deltaY > 0) handleZoomOut();
         }
     };
 
@@ -1346,7 +1288,6 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         );
     }, [tocSections, tocSearch]);
 
-    const isZoomed = Math.abs(zoomLevel - 1.0) > 0.01;
     const watermarkStamp = `${userEmail} • B. JAIN DRM`;
 
     return (
@@ -1445,26 +1386,6 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                             title={`Text Zoom Out (Min ${Math.round(MIN_TEXT_ZOOM * 100)}%)`}
                             className="px-1.5 py-0.5 rounded hover:bg-white/15 disabled:opacity-40 cursor-pointer">
                             T-
-                        </button>
-                    </div>
-
-                    {/* Page Zoom Controls */}
-                    <div className="flex items-center bg-black/25 rounded-md px-1 py-0.5 gap-0.5 text-xs font-bold border border-white/10">
-                        <button
-                            type="button"
-                            onClick={handleZoomIn}
-                            disabled={zoomLevel >= MAX_PAGE_ZOOM || loading}
-                            title={`Page Zoom In (Max ${Math.round(MAX_PAGE_ZOOM * 100)}%)`}
-                            className="px-1.5 py-0.5 rounded hover:bg-white/15 disabled:opacity-40 cursor-pointer">
-                            A+
-                        </button>
-                        <button
-                            type="button"
-                            onClick={handleZoomOut}
-                            disabled={zoomLevel <= MIN_PAGE_ZOOM || loading}
-                            title={`Page Zoom Out (Min ${Math.round(MIN_PAGE_ZOOM * 100)}%)`}
-                            className="px-1.5 py-0.5 rounded hover:bg-white/15 disabled:opacity-40 cursor-pointer">
-                            A-
                         </button>
                     </div>
 
@@ -1643,11 +1564,6 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                                                         TXT {Math.round(textZoomLevel * 100)}%
                                                     </span>
                                                 )}
-                                                {isZoomed && (
-                                                    <span className="px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-700 dark:text-purple-300 font-bold">
-                                                        PAGE {Math.round(zoomLevel * 100)}%
-                                                    </span>
-                                                )}
                                                 <span>PAGE {pgNum}</span>
                                             </div>
                                         </div>
@@ -1699,14 +1615,6 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                         </button>
                     )}
 
-                    {isZoomed && (
-                        <button
-                            type="button"
-                            onClick={handleZoomReset}
-                            className="text-[10px] bg-black/10 hover:bg-black/15 px-2 py-0.5 rounded font-bold cursor-pointer">
-                            Page {Math.round(zoomLevel * 100)}% (Reset)
-                        </button>
-                    )}
                     {isTextZoomed && (
                         <button
                             type="button"
@@ -1738,7 +1646,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         </div>
     );
 }
-window.SecurePdfViewerModal = SecurePdfViewerModal;
+
 const FALLBACK_BOOK_COVER = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='400' viewBox='0 0 300 400'><rect width='300' height='400' fill='%230B1325'/><rect x='18' y='18' width='264' height='364' rx='10' fill='none' stroke='%2300A884' stroke-opacity='0.45' stroke-width='2'/><text x='150' y='185' fill='%23ffffff' font-family='Arial,sans-serif' font-size='22' font-weight='bold' text-anchor='middle'>B.JainRx</text><text x='150' y='215' fill='%2334d399' font-family='Arial,sans-serif' font-size='13' text-anchor='middle'>Digital Homeopathy Library</text></svg>";
 
 const BJAINRX_HERO_BANNERS = [
@@ -1834,7 +1742,7 @@ function HeroBannerSlideImage({ banner }) {
                     setHidden(true);
                 }
             }}
-            className="w-full h-[260px] sm:h-[380px] lg:h-[460px] object-cover object-center block select-none"
+            className="w-full h-auto sm:h-[360px] lg:h-[460px] object-contain sm:object-cover object-center block select-none"
         />
     );
 }
