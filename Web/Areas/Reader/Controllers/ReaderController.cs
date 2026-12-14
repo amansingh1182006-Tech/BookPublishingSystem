@@ -904,6 +904,79 @@ namespace Web.Areas.Reader.Controllers
             }
             return null;
         }
+
+        [HttpGet("api/book-chapters/{identifier}")]
+        [AllowAnonymous]
+        public async Task<IActionResult> GetBookChapters(string identifier)
+        {
+            if (string.IsNullOrWhiteSpace(identifier))
+                return Ok(new { chapters = Array.Empty<object>() });
+
+            string cleanId = Uri.UnescapeDataString(identifier).Trim();
+            Book? book = null;
+
+            if (Guid.TryParse(cleanId, out Guid parsedGuid))
+            {
+                book = await _dbContext.Books.AsNoTracking().FirstOrDefaultAsync(b => b.Id == parsedGuid);
+            }
+
+            if (book == null)
+            {
+                book = await _dbContext.Books.AsNoTracking()
+                    .FirstOrDefaultAsync(b => b.ItemNo.ToLower() == cleanId.ToLower());
+            }
+
+            if (book == null || string.IsNullOrWhiteSpace(book.Description))
+                return Ok(new { chapters = Array.Empty<object>() });
+
+            const string startMarker = "<!--CHAPTERS:";
+            const string endMarker = "-->";
+
+            int startIdx = book.Description.IndexOf(startMarker, StringComparison.Ordinal);
+            if (startIdx < 0)
+                return Ok(new { chapters = Array.Empty<object>() });
+
+            int jsonStart = startIdx + startMarker.Length;
+            int endIdx = book.Description.IndexOf(endMarker, jsonStart, StringComparison.Ordinal);
+            if (endIdx <= jsonStart)
+                return Ok(new { chapters = Array.Empty<object>() });
+
+            string jsonPart = book.Description.Substring(jsonStart, endIdx - jsonStart).Trim();
+
+            try
+            {
+                var chapters = System.Text.Json.JsonSerializer.Deserialize<List<ChapterItemDto>>(
+                    jsonPart,
+                    new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true }
+                ) ?? new List<ChapterItemDto>();
+
+                var normalized = chapters
+     .Where(c => !string.IsNullOrWhiteSpace(c.Title) && c.StartPage > 0)
+     .OrderBy(c => c.StartPage)
+     .Select((c, idx) => new
+     {
+         chapterNumber = c.ChapterNumber > 0 ? c.ChapterNumber : (idx + 1),
+         title = c.Title.Trim(),
+         page = c.StartPage,
+         endPage = c.EndPage > 0 ? c.EndPage : c.StartPage
+     })
+     .ToList();
+
+                return Ok(new { chapters = normalized });
+            }
+            catch
+            {
+                return Ok(new { chapters = Array.Empty<object>() });
+            }
+        }
+
+        public class ChapterItemDto
+        {
+            public int ChapterNumber { get; set; }
+            public string Title { get; set; } = string.Empty;
+            public int StartPage { get; set; }
+            public int EndPage { get; set; }
+        }
     }
 
 }

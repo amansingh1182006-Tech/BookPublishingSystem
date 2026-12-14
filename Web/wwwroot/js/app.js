@@ -420,6 +420,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
     const isZoomingRef = useRef(false);
     const scrollRafRef = useRef(null);
     const zoomSettleTimerRef = useRef(null);
+    const programmaticTimerRef = useRef(null);
 
     const [loading, setLoading] = useState(true);
     const [renderingPage, setRenderingPage] = useState(false);
@@ -427,6 +428,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
     const startPage = Math.max(1, parseInt(book?.initialPage || book?.lastReadPage || 1, 10) || 1);
     const [numPages, setNumPages] = useState(0);
     const [pageNumber, setPageNumber] = useState(1);
+    const [renderWindowAnchor, setRenderWindowAnchor] = useState(1);
     const [jumpPageInput, setJumpPageInput] = useState('1');
     const [pdfDoc, setPdfDoc] = useState(null);
     const [defaultPageAspect, setDefaultPageAspect] = useState(1.38);
@@ -464,7 +466,93 @@ function SecurePdfViewerModal({ book, user, onClose }) {
 
     const bookTitle = book?.itemName || book?.ItemName || book?.title || "Secured Book View";
     const bookAuthor = book?.authorName || book?.AuthorName || book?.author || "B. Jain Publishers";
-    const bookCoverUrl = book?.coverImage || book?.coverUrl || book?.imageUrl || book?.thumbnailUrl || '';
+
+    const rawCoverCandidate = useMemo(() => {
+        if (!book || typeof book !== 'object') return '';
+        return (
+            book.coverImage ||
+            book.CoverImage ||
+            book.coverUrl ||
+            book.CoverUrl ||
+            book.coverImageUrl ||
+            book.CoverImageUrl ||
+            book.coverPath ||
+            book.CoverPath ||
+            book.bookCover ||
+            book.BookCover ||
+            book.imageUrl ||
+            book.ImageUrl ||
+            book.thumbnailUrl ||
+            book.ThumbnailUrl ||
+            book.thumbnail ||
+            book.Thumbnail ||
+            book.image ||
+            book.Image ||
+            ''
+        );
+    }, [book]);
+
+    const [resolvedCoverUrl, setResolvedCoverUrl] = useState('');
+    const [coverLoadFailed, setCoverLoadFailed] = useState(false);
+
+    useEffect(() => {
+        setCoverLoadFailed(false);
+        if (rawCoverCandidate && typeof rawCoverCandidate === 'string' && rawCoverCandidate.trim()) {
+            const trimmed = rawCoverCandidate.trim();
+            if (/^(https?:\/\/|data:|blob:|\/)/i.test(trimmed)) {
+                setResolvedCoverUrl(trimmed);
+            } else {
+                setResolvedCoverUrl(`/${trimmed.replace(/^\/+/, '')}`);
+            }
+            return;
+        }
+
+        if (!realId) {
+            setResolvedCoverUrl('');
+            return;
+        }
+
+        let active = true;
+        const encodedVal = encodeURIComponent(realId);
+        const fallbackCoverUrls = [
+            `/api/author/book/cover/${encodedVal}`,
+            `/api/reader/book-cover/${encodedVal}`,
+            `/Reader/api/book-cover/${encodedVal}`
+        ];
+
+        (async () => {
+            for (const cUrl of fallbackCoverUrls) {
+                try {
+                    const res = await fetch(cUrl, { credentials: 'include' });
+                    if (res.ok) {
+                        const ct = (res.headers.get('content-type') || '').toLowerCase();
+                        if (ct.startsWith('image/')) {
+                            const blob = await res.blob();
+                            if (active && blob.size > 0) {
+                                setResolvedCoverUrl(URL.createObjectURL(blob));
+                                return;
+                            }
+                        }
+                    }
+                } catch (_) { }
+            }
+            if (active) setResolvedCoverUrl('');
+        })();
+
+        return () => {
+            active = false;
+        };
+    }, [rawCoverCandidate, realId]);
+
+    useEffect(() => {
+        return () => {
+            if (resolvedCoverUrl && resolvedCoverUrl.startsWith('blob:')) {
+                try { URL.revokeObjectURL(resolvedCoverUrl); } catch (_) { }
+            }
+        };
+    }, [resolvedCoverUrl]);
+
+    const bookCoverUrl = !coverLoadFailed ? resolvedCoverUrl : '';
     const userEmail = user?.email || user?.Email || "reader@bjain.com";
     const bookmarkStorageKey = `bjain_drm_bookmarks_${realId || 'default'}`;
 
@@ -485,6 +573,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         return () => {
             if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
             if (zoomSettleTimerRef.current) clearTimeout(zoomSettleTimerRef.current);
+            if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
             cancelAllActiveRenderTasks();
         };
     }, [cancelAllActiveRenderTasks]);
@@ -536,14 +625,40 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             .drm-reader-canvas-stage {
                 background: linear-gradient(180deg, #eef2f6 0%, #e2e8f0 100%);
                 -webkit-overflow-scrolling: touch;
+                overscroll-behavior-y: contain;
                 overflow-anchor: none;
+                overflow-y: scroll;
                 overflow-x: hidden;
+                scroll-behavior: smooth;
+                scrollbar-width: thin;
+                scrollbar-color: rgba(107, 29, 82, 0.55) rgba(15, 23, 42, 0.08);
+            }
+            .drm-reader-canvas-stage::-webkit-scrollbar {
+                width: 11px;
+                height: 11px;
+            }
+            .drm-reader-canvas-stage::-webkit-scrollbar-track {
+                background: rgba(15, 23, 42, 0.08);
+                border-left: 1px solid rgba(100, 116, 139, 0.16);
+            }
+            .drm-reader-canvas-stage::-webkit-scrollbar-thumb {
+                background: rgba(107, 29, 82, 0.55);
+                border-radius: 9999px;
+                border: 2px solid transparent;
+                background-clip: content-box;
+            }
+            .drm-reader-canvas-stage::-webkit-scrollbar-thumb:hover {
+                background: rgba(107, 29, 82, 0.85);
+                border: 2px solid transparent;
+                background-clip: content-box;
             }
             .drm-reader-canvas-stage.theme-sepia {
                 background: linear-gradient(180deg, #efe6d4 0%, #dfd3ba 100%);
+                scrollbar-color: rgba(120, 83, 40, 0.55) rgba(120, 83, 40, 0.10);
             }
             .drm-reader-canvas-stage.theme-dark {
                 background: linear-gradient(180deg, #0b1220 0%, #060a13 100%);
+                scrollbar-color: rgba(245, 158, 11, 0.5) rgba(255, 255, 255, 0.06);
             }
             .drm-pdf-scroll-stack {
                 display: flex;
@@ -574,6 +689,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                 flex-shrink: 0;
                 box-sizing: border-box;
                 overflow-anchor: none;
+                contain: layout style;
             }
             .drm-page-frame-wrap {
                 position: relative;
@@ -638,24 +754,25 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         }
     }, []);
 
+    // Stable visible page list: does NOT shift while the user simply scrolls
     const visiblePages = useMemo(() => {
         if (!numPages || numPages <= 0) return [];
         if (!continuousScrollMode) return [pageNumber];
 
         if (activeChapterRange && activeChapterRange.start && activeChapterRange.end) {
             const s = Math.max(1, Math.min(numPages, activeChapterRange.start));
-            const e = Math.max(s, Math.min(numPages, activeChapterRange.end));
+            const e = Math.max(s, Math.min(numPages, Math.min(activeChapterRange.end, s + 49)));
             const arr = [];
             for (let p = s; p <= e; p++) arr.push(p);
             return arr;
         }
 
-        const batchStart = Math.max(1, startPage - 5);
-        const batchEnd = Math.min(numPages, batchStart + 39);
+        const batchStart = Math.max(1, renderWindowAnchor - 8);
+        const batchEnd = Math.min(numPages, batchStart + 43);
         const pages = [];
         for (let p = batchStart; p <= batchEnd; p++) pages.push(p);
         return pages;
-    }, [numPages, continuousScrollMode, activeChapterRange, pageNumber, startPage]);
+    }, [numPages, continuousScrollMode, activeChapterRange, pageNumber, renderWindowAnchor]);
 
     const markZoomingTemporarily = useCallback(() => {
         isZoomingRef.current = true;
@@ -807,7 +924,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         const aspect = baseViewport.width > 0 ? baseViewport.height / baseViewport.width : defaultPageAspect;
         const displayHeight = Math.max(260, Math.round(displayWidth * aspect));
 
-        const dpr = Math.min(window.devicePixelRatio || 1.5, 2.5);
+        const dpr = Math.min(window.devicePixelRatio || 1.5, 2.0);
         const renderScale = Math.max((displayWidth / Math.max(1, baseViewport.width)) * dpr, 0.5);
 
         return { displayWidth, displayHeight, renderScale };
@@ -905,7 +1022,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
 
         const { displayWidth, displayHeight, renderScale } = getTargetPageDimensions(page);
         const viewport = page.getViewport({ scale: renderScale });
-        const context = canvasEl.getContext('2d');
+        const context = canvasEl.getContext('2d', { alpha: false });
 
         canvasEl.width = viewport.width;
         canvasEl.height = viewport.height;
@@ -927,25 +1044,28 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         }
 
         drawWatermarkOnCanvas(canvasEl, renderScale, userEmail);
+        renderedKeyPerPageRef.current[pageNum] = expectedRenderKey;
 
         if (textLayerEl) {
-            await renderPdfTextLayer(page, textLayerEl, displayWidth, displayHeight);
+            renderPdfTextLayer(page, textLayerEl, displayWidth, displayHeight);
         }
-
-        renderedKeyPerPageRef.current[pageNum] = expectedRenderKey;
     }, [pdfDoc, userEmail, getTargetPageDimensions, renderPdfTextLayer]);
 
     useEffect(() => {
         if (!pdfDoc || visiblePages.length === 0) return;
         let cancelled = false;
         const currentKey = renderKey;
+        const queue = visiblePages.filter(p => renderedKeyPerPageRef.current[p] !== currentKey);
+        if (queue.length === 0) return;
 
-        const runSequentialRenders = async () => {
+        const runBatchRenders = async () => {
             setRenderingPage(true);
             try {
-                for (const pNum of visiblePages) {
+                const chunkSize = 3;
+                for (let i = 0; i < queue.length; i += chunkSize) {
                     if (cancelled) break;
-                    await renderSinglePdfPage(pNum, currentKey);
+                    const batch = queue.slice(i, i + chunkSize);
+                    await Promise.all(batch.map(pNum => renderSinglePdfPage(pNum, currentKey)));
                 }
             } catch (err) {
                 if (err?.name !== 'RenderingCancelledException') {
@@ -956,62 +1076,69 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             }
         };
 
-        runSequentialRenders();
+        runBatchRenders();
         return () => {
             cancelled = true;
         };
     }, [pdfDoc, visiblePages, renderKey, renderSinglePdfPage]);
 
-    const handleSelectChapter = useCallback((startPg, endPg) => {
+    const scrollToPageCard = useCallback((targetPg) => {
         const scrollRoot = containerRef.current;
+        if (!scrollRoot) return;
+
         isProgrammaticScrollRef.current = true;
+        if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
+
+        requestAnimationFrame(() => {
+            const cardEl = pageCardRefs.current[targetPg];
+            if (cardEl && scrollRoot) {
+                const rootRect = scrollRoot.getBoundingClientRect();
+                const cardRect = cardEl.getBoundingClientRect();
+                const offsetTop = scrollRoot.scrollTop + (cardRect.top - rootRect.top) - 8;
+                scrollRoot.scrollTo({ top: Math.max(0, offsetTop), behavior: 'smooth' });
+            }
+            programmaticTimerRef.current = setTimeout(() => {
+                isProgrammaticScrollRef.current = false;
+            }, 350);
+        });
+    }, []);
+
+    const handleSelectChapter = useCallback((startPg, endPg) => {
+        isProgrammaticScrollRef.current = true;
+        if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
 
         setActiveChapterRange({ start: startPg, end: endPg });
+        setRenderWindowAnchor(startPg);
         setPageNumber(startPg);
         setJumpPageInput(String(startPg));
 
-        if (scrollRoot) {
-            scrollRoot.scrollTo({ top: 0, behavior: 'auto' });
-        }
-
-        requestAnimationFrame(() => {
+        setTimeout(() => {
+            const scrollRoot = containerRef.current;
             const cardEl = pageCardRefs.current[startPg];
             if (cardEl && scrollRoot) {
                 const rootRect = scrollRoot.getBoundingClientRect();
                 const cardRect = cardEl.getBoundingClientRect();
                 const offsetTop = scrollRoot.scrollTop + (cardRect.top - rootRect.top) - 8;
-                scrollRoot.scrollTo({ top: Math.max(0, offsetTop), behavior: 'auto' });
+                scrollRoot.scrollTo({ top: Math.max(0, offsetTop), behavior: 'smooth' });
+            } else if (scrollRoot) {
+                scrollRoot.scrollTo({ top: 0, behavior: 'auto' });
             }
-            setTimeout(() => {
+            programmaticTimerRef.current = setTimeout(() => {
                 isProgrammaticScrollRef.current = false;
-            }, 150);
-        });
+            }, 350);
+        }, 40);
 
         if (isMobileViewport) setSidebarOpen(false);
     }, [isMobileViewport]);
 
-    const scrollToPageCard = useCallback((targetPg) => {
-        const cardEl = pageCardRefs.current[targetPg];
-        const scrollRoot = containerRef.current;
-        if (cardEl && scrollRoot) {
-            isProgrammaticScrollRef.current = true;
-            const rootRect = scrollRoot.getBoundingClientRect();
-            const cardRect = cardEl.getBoundingClientRect();
-            const offsetTop = scrollRoot.scrollTop + (cardRect.top - rootRect.top) - 8;
-            scrollRoot.scrollTo({ top: Math.max(0, offsetTop), behavior: 'auto' });
-            setTimeout(() => {
-                isProgrammaticScrollRef.current = false;
-            }, 120);
-        }
-    }, []);
-
+    // Scroll only updates current page indicator; never mutates visiblePages or chapter filter automatically
     const handleContainerScroll = useCallback(() => {
         if (!continuousScrollMode || isProgrammaticScrollRef.current || isZoomingRef.current) return;
         if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
 
         scrollRafRef.current = requestAnimationFrame(() => {
             const scrollRoot = containerRef.current;
-            if (!scrollRoot || isZoomingRef.current) return;
+            if (!scrollRoot || isZoomingRef.current || isProgrammaticScrollRef.current) return;
 
             const rootRect = scrollRoot.getBoundingClientRect();
             const focusY = rootRect.top + rootRect.height * 0.35;
@@ -1051,10 +1178,14 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             setActiveChapterRange(null);
         }
 
+        const inWindow = visiblePages.includes(nextPg);
+        if (!inWindow) {
+            setRenderWindowAnchor(nextPg);
+        }
         setPageNumber(nextPg);
         setJumpPageInput(String(nextPg));
-        requestAnimationFrame(() => scrollToPageCard(nextPg));
-    }, [pdfDoc, loading, numPages, pageNumber, activeChapterRange, scrollToPageCard]);
+        setTimeout(() => scrollToPageCard(nextPg), inWindow ? 20 : 60);
+    }, [pdfDoc, loading, numPages, pageNumber, activeChapterRange, visiblePages, scrollToPageCard]);
 
     useEffect(() => {
         const blockShortcuts = (e) => {
@@ -1135,6 +1266,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         let isMounted = true;
         setLoading(true);
         setErrorMsg('');
+        setActiveChapterRange(null);
         renderedKeyPerPageRef.current = {};
 
         const loadPdfStream = async () => {
@@ -1156,7 +1288,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
 
                 for (const url of endpoints) {
                     try {
-                        const res = await fetch(url, { headers: { 'Accept': 'application/pdf' } });
+                        const res = await fetch(url, { credentials: 'include', headers: { 'Accept': 'application/pdf' } });
                         if (res.ok) {
                             arrayBuffer = await res.arrayBuffer();
                             if (arrayBuffer && arrayBuffer.byteLength > 0) break;
@@ -1172,58 +1304,104 @@ function SecurePdfViewerModal({ book, user, onClose }) {
 
                 const loadingTask = window.pdfjsLib.getDocument({
                     data: arrayBuffer,
-                    disableAutoFetch: true,
-                    disableStream: true
+                    disableAutoFetch: false,
+                    disableStream: false
                 });
                 const pdf = await loadingTask.promise;
 
                 if (isMounted) {
-                    setPdfDoc(pdf);
-                    setNumPages(pdf.numPages);
-                    const safePage = Math.min(Math.max(1, startPage), pdf.numPages || 1);
-                    setPageNumber(safePage);
-                    setJumpPageInput(String(safePage));
+                    let initialPg = Math.min(Math.max(1, startPage), pdf.numPages || 1);
+                    let initialChapterRange = null;
+                    let loadedFromBookEntity = false;
 
                     try {
-                        const outline = await pdf.getOutline();
-                        if (outline && outline.length > 0) {
-                            const resolvedSections = [];
-                            for (let i = 0; i < Math.min(outline.length, 80); i++) {
-                                const item = outline[i];
-                                let destPage = i + 1;
-                                try {
-                                    const dest = typeof item.dest === 'string'
-                                        ? await pdf.getDestination(item.dest)
-                                        : item.dest;
-                                    if (Array.isArray(dest) && dest[0]) {
-                                        const idx = await pdf.getPageIndex(dest[0]);
-                                        destPage = idx + 1;
+                        const chapRes = await fetch(`/Reader/api/book-chapters/${encodedVal}`, { credentials: 'include' });
+                        if (chapRes.ok) {
+                            const chapData = await chapRes.json();
+                            if (Array.isArray(chapData?.chapters) && chapData.chapters.length > 0) {
+                                const normalizedChapters = chapData.chapters
+                                    .map((ch, idx) => {
+                                        const sPg = Math.max(1, Math.min(pdf.numPages, parseInt(ch.page, 10) || 1));
+                                        const rawEnd = parseInt(ch.endPage, 10);
+                                        const ePg = rawEnd > 0
+                                            ? Math.max(sPg, Math.min(pdf.numPages, rawEnd))
+                                            : undefined;
+                                        return {
+                                            title: ch.title || `Chapter ${idx + 1}`,
+                                            page: sPg,
+                                            endPage: ePg,
+                                            isSub: false
+                                        };
+                                    });
+
+                                if (normalizedChapters.length > 0) {
+                                    setTocSections(normalizedChapters);
+                                    loadedFromBookEntity = true;
+
+                                    const firstChap = normalizedChapters[0];
+                                    const nextChapPage = normalizedChapters[1]?.page || (pdf.numPages + 1);
+                                    const firstRangeEnd = firstChap.endPage || Math.max(firstChap.page, nextChapPage - 1);
+
+                                    const hasExplicitStart = Boolean(book?.initialPage || book?.lastReadPage);
+                                    if (!hasExplicitStart) {
+                                        initialPg = firstChap.page;
+                                        initialChapterRange = { start: firstChap.page, end: firstRangeEnd };
                                     }
-                                } catch (_) { }
-                                resolvedSections.push({
-                                    title: item.title || `Section ${i + 1}`,
-                                    page: destPage,
-                                    isSub: Boolean(item.items && item.items.length === 0 && i > 0)
-                                });
+                                }
                             }
-                            if (isMounted && resolvedSections.length > 0) {
-                                setTocSections(resolvedSections);
-                            }
-                        } else {
-                            const step = 10;
-                            const generated = [];
-                            for (let p = 1; p <= pdf.numPages; p += step) {
-                                const endPg = Math.min(p + step - 1, pdf.numPages);
-                                generated.push({
-                                    title: p === 1 ? 'Cover & Front Matter' : `Chapter — Pages ${p}–${endPg}`,
-                                    page: p,
-                                    endPage: endPg
-                                });
-                            }
-                            if (isMounted) setTocSections(generated);
                         }
                     } catch (_) { }
 
+                    if (!loadedFromBookEntity) {
+                        try {
+                            const outline = await pdf.getOutline();
+                            if (outline && outline.length > 0) {
+                                const resolvedSections = [];
+                                for (let i = 0; i < Math.min(outline.length, 80); i++) {
+                                    const item = outline[i];
+                                    let destPage = i + 1;
+                                    try {
+                                        const dest = typeof item.dest === 'string'
+                                            ? await pdf.getDestination(item.dest)
+                                            : item.dest;
+                                        if (Array.isArray(dest) && dest[0]) {
+                                            const idx = await pdf.getPageIndex(dest[0]);
+                                            destPage = idx + 1;
+                                        }
+                                    } catch (_) { }
+                                    resolvedSections.push({
+                                        title: item.title || `Section ${i + 1}`,
+                                        page: destPage,
+                                        isSub: Boolean(item.items && item.items.length === 0 && i > 0)
+                                    });
+                                }
+                                if (isMounted && resolvedSections.length > 0) {
+                                    setTocSections(resolvedSections);
+                                }
+                            } else {
+                                const step = 10;
+                                const generated = [];
+                                for (let p = 1; p <= pdf.numPages; p += step) {
+                                    const endPg = Math.min(p + step - 1, pdf.numPages);
+                                    generated.push({
+                                        title: p === 1 ? 'Cover & Front Matter' : `Chapter — Pages ${p}–${endPg}`,
+                                        page: p,
+                                        endPage: endPg
+                                    });
+                                }
+                                if (isMounted) setTocSections(generated);
+                            }
+                        } catch (_) { }
+                    }
+
+                    setPdfDoc(pdf);
+                    setNumPages(pdf.numPages);
+                    setPageNumber(initialPg);
+                    setRenderWindowAnchor(initialPg);
+                    setJumpPageInput(String(initialPg));
+                    if (initialChapterRange) {
+                        setActiveChapterRange(initialChapterRange);
+                    }
                     setLoading(false);
                 }
             } catch (err) {
@@ -1272,8 +1450,9 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         const p = parseInt(jumpPageInput, 10);
         if (!isNaN(p) && p >= 1 && p <= numPages) {
             setActiveChapterRange(null);
+            setRenderWindowAnchor(p);
             setPageNumber(p);
-            requestAnimationFrame(() => scrollToPageCard(p));
+            setTimeout(() => scrollToPageCard(p), 40);
         } else {
             setJumpPageInput(pageNumber.toString());
         }
@@ -1435,6 +1614,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                                 <img
                                     src={bookCoverUrl}
                                     alt={bookTitle}
+                                    onError={() => setCoverLoadFailed(true)}
                                     className="w-12 h-16 object-cover rounded-md border border-slate-200 shadow-sm shrink-0"
                                 />
                             ) : (
@@ -1491,9 +1671,10 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                                             type="button"
                                             onClick={() => {
                                                 setActiveChapterRange(null);
+                                                setRenderWindowAnchor(bm.page);
                                                 setPageNumber(bm.page);
                                                 setJumpPageInput(String(bm.page));
-                                                requestAnimationFrame(() => scrollToPageCard(bm.page));
+                                                setTimeout(() => scrollToPageCard(bm.page), 40);
                                                 if (isMobileViewport) setSidebarOpen(false);
                                             }}
                                             className={`w-full text-left px-2.5 py-2 rounded-lg text-xs flex items-center justify-between cursor-pointer ${pageNumber === bm.page ? 'bg-[#6b1d52] text-white font-bold' : 'hover:bg-black/5'
@@ -1537,7 +1718,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                     onTouchStart={handleTouchStart}
                     onTouchMove={handleTouchMove}
                     onTouchEnd={handleTouchEnd}
-                    className={`flex-1 overflow-y-auto overflow-x-hidden relative drm-reader-canvas-stage ${themeConfig.stageClass}`}>
+                    className={`flex-1 overflow-y-scroll overflow-x-hidden relative drm-reader-canvas-stage ${themeConfig.stageClass}`}>
                     <div ref={continuousContainerRef} className="drm-pdf-scroll-stack">
                         {loading ? (
                             <div className="m-auto bg-white px-6 py-5 rounded-xl flex flex-col items-center gap-3 text-slate-800 border border-slate-200 shadow-sm">
@@ -1646,72 +1827,65 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         </div>
     );
 }
+window.SecurePdfViewerModal = SecurePdfViewerModal;
 
 const FALLBACK_BOOK_COVER = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='400' viewBox='0 0 300 400'><rect width='300' height='400' fill='%230B1325'/><rect x='18' y='18' width='264' height='364' rx='10' fill='none' stroke='%2300A884' stroke-opacity='0.45' stroke-width='2'/><text x='150' y='185' fill='%23ffffff' font-family='Arial,sans-serif' font-size='22' font-weight='bold' text-anchor='middle'>B.JainRx</text><text x='150' y='215' fill='%2334d399' font-family='Arial,sans-serif' font-size='13' text-anchor='middle'>Digital Homeopathy Library</text></svg>";
 
-const BJAINRX_HERO_BANNERS = [
+const HERO_BANNERS_STORAGE_KEY = 'bjainrx_hero_banners_v1';
+
+const DEFAULT_HERO_BANNERS = [
     {
         id: 1,
-        code: "01",
-        image: "/images/01_digital-home_desktop_1920x650.png",
-        fallbackImages: [
-            "/01_digital-home_desktop_1920x650.png",
-            "/assets/01_digital-home_desktop_1920x650.png",
-            "/img/01_digital-home_desktop_1920x650.png"
-        ],
-        alt: "A Digital Home for Homeopathy Knowledge",
-        targetId: "all-books-sidebar-section"
-    },
-    {
-        id: 2,
-        code: "02",
-        image: "/images/02_legacy-ebooks_desktop_1920x650.png",
-        fallbackImages: [
-            "/02_legacy-ebooks_desktop_1920x650.jpg",
-            "/assets/02_legacy-ebooks_desktop_1920x650.png",
-            "/img/02_legacy-ebooks_desktop_1920x650.png"
-        ],
-        alt: "500+ BJain Legacy eBooks at Your Fingertips",
-        targetId: "all-books-sidebar-section"
-    },
-    {
-        id: 3,
-        code: "03",
-        image: "/images/03_anytime-reading_desktop_1920x650.png",
-        fallbackImages: [
-            "/03_anytime-reading_desktop_1920x650.png",
-            "/assets/03_anytime-reading_desktop_1920x650.png",
-            "/img/03_anytime-reading_desktop_1920x650.png"
-        ],
-        alt: "Your Knowledge. Your Library. Anytime.",
-        targetId: "most-read-section"
-    },
-    {
-        id: 4,
-        code: "04",
-        image: "/images/04_specialties_desktop_1920x650.png",
-        fallbackImages: [
-            "/04_specialties_desktop_1920x650.png",
-            "/assets/04_specialties_desktop_1920x650.png",
-            "/img/04_specialties_desktop_1920x650.png"
-        ],
-        alt: "Explore Homeopathy by Specialty",
-        targetId: "all-books-sidebar-section",
-        category: "Materia Medica"
-    },
-    {
-        id: 5,
-        code: "05",
-        image: "/images/05_knowledge-pass_desktop_1920x650.png",
-        fallbackImages: [
-            "/05_knowledge-pass_desktop_1920x650.png",
-            "/assets/05_knowledge-pass_desktop_1920x650.png",
-            "/img/05_knowledge-pass_desktop_1920x650.png"
-        ],
-        alt: "Simple Access to a World of Homeopathic Literature",
-        targetId: "new-releases-section"
+        code: '01',
+        alt: 'BJainRx Digital Homeopathy Library',
+        image: '/images/01_digital-home_desktop_1920x650.png',
+        fallbackImages: [],
+        targetId: 'all-books-sidebar-section',
+        category: '',
+        isActive: true
     }
 ];
+
+function getBaseHeroBanners() {
+    if (typeof BJAINRX_HERO_BANNERS !== 'undefined' && Array.isArray(BJAINRX_HERO_BANNERS) && BJAINRX_HERO_BANNERS.length > 0) {
+        return BJAINRX_HERO_BANNERS;
+    }
+    return DEFAULT_HERO_BANNERS;
+}
+
+function loadPersistedHeroBanners() {
+    const baseList = getBaseHeroBanners();
+    try {
+        const raw = localStorage.getItem(HERO_BANNERS_STORAGE_KEY);
+        if (!raw) return baseList;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+            return parsed;
+        }
+    } catch (_) { }
+    return baseList;
+}
+
+function savePersistedHeroBanners(banners) {
+    try {
+        localStorage.setItem(HERO_BANNERS_STORAGE_KEY, JSON.stringify(banners));
+    } catch (_) { }
+}
+
+async function syncHeroBannersToServer(banners) {
+    const endpoints = ['/api/admin/banners', '/api/banners'];
+    for (const url of endpoints) {
+        try {
+            const res = await fetch(url, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ banners })
+            });
+            if (res.ok) return true;
+        } catch (_) { }
+    }
+    return false;
+}
 
 function HeroBannerSlideImage({ banner }) {
     const candidates = useMemo(() => {
@@ -1725,16 +1899,23 @@ function HeroBannerSlideImage({ banner }) {
     useEffect(() => {
         setSrcIdx(0);
         setHidden(false);
-    }, [banner.id]);
+    }, [banner.id, banner.image]);
 
     const currentSrc = candidates[srcIdx];
 
-    if (hidden || !currentSrc) return null;
+    if (hidden || !currentSrc) {
+        return (
+            <div className="w-full h-56 sm:h-[360px] lg:h-[460px] bg-slate-900 text-white flex flex-col items-center justify-center p-6 text-center">
+                <span className="text-xs uppercase tracking-widest text-emerald-400 font-bold">B.JainRx Library</span>
+                <p className="text-lg sm:text-2xl font-extrabold mt-1">{banner.alt || 'Featured Homeopathy Banner'}</p>
+            </div>
+        );
+    }
 
     return (
         <img
             src={currentSrc}
-            alt={banner.alt || `Banner ${banner.code}`}
+            alt={banner.alt || `Banner ${banner.code || banner.id}`}
             onError={() => {
                 if (srcIdx + 1 < candidates.length) {
                     setSrcIdx(prev => prev + 1);
@@ -1748,14 +1929,26 @@ function HeroBannerSlideImage({ banner }) {
 }
 
 function Hero3DBannerShowcase({
+    banners = DEFAULT_HERO_BANNERS,
     setSelectedCategoryFilter,
     scrollToHomeSection
 }) {
+    const activeBanners = useMemo(() => {
+        const baseList = getBaseHeroBanners();
+        const list = Array.isArray(banners) && banners.length > 0 ? banners : baseList;
+        const enabled = list.filter(b => b && b.isActive !== false);
+        return enabled.length > 0 ? enabled : list;
+    }, [banners]);
+
     const [activeIdx, setActiveIdx] = useState(0);
     const [paused, setPaused] = useState(false);
 
-    const total = BJAINRX_HERO_BANNERS.length;
+    const total = activeBanners.length;
     const safeIdx = activeIdx >= 0 && activeIdx < total ? activeIdx : 0;
+
+    useEffect(() => {
+        if (activeIdx >= total) setActiveIdx(0);
+    }, [activeIdx, total]);
 
     const nextBanner = useCallback(() => {
         setActiveIdx(prev => (prev + 1) % total);
@@ -1766,12 +1959,12 @@ function Hero3DBannerShowcase({
     }, [total]);
 
     useEffect(() => {
-        if (paused) return;
+        if (paused || total <= 1) return;
         const timer = setInterval(() => {
             nextBanner();
         }, 4200);
         return () => clearInterval(timer);
-    }, [paused, nextBanner]);
+    }, [paused, nextBanner, total]);
 
     return (
         <section
@@ -1779,14 +1972,13 @@ function Hero3DBannerShowcase({
             onMouseLeave={() => setPaused(false)}
             className="relative w-full overflow-hidden border-b border-slate-200 bg-white">
             <div className="relative w-full overflow-hidden">
-                {/* 5 BANNERS ONE-BY-ONE SLIDING TRACK (NO TEXT / NO SEARCH / NO NUMBERS OVERLAY) */}
                 <div
                     style={{
                         width: `${total * 100}%`,
                         transform: `translateX(-${(safeIdx * 100) / total}%)`
                     }}
                     className="flex transition-transform duration-700 ease-in-out">
-                    {BJAINRX_HERO_BANNERS.map((b) => (
+                    {activeBanners.map((b) => (
                         <div
                             key={b.id}
                             style={{ width: `${100 / total}%` }}
@@ -1804,28 +1996,31 @@ function Hero3DBannerShowcase({
                     ))}
                 </div>
 
-                {/* LEFT / RIGHT SLIDE ARROWS */}
-                <button
-                    type="button"
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        prevBanner();
-                    }}
-                    aria-label="Previous Banner"
-                    className="absolute left-3 top-1/2 -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-black/35 hover:bg-black/55 text-white flex items-center justify-center text-xs cursor-pointer transition">
-                    <i className="fa-solid fa-chevron-left"></i>
-                </button>
+                {total > 1 && (
+                    <>
+                        <button
+                            type="button"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                prevBanner();
+                            }}
+                            aria-label="Previous Banner"
+                            className="absolute left-3 top-1/2 -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-black/35 hover:bg-black/55 text-white flex items-center justify-center text-xs cursor-pointer transition">
+                            <i className="fa-solid fa-chevron-left"></i>
+                        </button>
 
-                <button
-                    type="button"
-                    onClick={(e) => {
-                        e.stopPropagation();
-                        nextBanner();
-                    }}
-                    aria-label="Next Banner"
-                    className="absolute right-3 top-1/2 -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-black/35 hover:bg-black/55 text-white flex items-center justify-center text-xs cursor-pointer transition">
-                    <i className="fa-solid fa-chevron-right"></i>
-                </button>
+                        <button
+                            type="button"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                nextBanner();
+                            }}
+                            aria-label="Next Banner"
+                            className="absolute right-3 top-1/2 -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-black/35 hover:bg-black/55 text-white flex items-center justify-center text-xs cursor-pointer transition">
+                            <i className="fa-solid fa-chevron-right"></i>
+                        </button>
+                    </>
+                )}
             </div>
         </section>
     );
@@ -1906,6 +2101,375 @@ function SingleRowAutoCarousel({
     );
 }
 
+function AdminBannerManagerModal({
+    isOpen,
+    onClose,
+    banners,
+    onSaveBanners,
+    triggerToast
+}) {
+    const [draftBanners, setDraftBanners] = useState([]);
+    const [editingId, setEditingId] = useState(null);
+    const [formState, setFormState] = useState({
+        alt: '',
+        image: '',
+        targetId: 'all-books-sidebar-section',
+        category: '',
+        isActive: true
+    });
+    const [saving, setSaving] = useState(false);
+
+    useEffect(() => {
+        if (isOpen) {
+            setDraftBanners(Array.isArray(banners) ? banners.map(b => ({ ...b })) : [...BJAINRX_HERO_BANNERS]);
+            setEditingId(null);
+            setFormState({
+                alt: '',
+                image: '',
+                targetId: 'all-books-sidebar-section',
+                category: '',
+                isActive: true
+            });
+        }
+    }, [isOpen, banners]);
+
+    if (!isOpen) return null;
+
+    const compressUploadedImage = (file) => new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('File read failed'));
+        reader.onload = () => {
+            const img = new Image();
+            img.onerror = () => reject(new Error('Invalid image'));
+            img.onload = () => {
+                const maxW = 1920;
+                const scale = img.width > maxW ? maxW / img.width : 1;
+                const width = Math.round(img.width * scale);
+                const height = Math.round(img.height * scale);
+
+                const canvas = document.createElement('canvas');
+                canvas.width = width;
+                canvas.height = height;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) {
+                    resolve(String(reader.result));
+                    return;
+                }
+                ctx.drawImage(img, 0, 0, width, height);
+
+                const mime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+                const quality = mime === 'image/jpeg' ? 0.85 : undefined;
+                const dataUrl = quality !== undefined
+                    ? canvas.toDataURL(mime, quality)
+                    : canvas.toDataURL(mime);
+                resolve(dataUrl);
+            };
+            img.src = String(reader.result);
+        };
+        reader.readAsDataURL(file);
+    });
+
+    const handleFileUpload = async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        if (!file.type.startsWith('image/')) {
+            triggerToast?.('Please select a valid image file (PNG, JPG, WEBP).', 'error');
+            e.target.value = '';
+            return;
+        }
+        if (file.size > 8 * 1024 * 1024) {
+            triggerToast?.('Image size 8MB se kam rakhein.', 'error');
+            e.target.value = '';
+            return;
+        }
+        try {
+            const compressedDataUrl = await compressUploadedImage(file);
+            setFormState(prev => ({
+                ...prev,
+                image: compressedDataUrl,
+                fileName: file.name
+            }));
+            triggerToast?.('Image ready for banner!');
+        } catch (_) {
+            triggerToast?.('Image process karne mein problem aayi. Dusri image try karein.', 'error');
+        }
+    };
+
+    const handleAddOrUpdateBanner = (e) => {
+        e.preventDefault();
+        if (!formState.image.trim()) {
+            triggerToast?.('Pehle computer se Banner Image upload karein.', 'error');
+            return;
+        }
+
+        if (editingId !== null) {
+            setDraftBanners(prev => prev.map(item =>
+                item.id === editingId
+                    ? {
+                        ...item,
+                        alt: formState.alt.trim() || 'Homeopathy Library Banner',
+                        image: formState.image.trim(),
+                        targetId: formState.targetId.trim() || 'all-books-sidebar-section',
+                        category: formState.category.trim(),
+                        isActive: Boolean(formState.isActive)
+                    }
+                    : item
+            ));
+            triggerToast?.('Banner slide updated.');
+        } else {
+            const nextId = Date.now();
+            const codeNum = String(draftBanners.length + 1).padStart(2, '0');
+            setDraftBanners(prev => [
+                ...prev,
+                {
+                    id: nextId,
+                    code: codeNum,
+                    alt: formState.alt.trim() || `Banner ${codeNum}`,
+                    image: formState.image.trim(),
+                    fallbackImages: [],
+                    targetId: formState.targetId.trim() || 'all-books-sidebar-section',
+                    category: formState.category.trim(),
+                    isActive: Boolean(formState.isActive)
+                }
+            ]);
+            triggerToast?.('New banner slide added.');
+        }
+
+        setEditingId(null);
+        setFormState({
+            alt: '',
+            image: '',
+            fileName: '',
+            targetId: 'all-books-sidebar-section',
+            category: '',
+            isActive: true
+        });
+    };
+
+    const moveBanner = (index, dir) => {
+        const targetIdx = index + dir;
+        if (targetIdx < 0 || targetIdx >= draftBanners.length) return;
+        const copy = [...draftBanners];
+        const [moved] = copy.splice(index, 1);
+        copy.splice(targetIdx, 0, moved);
+        setDraftBanners(copy);
+    };
+
+    const deleteBanner = (id) => {
+        if (draftBanners.length <= 1) {
+            triggerToast?.('Kam se kam 1 banner active rehna zaroori hai.', 'error');
+            return;
+        }
+        setDraftBanners(prev => prev.filter(b => b.id !== id));
+    };
+
+    const handlePublishChanges = async () => {
+        setSaving(true);
+        try {
+            await onSaveBanners(draftBanners);
+            onClose();
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    return (
+        <div className="fixed inset-0 bg-slate-950/75 backdrop-blur-xs z-[110] flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
+            <div className="bg-white w-full max-w-5xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-auto max-h-[92vh] flex flex-col">
+                <div className="bg-[#0B1325] text-white px-5 py-4 flex items-center justify-between border-b border-slate-800 shrink-0">
+                    <div>
+                        <h3 className="text-base sm:text-lg font-black flex items-center gap-2">
+                            <i className="fa-solid fa-images text-[#00A884]"></i>
+                            <span>Home Page Banner Manager</span>
+                        </h3>
+                        <p className="text-[11px] text-slate-300">Add, update, reorder, or toggle home page hero banners.</p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="w-8 h-8 rounded-lg bg-white/10 hover:bg-red-600 text-white flex items-center justify-center cursor-pointer transition">
+                        <i className="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 bg-slate-50">
+                    {/* LEFT: ADD / EDIT FORM */}
+                    <form onSubmit={handleAddOrUpdateBanner} className="lg:col-span-5 bg-white p-4 rounded-xl border border-slate-200 space-y-3.5 h-fit text-xs">
+                        <h4 className="font-black text-sm text-[#0B1325] border-b pb-2">
+                            {editingId !== null ? 'Edit Banner Slide' : 'Add New Banner Slide'}
+                        </h4>
+
+                        <div>
+                            <label className="font-bold text-slate-700 block mb-1">Banner Title / Alt Text *</label>
+                            <input
+                                type="text"
+                                required
+                                value={formState.alt}
+                                onChange={e => setFormState({ ...formState, alt: e.target.value })}
+                                placeholder="e.g. Materia Medica Special Collection"
+                                className="w-full border border-slate-300 rounded-lg px-3 py-2 outline-none focus:border-[#00A884]"
+                            />
+                        </div>
+
+                        <div>
+                            <label className="font-bold text-slate-700 block mb-1">
+                                Upload Banner Image {editingId === null ? '*' : '(Optional - leave empty to keep current)'}
+                            </label>
+                            <input
+                                type="file"
+                                accept="image/*"
+                                required={editingId === null && !formState.image}
+                                onChange={handleFileUpload}
+                                className="w-full text-[11px] text-slate-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:font-bold file:bg-[#00A884]/15 file:text-[#00A884] hover:file:bg-[#00A884]/25 cursor-pointer border border-dashed border-slate-300 rounded-lg p-2 bg-slate-50"
+                            />
+                            {formState.fileName && (
+                                <p className="text-[11px] text-emerald-700 font-semibold mt-1 truncate">
+                                    Selected: {formState.fileName}
+                                </p>
+                            )}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2.5">
+                            <div>
+                                <label className="font-bold text-slate-700 block mb-1">Scroll Section ID</label>
+                                <select
+                                    value={formState.targetId}
+                                    onChange={e => setFormState({ ...formState, targetId: e.target.value })}
+                                    className="w-full border border-slate-300 rounded-lg px-2.5 py-2 font-semibold bg-white outline-none">
+                                    <option value="all-books-sidebar-section">Catalog / Books</option>
+                                    <option value="new-releases-section">New Releases</option>
+                                    <option value="most-read-section">Most Read</option>
+                                    <option value="catalog-section">Full Catalog</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label className="font-bold text-slate-700 block mb-1">Category Filter (Optional)</label>
+                                <input
+                                    type="text"
+                                    value={formState.category}
+                                    onChange={e => setFormState({ ...formState, category: e.target.value })}
+                                    placeholder="e.g. Materia Medica"
+                                    className="w-full border border-slate-300 rounded-lg px-2.5 py-2 outline-none focus:border-[#00A884]"
+                                />
+                            </div>
+                        </div>
+
+                        <label className="flex items-center gap-2 font-bold text-slate-700 pt-1 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={formState.isActive}
+                                onChange={e => setFormState({ ...formState, isActive: e.target.checked })}
+                                className="w-4 h-4 accent-[#00A884]"
+                            />
+                            <span>Show on Home Page Carousel</span>
+                        </label>
+
+                        {formState.image && (
+                            <div className="rounded-lg overflow-hidden border border-slate-200 bg-slate-100 p-1.5">
+                                <img
+                                    src={formState.image}
+                                    alt="Preview"
+                                    onError={e => { e.currentTarget.style.display = 'none'; }}
+                                    className="w-full h-24 object-cover rounded"
+                                />
+                            </div>
+                        )}
+
+                        <div className="flex items-center gap-2 pt-2">
+                            <button
+                                type="submit"
+                                className="flex-1 bg-[#00A884] hover:bg-emerald-700 text-white font-bold py-2.5 rounded-lg cursor-pointer transition">
+                                {editingId !== null ? 'Update Slide' : '+ Add Slide'}
+                            </button>
+                            {editingId !== null && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setEditingId(null);
+                                        setFormState({ alt: '', image: '', fileName: '', targetId: 'all-books-sidebar-section', category: '', isActive: true });
+                                    }}
+                                    className="px-3 py-2.5 bg-slate-200 text-slate-700 font-bold rounded-lg cursor-pointer">
+                                    Cancel
+                                </button>
+                            )}
+                        </div>
+                    </form>
+
+                    {/* RIGHT: SLIDES LIST & ORDER */}
+                    <div className="lg:col-span-7 space-y-3">
+                        <div className="flex items-center justify-between">
+                            <h4 className="font-black text-sm text-[#0B1325]">Configured Slides ({draftBanners.length})</h4>
+                            <button
+                                type="button"
+                                onClick={() => setDraftBanners(BJAINRX_HERO_BANNERS.map(b => ({ ...b })))}
+                                className="text-xs font-bold text-amber-700 hover:underline cursor-pointer">
+                                <i className="fa-solid fa-rotate-left mr-1"></i>Reset Default 5 Banners
+                            </button>
+                        </div>
+
+                        <div className="space-y-2.5">
+                            {draftBanners.map((b, idx) => (
+                                <div key={b.id} className="bg-white p-3 rounded-xl border border-slate-200 flex items-center justify-between gap-3">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                        <img
+                                            src={b.image}
+                                            alt={b.alt}
+                                            onError={e => { e.currentTarget.src = FALLBACK_BOOK_COVER; }}
+                                            className="w-20 h-12 object-cover rounded-lg border border-slate-200 shrink-0 bg-slate-100"
+                                        />
+                                        <div className="min-w-0">
+                                            <div className="flex items-center gap-1.5">
+                                                <span className="text-[10px] font-black bg-slate-900 text-white px-1.5 py-0.5 rounded">#{idx + 1}</span>
+                                                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${b.isActive !== false ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}`}>
+                                                    {b.isActive !== false ? 'Active' : 'Hidden'}
+                                                </span>
+                                            </div>
+                                            <p className="text-xs font-bold text-slate-900 truncate mt-1">{b.alt || 'Untitled Banner'}</p>
+                                            <p className="text-[10px] text-slate-500 truncate">{b.image}</p>
+                                        </div>
+                                    </div>
+
+                                    <div className="flex items-center gap-1 shrink-0 text-xs">
+                                        <button type="button" onClick={() => moveBanner(idx, -1)} disabled={idx === 0} title="Move Up" className="p-1.5 rounded hover:bg-slate-100 disabled:opacity-30 cursor-pointer">
+                                            <i className="fa-solid fa-arrow-up"></i>
+                                        </button>
+                                        <button type="button" onClick={() => moveBanner(idx, 1)} disabled={idx === draftBanners.length - 1} title="Move Down" className="p-1.5 rounded hover:bg-slate-100 disabled:opacity-30 cursor-pointer">
+                                            <i className="fa-solid fa-arrow-down"></i>
+                                        </button>
+                                        <button type="button" onClick={() => handleStartEdit(b)} title="Edit" className="p-1.5 rounded text-blue-600 hover:bg-blue-50 cursor-pointer">
+                                            <i className="fa-solid fa-pen"></i>
+                                        </button>
+                                        <button type="button" onClick={() => deleteBanner(b.id)} title="Delete" className="p-1.5 rounded text-red-600 hover:bg-red-50 cursor-pointer">
+                                            <i className="fa-solid fa-trash"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+
+                <div className="px-5 py-3.5 bg-white border-t border-slate-200 flex items-center justify-end gap-3 shrink-0">
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer">
+                        Cancel
+                    </button>
+                    <button
+                        type="button"
+                        disabled={saving}
+                        onClick={handlePublishChanges}
+                        className="px-5 py-2 rounded-xl bg-[#0B1325] hover:bg-slate-800 text-white font-bold text-xs shadow cursor-pointer flex items-center gap-2">
+                        <i className="fa-solid fa-check text-[#00A884]"></i>
+                        <span>{saving ? 'Saving Banners...' : 'Save & Update Home Banner'}</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
 // ----------------------------------------------------------------------
 // MAIN APPLICATION COMPONENT WITH INTERNAL BROWSER HISTORY ROUTER
 // ----------------------------------------------------------------------
@@ -1913,6 +2477,43 @@ function App() {
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('All');
     const [selectedDetailBook, setSelectedDetailBook] = useState(null);
+    const [heroBanners, setHeroBanners] = useState(() => loadPersistedHeroBanners());
+    const [isBannerManagerOpen, setIsBannerManagerOpen] = useState(false);
+
+    useEffect(() => {
+        let active = true;
+        (async () => {
+            for (const url of ['/api/admin/banners', '/api/banners']) {
+                try {
+                    const res = await fetch(url);
+                    if (!res.ok) continue;
+                    const data = await window.safeJsonParse(res);
+                    const list = Array.isArray(data) ? data : data?.banners;
+                    if (active && Array.isArray(list) && list.length > 0) {
+                        setHeroBanners(list);
+                        savePersistedHeroBanners(list);
+                        break;
+                    }
+                } catch (_) { }
+            }
+        })();
+        return () => { active = false; };
+    }, []);
+
+    const handleSaveHeroBanners = useCallback(async (updatedBanners) => {
+        const cleanList = Array.isArray(updatedBanners) && updatedBanners.length > 0
+            ? updatedBanners
+            : getBaseHeroBanners();
+        setHeroBanners(cleanList);
+        savePersistedHeroBanners(cleanList);
+        await syncHeroBannersToServer(cleanList);
+        const toastFn = typeof triggerToast === 'function'
+            ? triggerToast
+            : window.__bjainrxTriggerToast;
+        if (typeof toastFn === 'function') {
+            toastFn('Home page banners updated successfully!');
+        }
+    }, []);
 
     const handleOpenBookDetail = (bookItem) => {
         if (!bookItem) return;
@@ -4321,7 +4922,14 @@ function App() {
                                             <p className="text-xs text-slate-300 mt-0.5">Manage catalog, masters, approvals, and revenue in real time.</p>
                                         </div>
                                     </div>
-
+                                    <div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsBannerManagerOpen(true)}
+                                        className="bg-[#00A884] hover:bg-emerald-600 text-white font-bold px-4 py-2 rounded-xl text-xs transition flex items-center gap-2 cursor-pointer shadow-sm">
+                                        <i className="fa-solid fa-images"></i> Change Home Banner
+                                    </button>
+                                    </div>
                                     <button
                                         type="button"
                                         onClick={() => {
@@ -5040,6 +5648,7 @@ function App() {
                 {activeTab === 'store' && (
                     <main className="w-full overflow-x-hidden">
                         <Hero3DBannerShowcase
+                            banners={heroBanners}
                             storeBooks={storeBooks}
                             getBookAuthorName={getBookAuthorName}
                             getBookCategoryName={getBookCategoryName}
@@ -5885,7 +6494,15 @@ function App() {
                     user={user}
                     onClose={handleClosePdfModal}
                 />
+
             )}
+            <AdminBannerManagerModal
+                isOpen={isBannerManagerOpen}
+                onClose={() => setIsBannerManagerOpen(false)}
+                banners={heroBanners}
+                onSaveBanners={handleSaveHeroBanners}
+                triggerToast={triggerToast}
+            />
 
             {/* QUICK ADD CATEGORY MODAL */}
             {showAddCategoryModal && (

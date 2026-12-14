@@ -258,7 +258,9 @@
         const [activeBannerIdx, setActiveBannerIdx] = React.useState(0);
         const [isBannerPaused, setIsBannerPaused] = React.useState(false);
 
-        const homeopathyBanners = [
+        const READER_BANNERS_STORAGE_KEY = 'bjain_reader_profile_banners_v1';
+
+        const DEFAULT_HOMEOPATHY_BANNERS = [
             {
                 id: 'banner-01',
                 image: '/images/HomePageBanner/Anatomy_and_Physiology_Learning_Banner.png',
@@ -310,6 +312,135 @@
                 alt: 'Therapeutics Books on a Wooden Table'
             }
         ];
+
+        const [homeopathyBanners, setHomeopathyBanners] = React.useState(() => {
+            try {
+                const saved = localStorage.getItem(READER_BANNERS_STORAGE_KEY);
+                if (saved) {
+                    const parsed = JSON.parse(saved);
+                    if (Array.isArray(parsed)) return parsed;
+                }
+            } catch (_) { }
+            return DEFAULT_HOMEOPATHY_BANNERS;
+        });
+
+        const [showBannerManager, setShowBannerManager] = React.useState(false);
+        const [editingBannerId, setEditingBannerId] = React.useState(null);
+        const [bannerDraft, setBannerDraft] = React.useState({ image: '', alt: '' });
+
+        const persistHomeopathyBanners = (nextList) => {
+            setHomeopathyBanners(nextList);
+            try {
+                localStorage.setItem(READER_BANNERS_STORAGE_KEY, JSON.stringify(nextList));
+            } catch (_) { }
+            setActiveBannerIdx((prev) => {
+                if (!nextList.length) return 0;
+                return Math.min(prev, nextList.length - 1);
+            });
+        };
+
+        const compressBannerImageFile = (file, maxWidth = 1920, maxBytes = 8 * 1024 * 1024) =>
+            new Promise((resolve, reject) => {
+                if (!file || !file.type || !file.type.startsWith('image/')) {
+                    reject(new Error('Please select a valid image file (PNG, JPG, WEBP).'));
+                    return;
+                }
+                if (file.size > maxBytes) {
+                    reject(new Error('Image size must be 8 MB or less.'));
+                    return;
+                }
+
+                const reader = new FileReader();
+                reader.onerror = () => reject(new Error('Failed to read image file.'));
+                reader.onload = () => {
+                    const img = new Image();
+                    img.onerror = () => reject(new Error('Unable to load selected image.'));
+                    img.onload = () => {
+                        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+                        const targetW = Math.max(1, Math.round(img.width * scale));
+                        const targetH = Math.max(1, Math.round(img.height * scale));
+
+                        const canvas = document.createElement('canvas');
+                        canvas.width = targetW;
+                        canvas.height = targetH;
+                        const ctx = canvas.getContext('2d');
+                        if (!ctx) {
+                            resolve(String(reader.result || ''));
+                            return;
+                        }
+                        ctx.drawImage(img, 0, 0, targetW, targetH);
+
+                        const mimeType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+                        const quality = mimeType === 'image/jpeg' ? 0.84 : undefined;
+                        const dataUrl = quality ? canvas.toDataURL(mimeType, quality) : canvas.toDataURL(mimeType);
+                        resolve(dataUrl);
+                    };
+                    img.src = String(reader.result || '');
+                };
+                reader.readAsDataURL(file);
+            });
+
+        const handleBannerFileChange = async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+
+            try {
+                const compressedDataUrl = await compressBannerImageFile(file);
+                setBannerDraft((prev) => ({
+                    ...prev,
+                    image: compressedDataUrl,
+                    alt: prev.alt || file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ')
+                }));
+                if (typeof triggerToast === 'function') {
+                    triggerToast(`Uploaded "${file.name}". Click ${editingBannerId ? 'Update' : 'Add'} to save.`);
+                }
+            } catch (err) {
+                if (typeof triggerToast === 'function') {
+                    triggerToast(err?.message || 'Image upload failed.', 'error');
+                }
+            } finally {
+                e.target.value = '';
+            }
+        };
+
+        const handleSaveBannerItem = (e) => {
+            if (e && e.preventDefault) e.preventDefault();
+            const cleanImg = (bannerDraft.image || '').trim();
+            const cleanAlt = (bannerDraft.alt || '').trim() || 'Homeopathy Banner';
+            if (!cleanImg) {
+                if (typeof triggerToast === 'function') triggerToast('Please enter an image URL or upload a banner image.', 'error');
+                return;
+            }
+
+            if (editingBannerId) {
+                const updated = homeopathyBanners.map((b) =>
+                    b.id === editingBannerId ? { ...b, image: cleanImg, alt: cleanAlt } : b
+                );
+                persistHomeopathyBanners(updated);
+                if (typeof triggerToast === 'function') triggerToast('Banner updated.');
+            } else {
+                const newBanner = {
+                    id: `banner-${Date.now()}`,
+                    image: cleanImg,
+                    alt: cleanAlt
+                };
+                persistHomeopathyBanners([...homeopathyBanners, newBanner]);
+                if (typeof triggerToast === 'function') triggerToast('New banner added.');
+            }
+
+            setEditingBannerId(null);
+            setBannerDraft({ image: '', alt: '' });
+        };
+
+        const handleDeleteBannerItem = (bannerId) => {
+            const filtered = homeopathyBanners.filter((b) => b.id !== bannerId);
+            persistHomeopathyBanners(filtered);
+            if (editingBannerId === bannerId) {
+                setEditingBannerId(null);
+                setBannerDraft({ image: '', alt: '' });
+            }
+            if (typeof triggerToast === 'function') triggerToast('Banner deleted.');
+        };
 
         React.useEffect(() => {
             if (isBannerPaused || homeopathyBanners.length <= 1) return;
@@ -3176,6 +3307,26 @@
                                         <span>✎</span>
                                         <span>Edit Profile</span>
                                     </button>
+                                    {isAdminUser && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setMobileNavOpen(false);
+                                                setActiveSection('overview');
+                                                setShowBannerManager((prev) => !prev);
+                                            }}
+                                            className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center justify-between cursor-pointer leading-tight ${showBannerManager
+                                                ? 'bg-[#e3efe8] text-[#0b5d3b] font-semibold'
+                                                : 'text-slate-700 hover:bg-white/80'
+                                                }`}
+                                        >
+                                            <span className="flex items-center gap-2">
+                                                <span>🖼️</span>
+                                                <span>Manage Banners</span>
+                                            </span>
+                                            <span className="text-[10px] font-semibold text-[#0b5d3b]">{homeopathyBanners.length}</span>
+                                        </button>
+                                    )}
                                     <button
                                         type="button"
                                         onClick={(e) => {
@@ -3230,44 +3381,185 @@
                     <main className="lg:col-span-9 xl:col-span-10 w-full max-w-none p-3.5 sm:p-5 space-y-4">
                         {(() => {
                             const totalSlides = Array.isArray(homeopathyBanners) ? homeopathyBanners.length : 0;
-                            if (!totalSlides) return null;
-                            const safeIdx = ((Number(activeBannerIdx) || 0) % totalSlides + totalSlides) % totalSlides;
+                            const safeIdx = totalSlides > 0 ? (((Number(activeBannerIdx) || 0) % totalSlides) + totalSlides) % totalSlides : 0;
 
                             return (
-                                <div
-                                    onMouseEnter={() => {
-                                        if (typeof setIsBannerPaused === 'function') {
-                                            setIsBannerPaused(true);
-                                        }
-                                    }}
-                                    onMouseLeave={() => {
-                                        if (typeof setIsBannerPaused === 'function') {
-                                            setIsBannerPaused(false);
-                                        }
-                                    }}
-                                    className="w-full relative overflow-hidden rounded-xl border border-slate-200 bg-slate-900"
-                                >
-                                    <div
-                                        className="flex w-full transition-transform duration-700 ease-in-out"
-                                        style={{ transform: `translateX(-${safeIdx * 100}%)` }}
-                                    >
-                                        {homeopathyBanners.map((bn, idx) => (
+                                <div className="w-full space-y-2.5">
+                                    {totalSlides > 0 ? (
+                                        <div
+                                            onMouseEnter={() => {
+                                                if (typeof setIsBannerPaused === 'function') setIsBannerPaused(true);
+                                            }}
+                                            onMouseLeave={() => {
+                                                if (typeof setIsBannerPaused === 'function') setIsBannerPaused(false);
+                                            }}
+                                            className="w-full relative overflow-hidden rounded-xl border border-slate-200 bg-slate-900">
+                                        
                                             <div
-                                                key={bn?.id || `home-banner-${idx}`}
-                                                className="w-full shrink-0 flex items-center justify-center bg-slate-900"
-                                            >
-                                                <img
-                                                    src={bn?.image || '/images/default-cover.png'}
-                                                    alt={bn?.alt || `Banner ${idx + 1}`}
-                                                    onError={(e) => {
-                                                        e.currentTarget.onerror = null;
-                                                        e.currentTarget.src = '/images/default-cover.png';
-                                                    }}
-                                                    className="w-full h-auto max-h-[210px] sm:h-[290px] sm:max-h-none lg:h-[360px] object-contain sm:object-cover object-center block select-none"
-                                                />
+                                                className="flex w-full transition-transform duration-700 ease-in-out"
+                                                style={{ transform: `translateX(-${safeIdx * 100}%)` }}>
+                                            
+                                                {homeopathyBanners.map((bn, idx) => (
+                                                    <div
+                                                        key={bn?.id || `home-banner-${idx}`}
+                                                        className="w-full shrink-0 flex items-center justify-center bg-slate-900">
+                                                    
+                                                        <img
+                                                            src={bn?.image || '/images/default-cover.png'}
+                                                            alt={bn?.alt || `Banner ${idx + 1}`}
+                                                            onError={(e) => {
+                                                                e.currentTarget.onerror = null;
+                                                                e.currentTarget.src = '/images/default-cover.png';
+                                                            }}
+                                                            className="w-full h-auto max-h-[210px] sm:h-[290px] sm:max-h-none lg:h-[360px] object-contain sm:object-cover object-center block select-none"
+                                                        />
+                                                    </div>
+                                                ))}
                                             </div>
-                                        ))}
-                                    </div>
+
+                                            {isAdminUser && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setShowBannerManager((prev) => !prev)}
+                                                    className="absolute top-2.5 right-2.5 z-10 px-3 py-1.5 rounded-lg bg-slate-900/90 hover:bg-[#0b5d3b] text-white text-[11px] font-semibold border border-white/20 cursor-pointer leading-none">
+                                                
+                                                    {showBannerManager ? '✕ Close Banners' : `✎ Manage Banners (${totalSlides})`}
+                                                </button>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        isAdminUser && (
+                                            <div className="w-full rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 flex items-center justify-between gap-2">
+                                                <span className="text-xs text-slate-600">No banners active on user page.</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setShowBannerManager(true)}
+                                                    className="px-3 py-1.5 rounded-lg bg-[#0b5d3b] text-white text-xs font-semibold cursor-pointer leading-none">
+                                                
+                                                    + Add Banner
+                                                </button>
+                                            </div>
+                                        )
+                                    )}
+
+                                    {isAdminUser && showBannerManager && (
+                                        <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4 space-y-3">
+                                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                                                <div>
+                                                    <h3 className="text-xs sm:text-sm font-bold text-slate-900">
+                                                        Admin Banner Manager ({homeopathyBanners.length})
+                                                    </h3>
+                                                    <p className="text-[11px] text-slate-500">
+                                                        Add new banners, update existing ones, or delete any banner.
+                                                    </p>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => persistHomeopathyBanners(DEFAULT_HOMEOPATHY_BANNERS)}
+                                                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold cursor-pointer leading-none"
+                                                >
+                                                    Reset Default 10
+                                                </button>
+                                            </div>
+
+                                            <form onSubmit={handleSaveBannerItem} className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+                                                <label className="md:col-span-5 flex items-center justify-between gap-2 rounded-lg border border-dashed border-slate-300 hover:border-[#0b5d3b] bg-slate-50 hover:bg-emerald-50/40 px-3 py-2 text-xs text-slate-700 cursor-pointer transition">
+                                                    <span className="truncate font-medium">
+                                                        {bannerDraft.image ? '✓ Banner Image Ready (Click to Change)' : '📤 Click to Upload Banner Image'}
+                                                    </span>
+                                                    <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-semibold text-[#0b5d3b] shrink-0">
+                                                        Choose File
+                                                    </span>
+                                                    <input
+                                                        type="file"
+                                                        accept="image/*"
+                                                        onChange={handleBannerFileChange}
+                                                        className="hidden"
+                                                    />
+                                                </label>
+
+                                                <input
+                                                    type="text"
+                                                    value={bannerDraft.alt}
+                                                    onChange={(e) => setBannerDraft((prev) => ({ ...prev, alt: e.target.value }))}
+                                                    placeholder="Banner title / alt text"
+                                                    className="md:col-span-4 rounded-lg border border-slate-300 px-2.5 py-2 text-xs text-slate-900 focus:outline-none focus:border-[#0b5d3b]"
+                                                />
+
+                                                <div className="md:col-span-3 flex items-center gap-1.5">
+                                                    {bannerDraft.image && (
+                                                        <img
+                                                            src={bannerDraft.image}
+                                                            alt="Preview"
+                                                            className="w-10 h-8 object-cover rounded border border-slate-200 bg-slate-900 shrink-0"
+                                                        />
+                                                    )}
+                                                    <button
+                                                        type="submit"
+                                                        className="flex-1 py-2 px-3 rounded-lg bg-[#0b5d3b] hover:bg-[#094a2f] text-white text-xs font-semibold cursor-pointer leading-none"
+                                                    >
+                                                        {editingBannerId ? 'Update' : 'Add'}
+                                                    </button>
+                                                    {editingBannerId && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setEditingBannerId(null);
+                                                                setBannerDraft({ image: '', alt: '' });
+                                                            }}
+                                                            className="py-2 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs cursor-pointer leading-none"
+                                                            title="Cancel Edit"
+                                                        >
+                                                            ✕
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </form>
+
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 max-h-64 overflow-y-auto pr-1">
+                                                {homeopathyBanners.map((bn, idx) => (
+                                                    <div
+                                                        key={bn.id || idx}
+                                                        className="border border-slate-200 rounded-lg p-2 bg-slate-50/60 flex flex-col justify-between gap-2"
+                                                    >
+                                                        <div className="space-y-1.5">
+                                                            <img
+                                                                src={bn.image || '/images/default-cover.png'}
+                                                                alt={bn.alt || `Banner ${idx + 1}`}
+                                                                onError={(e) => {
+                                                                    e.currentTarget.onerror = null;
+                                                                    e.currentTarget.src = '/images/default-cover.png';
+                                                                }}
+                                                                className="w-full h-16 object-cover rounded bg-slate-900"
+                                                            />
+                                                            <div className="text-[11px] font-semibold text-slate-800 truncate" title={bn.alt}>
+                                                                {idx + 1}. {bn.alt || `Banner ${idx + 1}`}
+                                                            </div>
+                                                        </div>
+                                                        <div className="flex items-center gap-1.5">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setEditingBannerId(bn.id);
+                                                                    setBannerDraft({ image: bn.image || '', alt: bn.alt || '' });
+                                                                }}
+                                                                className="flex-1 py-1 px-2 rounded bg-white hover:bg-emerald-50 border border-slate-200 text-[#0b5d3b] text-[10px] font-semibold cursor-pointer leading-none"
+                                                            >
+                                                                Update
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleDeleteBannerItem(bn.id)}
+                                                                className="py-1 px-2 rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-semibold cursor-pointer leading-none"
+                                                            >
+                                                                Delete
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
                             );
                         })()}
