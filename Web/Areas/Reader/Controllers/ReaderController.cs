@@ -1,4 +1,5 @@
 ﻿using Application.DTOs;
+using Application.Interfaces;
 using BookPublishingSystem.Domain.Entities;
 using Domain.Entities;
 using Infrastructure.Persistence;
@@ -28,13 +29,15 @@ namespace Web.Areas.Reader.Controllers
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly SignInManager<ApplicationUser> _signInManager;
         private readonly IWebHostEnvironment _environment;
+        private readonly IBookContentService _bookContentService;
 
-        public ReaderController(ApplicationDbContext dbContext, UserManager<ApplicationUser> userManager, SignInManager<ApplicationUser> signInManager, IWebHostEnvironment environment)
+        public ReaderController(ApplicationDbContext dbContext, UserManager<ApplicationUser> userManager, SignInManager<ApplicationUser> signInManager, IWebHostEnvironment environment, IBookContentService bookContentService)
         {
             _dbContext = dbContext;
             _userManager = userManager;
             _signInManager = signInManager;
             _environment = environment;
+            _bookContentService = bookContentService;
         }
 
         private async Task EnsureSnapshotTableAsync()
@@ -977,6 +980,112 @@ namespace Web.Areas.Reader.Controllers
             public int StartPage { get; set; }
             public int EndPage { get; set; }
         }
+        [HttpGet("api/book-contents/{bookId:int}")]
+        [HttpGet("api/book-contents/{bookId:guid}")]
+        public async Task<IActionResult> GetBookContents(
+    [FromRoute] Guid bookId,
+    [FromQuery] string? type = null,
+    [FromQuery] string? search = null,
+    CancellationToken cancellationToken = default)
+        {
+            if (bookId == Guid.Empty)
+                return BadRequest(new { message = "Invalid bookId." });
+
+            var result = await _bookContentService.GetBookContentsAsync(bookId, type, search, cancellationToken);
+            return Ok(result);
+        }
+
+        [HttpGet("api/book-contents/{bookId:guid}/{itemId:int}/pdf")]
+        public async Task<IActionResult> GetBookContentItemPdf(
+            [FromRoute] Guid bookId,
+            [FromRoute] int itemId,
+            CancellationToken cancellationToken = default)
+        {
+            if (bookId == Guid.Empty || itemId == 0)
+                return BadRequest(new { message = "Invalid bookId or itemId." });
+
+            var item = await _bookContentService.GetContentItemByIdAsync(bookId, itemId, cancellationToken);
+            if (item is null)
+                return NotFound(new { message = "Content or remedy item not found." });
+
+            byte[]? pdfBytes = await _bookContentService.ExtractItemPdfAsync(
+                bookId,
+                itemId,
+                (Guid id, CancellationToken ct) => ReassembleFullPdfBytesAsync(id, ct),
+                cancellationToken);
+
+            if (pdfBytes is null || pdfBytes.Length == 0)
+                return NotFound(new { message = "Could not generate PDF for the selected item." });
+
+            Response.Headers["X-Content-Type-Options"] = "nosniff";
+            Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+            Response.Headers["Content-Disposition"] = "inline";
+
+            return File(pdfBytes, "application/pdf");
+        }
+        private async Task<byte[]?> ReassembleFullPdfBytesAsync(Guid bookId, CancellationToken cancellationToken)
+        {
+            var book = await _dbContext.Books.AsNoTracking().FirstOrDefaultAsync(b => b.Id == bookId, cancellationToken);
+            if (book == null) return null;
+
+            var alphaSegments = await _dbContext.BookSegmentsAlpha.Where(s => s.BookId == bookId).ToListAsync(cancellationToken);
+            var betaSegments = await _dbContext.BookSegmentsBeta.Where(s => s.BookId == bookId).ToListAsync(cancellationToken);
+            var gammaSegments = await _dbContext.BookSegmentsGamma.Where(s => s.BookId == bookId).ToListAsync(cancellationToken);
+
+            var combinedList = new List<SegmentNode>();
+            combinedList.AddRange(alphaSegments.Select(a => new SegmentNode { Id = a.Id, ParentId = a.ParentChunkId, Path = a.StorageRelativePath }));
+            combinedList.AddRange(betaSegments.Select(b => new SegmentNode { Id = b.Id, ParentId = b.ParentChunkId, Path = b.StorageRelativePath }));
+            combinedList.AddRange(gammaSegments.Select(g => new SegmentNode { Id = g.Id, ParentId = g.ParentChunkId, Path = g.StorageRelativePath }));
+
+            if (!combinedList.Any())
+            {
+                string physicalFilePath = Path.Combine(_environment.WebRootPath, "uploads", "books", $"{bookId}.pdf");
+                if (System.IO.File.Exists(physicalFilePath))
+                    return await System.IO.File.ReadAllBytesAsync(physicalFilePath, cancellationToken);
+
+                return null;
+            }
+
+            var orderedSegments = new List<SegmentNode>();
+            var current = combinedList.FirstOrDefault(s => s.ParentId == null);
+            while (current != null)
+            {
+                orderedSegments.Add(current);
+                current = combinedList.FirstOrDefault(s => s.ParentId == current.Id);
+            }
+            if (!orderedSegments.Any()) orderedSegments = combinedList;
+
+            var openedDocuments = new List<PdfDocument>();
+            try
+            {
+                using var outputDocument = new PdfDocument();
+                foreach (var seg in orderedSegments)
+                {
+                    string physicalPath = Path.Combine(_environment.ContentRootPath, seg.Path);
+                    if (System.IO.File.Exists(physicalPath))
+                    {
+                        var inputChunk = PdfReader.Open(physicalPath, PdfDocumentOpenMode.Import);
+                        openedDocuments.Add(inputChunk);
+                        for (int pageIdx = 0; pageIdx < inputChunk.PageCount; pageIdx++)
+                        {
+                            outputDocument.AddPage(inputChunk.Pages[pageIdx]);
+                        }
+                    }
+                }
+
+                if (outputDocument.PageCount == 0) return null;
+
+                using var ms = new MemoryStream();
+                outputDocument.Save(ms, false);
+                return ms.ToArray();
+            }
+            finally
+            {
+                foreach (var doc in openedDocuments) doc.Dispose();
+            }
+        }
+
+
     }
 
 }

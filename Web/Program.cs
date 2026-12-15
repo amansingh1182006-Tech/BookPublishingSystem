@@ -1,6 +1,7 @@
 using Application;
 using Application.Interfaces;
 using BookPublishingSystem.Domain.Entities;
+using BookPublishingSystem.Infrastructure.Services;
 using Infrastructure;
 using Infrastructure.Identity;
 using Infrastructure.Persistence;
@@ -36,6 +37,8 @@ builder.Services.AddScoped<IUserClaimsPrincipalFactory<ApplicationUser>, CustomC
 builder.Services.AddScoped<IStorageService, LocalSecureStorageService>();
 builder.Services.AddScoped<IChapterStreamService, DRMStreamService>();
 builder.Services.AddScoped<Application.Interfaces.IRoyaltyDistributionService, Infrastructure.Services.RoyaltyDistributionService>();
+builder.Services.AddScoped<IBookContentService, BookContentService>();
+builder.Services.AddScoped<BookContentExtractionService>();
 
 
 builder.Services.AddAuthorizationBuilder()

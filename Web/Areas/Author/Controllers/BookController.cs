@@ -1,6 +1,7 @@
 ﻿using Application.DTOs;
 using Application.Interfaces;
 using BookPublishingSystem.Domain.Entities;
+using BookPublishingSystem.Infrastructure.Services;
 using Infrastructure.Persistence;
 using Infrastructure.Storage;
 using Microsoft.AspNetCore.Authorization;
@@ -31,14 +32,16 @@ namespace Web.Areas.Author.Controllers
         private readonly LocalSecureStorageService _storageService;
         private readonly IWebHostEnvironment _environment;
         private readonly IConfiguration _configuration;
+        private readonly BookContentExtractionService _contentExtractor;
 
-        public BookController(ApplicationDbContext dbContext, UserManager<ApplicationUser> userManager, IStorageService storageService, IWebHostEnvironment environment, IConfiguration configuration)
+        public BookController(ApplicationDbContext dbContext, UserManager<ApplicationUser> userManager, IStorageService storageService, IWebHostEnvironment environment, IConfiguration configuration, BookContentExtractionService contentExtractor)
         {
             _dbContext = dbContext;
             _userManager = userManager;
             _storageService = (LocalSecureStorageService)storageService;
             _environment = environment;
             _configuration = configuration;
+            _contentExtractor = contentExtractor;
         }
 
         [HttpPost("upload-full-book")]
@@ -157,6 +160,7 @@ namespace Web.Areas.Author.Controllers
                 }
 
                 await _dbContext.SaveChangesAsync();
+                await SyncBookContentItemsAsync(book, dto.MainPdf);
 
                 return Ok(new
                 {
@@ -519,6 +523,7 @@ namespace Web.Areas.Author.Controllers
 
                 book.UpdatedAt = DateTime.UtcNow;
                 await _dbContext.SaveChangesAsync();
+                await SyncBookContentItemsAsync(book, dto.MainPdf);
 
                 return Ok(new { success = true, message = $"Book '{book.ItemName}' details updated successfully!" });
             }
@@ -793,6 +798,19 @@ namespace Web.Areas.Author.Controllers
             {
                 foreach (var doc in openedDocuments) doc.Dispose();
             }
+        }
+
+        private async Task SyncBookContentItemsAsync(Book book, Microsoft.AspNetCore.Http.IFormFile? pdfFile)
+        {
+            if (pdfFile == null || pdfFile.Length <= 0) return;
+
+            using var ms = new MemoryStream();
+            await pdfFile.CopyToAsync(ms);
+            await _contentExtractor.ExtractAndSaveFromPdfBytesAsync(
+                book.Id,
+                ms.ToArray(),
+                book.ItemName,
+                book.NoOfPages);
         }
     }
 }

@@ -421,6 +421,9 @@ function SecurePdfViewerModal({ book, user, onClose }) {
     const scrollRafRef = useRef(null);
     const zoomSettleTimerRef = useRef(null);
     const programmaticTimerRef = useRef(null);
+    const visiblePagesRef = useRef([]);
+    const pageNumberRef = useRef(1);
+    const slicedBlobUrlRef = useRef('');
 
     const [loading, setLoading] = useState(true);
     const [renderingPage, setRenderingPage] = useState(false);
@@ -433,6 +436,16 @@ function SecurePdfViewerModal({ book, user, onClose }) {
     const [pdfDoc, setPdfDoc] = useState(null);
     const [defaultPageAspect, setDefaultPageAspect] = useState(1.38);
 
+    // Backend Remedies, Content & Chapters filtering states
+    // 'all' | 'remedy' | 'chapter' | 'content'
+    const [contentFilterType, setContentFilterType] = useState('all');
+    const [contentItems, setContentItems] = useState([]);
+    const [loadingContents, setLoadingContents] = useState(false);
+    const [extractItemPdfMode, setExtractItemPdfMode] = useState(false);
+    const [activeSlicedItem, setActiveSlicedItem] = useState(null);
+    const [loadingSlicedPdf, setLoadingSlicedPdf] = useState(false);
+    const [reloadFullTrigger, setReloadFullTrigger] = useState(0);
+
     const [viewportSize, setViewportSize] = useState(() => ({
         width: typeof window !== 'undefined' ? window.innerWidth : 1280,
         height: typeof window !== 'undefined' ? window.innerHeight : 800
@@ -440,7 +453,6 @@ function SecurePdfViewerModal({ book, user, onClose }) {
 
     const isMobileViewport = viewportSize.width < 640;
 
-    // Controlled Text Zoom Limit (Same format & structure preserved)
     const MIN_TEXT_ZOOM = 0.90;
     const MAX_TEXT_ZOOM = 1.35;
 
@@ -466,6 +478,17 @@ function SecurePdfViewerModal({ book, user, onClose }) {
 
     const bookTitle = book?.itemName || book?.ItemName || book?.title || "Secured Book View";
     const bookAuthor = book?.authorName || book?.AuthorName || book?.author || "B. Jain Publishers";
+
+    useEffect(() => {
+        pageNumberRef.current = pageNumber;
+    }, [pageNumber]);
+
+    const revokeSlicedBlobUrl = useCallback(() => {
+        if (slicedBlobUrlRef.current) {
+            try { URL.revokeObjectURL(slicedBlobUrlRef.current); } catch (_) { }
+            slicedBlobUrlRef.current = '';
+        }
+    }, []);
 
     const rawCoverCandidate = useMemo(() => {
         if (!book || typeof book !== 'object') return '';
@@ -574,9 +597,10 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
             if (zoomSettleTimerRef.current) clearTimeout(zoomSettleTimerRef.current);
             if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
+            revokeSlicedBlobUrl();
             cancelAllActiveRenderTasks();
         };
-    }, [cancelAllActiveRenderTasks]);
+    }, [cancelAllActiveRenderTasks, revokeSlicedBlobUrl]);
 
     useEffect(() => {
         const onFsChange = () => {
@@ -629,7 +653,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                 overflow-anchor: none;
                 overflow-y: scroll;
                 overflow-x: hidden;
-                scroll-behavior: smooth;
+                scroll-behavior: auto;
                 scrollbar-width: thin;
                 scrollbar-color: rgba(107, 29, 82, 0.55) rgba(15, 23, 42, 0.08);
             }
@@ -700,7 +724,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             .drm-page-canvas-el {
                 display: block;
                 max-width: 100%;
-                transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+                transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
                 transform-origin: center top;
                 will-change: transform;
             }
@@ -738,7 +762,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                 z-index: 15;
                 box-sizing: border-box;
                 transform-origin: center center;
-                transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+                transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
                 will-change: transform;
             }
             .drm-pdf-text-layer > span {
@@ -754,25 +778,79 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         }
     }, []);
 
-    // Stable visible page list: does NOT shift while the user simply scrolls
+    // Fetch remedies, chapters & content items from /Reader/api/book-contents/{bookId}?type=...
+    useEffect(() => {
+        if (!realId) return;
+        const controller = new AbortController();
+        const encodedVal = encodeURIComponent(realId);
+
+        (async () => {
+            setLoadingContents(true);
+            try {
+                const params = new URLSearchParams();
+                if (contentFilterType && contentFilterType !== 'all') {
+                    params.set('type', contentFilterType);
+                }
+                if (tocSearch.trim()) {
+                    params.set('search', tocSearch.trim());
+                }
+                const qs = params.toString();
+                const url = `/Reader/api/book-contents/${encodedVal}${qs ? `?${qs}` : ''}`;
+                const res = await fetch(url, { credentials: 'include', signal: controller.signal });
+                if (!res.ok) {
+                    if (!controller.signal.aborted) setContentItems([]);
+                    return;
+                }
+                const data = await res.json();
+                const rawList = Array.isArray(data?.items)
+                    ? data.items
+                    : (Array.isArray(data?.Items) ? data.Items : (Array.isArray(data) ? data : []));
+
+                if (!controller.signal.aborted) {
+                    setContentItems(rawList.map((it, i) => ({
+                        id: it.id ?? it.Id ?? -(i + 1),
+                        title: it.title || it.Title || `Item ${i + 1}`,
+                        type: String(it.type ?? it.itemType ?? it.ItemType ?? 'chapter').toLowerCase(),
+                        parentTitle: it.parentTitle ?? it.ParentTitle ?? null,
+                        startPage: Math.max(1, parseInt(it.startPage ?? it.StartPage ?? it.page ?? 1, 10) || 1),
+                        endPage: Math.max(1, parseInt(it.endPage ?? it.EndPage ?? it.startPage ?? it.StartPage ?? 1, 10) || 1),
+                        sortOrder: it.sortOrder ?? it.SortOrder ?? (i + 1)
+                    })));
+                }
+            } catch (err) {
+                if (err?.name !== 'AbortError' && !controller.signal.aborted) {
+                    setContentItems([]);
+                }
+            } finally {
+                if (!controller.signal.aborted) setLoadingContents(false);
+            }
+        })();
+
+        return () => controller.abort();
+    }, [realId, contentFilterType, tocSearch, reloadFullTrigger]);
+
     const visiblePages = useMemo(() => {
         if (!numPages || numPages <= 0) return [];
         if (!continuousScrollMode) return [pageNumber];
 
         if (activeChapterRange && activeChapterRange.start && activeChapterRange.end) {
             const s = Math.max(1, Math.min(numPages, activeChapterRange.start));
-            const e = Math.max(s, Math.min(numPages, Math.min(activeChapterRange.end, s + 49)));
+            const e = Math.max(s, Math.min(numPages, Math.min(activeChapterRange.end, s + 59)));
             const arr = [];
             for (let p = s; p <= e; p++) arr.push(p);
             return arr;
         }
 
-        const batchStart = Math.max(1, renderWindowAnchor - 8);
-        const batchEnd = Math.min(numPages, batchStart + 43);
+        const batchStart = Math.max(1, Math.min(numPages, renderWindowAnchor - 10));
+        const batchEnd = Math.min(numPages, batchStart + 49);
         const pages = [];
         for (let p = batchStart; p <= batchEnd; p++) pages.push(p);
         return pages;
     }, [numPages, continuousScrollMode, activeChapterRange, pageNumber, renderWindowAnchor]);
+
+    useEffect(() => {
+        visiblePagesRef.current = visiblePages;
+    }, [visiblePages]);
 
     const markZoomingTemporarily = useCallback(() => {
         isZoomingRef.current = true;
@@ -889,18 +967,22 @@ function SecurePdfViewerModal({ book, user, onClose }) {
     }, [bookmarkStorageKey]);
 
     const toggleBookmark = () => {
+        const effectivePg = activeSlicedItem
+            ? Math.min(activeSlicedItem.endPage, activeSlicedItem.startPage + Math.max(0, pageNumber - 1))
+            : pageNumber;
+
         setBookmarks(prev => {
-            const exists = prev.some(b => b.page === pageNumber);
+            const exists = prev.some(b => b.page === effectivePg);
             let updated;
             if (exists) {
-                updated = prev.filter(b => b.page !== pageNumber);
+                updated = prev.filter(b => b.page !== effectivePg);
             } else {
-                const matchedSec = tocSections.find(s => s.page === pageNumber);
+                const matchedSec = tocSections.find(s => s.page === effectivePg);
                 updated = [
                     ...prev,
                     {
-                        page: pageNumber,
-                        label: matchedSec ? matchedSec.title : `Bookmarked Page ${pageNumber}`
+                        page: effectivePg,
+                        label: matchedSec ? matchedSec.title : `Bookmarked Page ${effectivePg}`
                     }
                 ].sort((a, b) => a.page - b.page);
             }
@@ -911,7 +993,12 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         });
     };
 
-    const isCurrentPageBookmarked = bookmarks.some(b => b.page === pageNumber);
+    const isCurrentPageBookmarked = useMemo(() => {
+        const effectivePg = activeSlicedItem
+            ? Math.min(activeSlicedItem.endPage, activeSlicedItem.startPage + Math.max(0, pageNumber - 1))
+            : pageNumber;
+        return bookmarks.some(b => b.page === effectivePg);
+    }, [bookmarks, pageNumber, activeSlicedItem]);
 
     const getTargetPageDimensions = useCallback((page) => {
         const baseViewport = page.getViewport({ scale: 1 });
@@ -995,7 +1082,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         ctx.restore();
     };
 
-    const renderKey = `1_${viewportSize.width}_${sidebarOpen ? 1 : 0}`;
+    const renderKey = `1_${viewportSize.width}_${sidebarOpen ? 1 : 0}_${activeSlicedItem ? `s_${activeSlicedItem.id}` : 'full'}`;
 
     const renderSinglePdfPage = useCallback(async (pageNum, expectedRenderKey) => {
         if (!pdfDoc) return;
@@ -1095,20 +1182,105 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                 const rootRect = scrollRoot.getBoundingClientRect();
                 const cardRect = cardEl.getBoundingClientRect();
                 const offsetTop = scrollRoot.scrollTop + (cardRect.top - rootRect.top) - 8;
-                scrollRoot.scrollTo({ top: Math.max(0, offsetTop), behavior: 'smooth' });
+                scrollRoot.scrollTo({ top: Math.max(0, offsetTop), behavior: 'auto' });
+            } else if (scrollRoot && targetPg === 1) {
+                scrollRoot.scrollTo({ top: 0, behavior: 'auto' });
             }
             programmaticTimerRef.current = setTimeout(() => {
                 isProgrammaticScrollRef.current = false;
-            }, 350);
+            }, 140);
         });
     }, []);
 
-    const handleSelectChapter = useCallback((startPg, endPg) => {
+    const handleLoadFullBookPdf = useCallback(() => {
+        revokeSlicedBlobUrl();
+        setActiveSlicedItem(null);
+        setActiveChapterRange(null);
+        setReloadFullTrigger(prev => prev + 1);
+    }, [revokeSlicedBlobUrl]);
+
+    const handleSelectChapter = useCallback(async (startPg, endPg, itemObj = null, forceSlicedPdf = false) => {
+        const shouldSlice = Boolean((extractItemPdfMode || forceSlicedPdf) && itemObj && itemObj.id > 0 && realId);
+
+        if (shouldSlice) {
+            setLoadingSlicedPdf(true);
+            setErrorMsg('');
+            try {
+                const encodedBookId = encodeURIComponent(realId);
+                const sliceUrl = `/Reader/api/book-contents/${encodedBookId}/${encodeURIComponent(itemObj.id)}/pdf`;
+                const res = await fetch(sliceUrl, {
+                    credentials: 'include',
+                    headers: { 'Accept': 'application/pdf' }
+                });
+                if (!res.ok) {
+                    throw new Error(`Sliced PDF request failed (Status: ${res.status})`);
+                }
+                const arrayBuffer = await res.arrayBuffer();
+                if (!arrayBuffer || arrayBuffer.byteLength === 0) {
+                    throw new Error("Sliced PDF returned empty content.");
+                }
+
+                await cancelAllActiveRenderTasks();
+                renderedKeyPerPageRef.current = {};
+
+                const loadingTask = window.pdfjsLib.getDocument({
+                    data: arrayBuffer,
+                    disableAutoFetch: false,
+                    disableStream: false
+                });
+                const slicedPdf = await loadingTask.promise;
+
+                isProgrammaticScrollRef.current = true;
+                setActiveSlicedItem({
+                    id: itemObj.id,
+                    title: itemObj.title,
+                    startPage: itemObj.startPage,
+                    endPage: itemObj.endPage
+                });
+                setActiveChapterRange({ start: 1, end: slicedPdf.numPages });
+                setPdfDoc(slicedPdf);
+                setNumPages(slicedPdf.numPages);
+                pageNumberRef.current = 1;
+                setPageNumber(1);
+                setRenderWindowAnchor(1);
+                setJumpPageInput('1');
+
+                if (containerRef.current) {
+                    containerRef.current.scrollTo({ top: 0, behavior: 'auto' });
+                }
+                if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
+                programmaticTimerRef.current = setTimeout(() => {
+                    isProgrammaticScrollRef.current = false;
+                }, 140);
+
+                if (isMobileViewport) setSidebarOpen(false);
+            } catch (err) {
+                setErrorMsg(err?.message || "Failed to load extracted item PDF.");
+            } finally {
+                setLoadingSlicedPdf(false);
+            }
+            return;
+        }
+
+        if (activeSlicedItem) {
+            revokeSlicedBlobUrl();
+            setActiveSlicedItem(null);
+            setActiveChapterRange({ start: startPg, end: endPg });
+            pageNumberRef.current = startPg;
+            setPageNumber(startPg);
+            setRenderWindowAnchor(startPg);
+            setJumpPageInput(String(startPg));
+            setReloadFullTrigger(prev => prev + 1);
+            if (isMobileViewport) setSidebarOpen(false);
+            return;
+        }
+
         isProgrammaticScrollRef.current = true;
         if (programmaticTimerRef.current) clearTimeout(programmaticTimerRef.current);
 
         setActiveChapterRange({ start: startPg, end: endPg });
         setRenderWindowAnchor(startPg);
+        pageNumberRef.current = startPg;
         setPageNumber(startPg);
         setJumpPageInput(String(startPg));
 
@@ -1119,19 +1291,18 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                 const rootRect = scrollRoot.getBoundingClientRect();
                 const cardRect = cardEl.getBoundingClientRect();
                 const offsetTop = scrollRoot.scrollTop + (cardRect.top - rootRect.top) - 8;
-                scrollRoot.scrollTo({ top: Math.max(0, offsetTop), behavior: 'smooth' });
+                scrollRoot.scrollTo({ top: Math.max(0, offsetTop), behavior: 'auto' });
             } else if (scrollRoot) {
                 scrollRoot.scrollTo({ top: 0, behavior: 'auto' });
             }
             programmaticTimerRef.current = setTimeout(() => {
                 isProgrammaticScrollRef.current = false;
-            }, 350);
-        }, 40);
+            }, 140);
+        }, 35);
 
         if (isMobileViewport) setSidebarOpen(false);
-    }, [isMobileViewport]);
+    }, [extractItemPdfMode, realId, cancelAllActiveRenderTasks, activeSlicedItem, revokeSlicedBlobUrl, isMobileViewport]);
 
-    // Scroll only updates current page indicator; never mutates visiblePages or chapter filter automatically
     const handleContainerScroll = useCallback(() => {
         if (!continuousScrollMode || isProgrammaticScrollRef.current || isZoomingRef.current) return;
         if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
@@ -1140,13 +1311,17 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             const scrollRoot = containerRef.current;
             if (!scrollRoot || isZoomingRef.current || isProgrammaticScrollRef.current) return;
 
+            const currentVisible = visiblePagesRef.current;
+            if (!currentVisible || currentVisible.length === 0) return;
+
             const rootRect = scrollRoot.getBoundingClientRect();
             const focusY = rootRect.top + rootRect.height * 0.35;
 
             let closestPage = null;
             let minDist = Infinity;
 
-            for (const pNum of visiblePages) {
+            for (let i = 0; i < currentVisible.length; i++) {
+                const pNum = currentVisible[i];
                 const cardEl = pageCardRefs.current[pNum];
                 if (!cardEl) continue;
                 const rect = cardEl.getBoundingClientRect();
@@ -1158,34 +1333,42 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                 }
             }
 
-            if (closestPage && closestPage !== pageNumber) {
+            if (closestPage && closestPage !== pageNumberRef.current) {
+                pageNumberRef.current = closestPage;
                 setPageNumber(closestPage);
                 setJumpPageInput(String(closestPage));
+
+                const idx = currentVisible.indexOf(closestPage);
+                if (idx !== -1 && (idx < 6 || idx > currentVisible.length - 8)) {
+                    setRenderWindowAnchor(prev => (Math.abs(prev - closestPage) >= 5 ? closestPage : prev));
+                }
             }
         });
-    }, [continuousScrollMode, visiblePages, pageNumber]);
+    }, [continuousScrollMode]);
 
     const handlePageChange = useCallback((direction) => {
-        if (!pdfDoc || loading || numPages <= 0) return;
+        if (!pdfDoc || loading || loadingSlicedPdf || numPages <= 0) return;
 
+        const curPg = pageNumberRef.current;
         const nextPg = direction === 'next'
-            ? Math.min(pageNumber + 1, numPages)
-            : Math.max(pageNumber - 1, 1);
+            ? Math.min(curPg + 1, numPages)
+            : Math.max(curPg - 1, 1);
 
-        if (nextPg === pageNumber) return;
+        if (nextPg === curPg) return;
 
-        if (activeChapterRange && (nextPg < activeChapterRange.start || nextPg > activeChapterRange.end)) {
+        if (!activeSlicedItem && activeChapterRange && (nextPg < activeChapterRange.start || nextPg > activeChapterRange.end)) {
             setActiveChapterRange(null);
         }
 
-        const inWindow = visiblePages.includes(nextPg);
+        const inWindow = visiblePagesRef.current.includes(nextPg);
         if (!inWindow) {
             setRenderWindowAnchor(nextPg);
         }
+        pageNumberRef.current = nextPg;
         setPageNumber(nextPg);
         setJumpPageInput(String(nextPg));
-        setTimeout(() => scrollToPageCard(nextPg), inWindow ? 20 : 60);
-    }, [pdfDoc, loading, numPages, pageNumber, activeChapterRange, visiblePages, scrollToPageCard]);
+        setTimeout(() => scrollToPageCard(nextPg), inWindow ? 15 : 45);
+    }, [pdfDoc, loading, loadingSlicedPdf, numPages, activeSlicedItem, activeChapterRange, scrollToPageCard]);
 
     useEffect(() => {
         const blockShortcuts = (e) => {
@@ -1266,7 +1449,10 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         let isMounted = true;
         setLoading(true);
         setErrorMsg('');
-        setActiveChapterRange(null);
+        if (reloadFullTrigger === 0) {
+            setActiveChapterRange(null);
+            setActiveSlicedItem(null);
+        }
         renderedKeyPerPageRef.current = {};
 
         const loadPdfStream = async () => {
@@ -1343,7 +1529,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                                     const firstRangeEnd = firstChap.endPage || Math.max(firstChap.page, nextChapPage - 1);
 
                                     const hasExplicitStart = Boolean(book?.initialPage || book?.lastReadPage);
-                                    if (!hasExplicitStart) {
+                                    if (!hasExplicitStart && reloadFullTrigger === 0) {
                                         initialPg = firstChap.page;
                                         initialChapterRange = { start: firstChap.page, end: firstRangeEnd };
                                     }
@@ -1396,6 +1582,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
 
                     setPdfDoc(pdf);
                     setNumPages(pdf.numPages);
+                    pageNumberRef.current = initialPg;
                     setPageNumber(initialPg);
                     setRenderWindowAnchor(initialPg);
                     setJumpPageInput(String(initialPg));
@@ -1414,10 +1601,10 @@ function SecurePdfViewerModal({ book, user, onClose }) {
 
         loadPdfStream();
         return () => { isMounted = false; };
-    }, [realId]);
+    }, [realId, reloadFullTrigger]);
 
     useEffect(() => {
-        if (!pdfDoc || !realId || numPages <= 0) return;
+        if (!pdfDoc || !realId || numPages <= 0 || activeSlicedItem) return;
         if (book?.itemType === 'Journal' || (book?.streamUrl && book.streamUrl.includes('/journal/'))) return;
 
         const saveTimer = setTimeout(() => {
@@ -1433,7 +1620,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         }, 1200);
 
         return () => clearTimeout(saveTimer);
-    }, [pdfDoc, realId, pageNumber, numPages, book]);
+    }, [pdfDoc, realId, pageNumber, numPages, book, activeSlicedItem]);
 
     const handleTextZoomIn = () => applyTextZoomChange(textZoomLevel + 0.05);
     const handleTextZoomOut = () => applyTextZoomChange(textZoomLevel - 0.05);
@@ -1449,23 +1636,64 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         e.preventDefault();
         const p = parseInt(jumpPageInput, 10);
         if (!isNaN(p) && p >= 1 && p <= numPages) {
-            setActiveChapterRange(null);
+            if (!activeSlicedItem) setActiveChapterRange(null);
             setRenderWindowAnchor(p);
+            pageNumberRef.current = p;
             setPageNumber(p);
-            setTimeout(() => scrollToPageCard(p), 40);
+            setTimeout(() => scrollToPageCard(p), 35);
         } else {
             setJumpPageInput(pageNumber.toString());
         }
     };
 
-    const filteredSections = useMemo(() => {
+    const displayedTocItems = useMemo(() => {
         const q = tocSearch.trim().toLowerCase();
-        if (!q) return tocSections;
-        return tocSections.filter(s =>
+
+        if (contentItems.length > 0) {
+            return contentItems.map((it, idx) => {
+                const nextStart = contentItems[idx + 1]?.startPage;
+                const computedEnd = it.endPage >= it.startPage
+                    ? it.endPage
+                    : (nextStart ? Math.max(it.startPage, nextStart - 1) : (numPages || it.startPage));
+                return {
+                    id: it.id,
+                    title: it.title,
+                    type: it.type,
+                    parentTitle: it.parentTitle,
+                    page: it.startPage,
+                    endPage: computedEnd,
+                    isSub: false
+                };
+            });
+        }
+
+        if (loadingContents) return [];
+
+        const baseList = tocSections.map((sec, idx) => {
+            const nextSecPage = tocSections[idx + 1]?.page || (numPages + 1);
+            const rangeEnd = sec.endPage || Math.max(sec.page, nextSecPage - 1);
+            return {
+                id: -(idx + 1),
+                title: sec.title,
+                type: 'chapter',
+                parentTitle: null,
+                page: sec.page,
+                endPage: rangeEnd,
+                isSub: Boolean(sec.isSub)
+            };
+        });
+
+        const typeFiltered = contentFilterType === 'all'
+            ? baseList
+            : baseList.filter(item => item.type === contentFilterType);
+
+        if (!q) return typeFiltered;
+        return typeFiltered.filter(s =>
             String(s.title || '').toLowerCase().includes(q) ||
+            String(s.parentTitle || '').toLowerCase().includes(q) ||
             String(s.page || '').includes(q)
         );
-    }, [tocSections, tocSearch]);
+    }, [contentItems, loadingContents, tocSections, tocSearch, contentFilterType, numPages]);
 
     const watermarkStamp = `${userEmail} • B. JAIN DRM`;
 
@@ -1481,7 +1709,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                     <button
                         type="button"
                         onClick={() => setSidebarOpen(prev => !prev)}
-                        title="Toggle Chapters & Table of Contents"
+                        title="Toggle Remedies, Content, Chapters & Table of Contents"
                         className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition cursor-pointer shrink-0">
                         <i className="fa-solid fa-bars text-xs"></i>
                     </button>
@@ -1496,7 +1724,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                             type="text"
                             value={tocSearch}
                             onChange={(e) => setTocSearch(e.target.value)}
-                            placeholder="Search chapters..."
+                            placeholder="Search remedies & chapters..."
                             className="w-full text-xs bg-transparent outline-none text-slate-800 placeholder:text-slate-400"
                         />
                         {tocSearch && (
@@ -1548,7 +1776,6 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                         />
                     </div>
 
-                    {/* Text Zoom Controls */}
                     <div className="flex items-center bg-black/25 rounded-md px-1 py-0.5 gap-0.5 text-xs font-bold border border-white/10">
                         <button
                             type="button"
@@ -1633,29 +1860,126 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                             </div>
                         </div>
 
+                        {/* Dropdown + Filter Chips: All | Remedies | Chapters | Content + Slice Mode Toggle */}
+                        {sidebarTab === 'toc' && (
+                            <div className="px-3 pt-2.5 pb-2 border-b border-slate-200/70 dark:border-slate-800 space-y-2 shrink-0">
+                                <div className="space-y-1">
+                                    <label
+                                        htmlFor="drm-content-type-dropdown"
+                                        className={`block text-[10px] font-extrabold uppercase tracking-wider ${themeConfig.sidebarSub}`}>
+                                        Browse By Type
+                                    </label>
+                                    <select
+                                        id="drm-content-type-dropdown"
+                                        value={contentFilterType}
+                                        onChange={(e) => setContentFilterType(e.target.value)}
+                                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-xs font-bold px-2.5 py-1.5 outline-none focus:border-[#6b1d52] cursor-pointer">
+                                        <option value="all">All Sections</option>
+                                        <option value="remedy">Remedies</option>
+                                        <option value="chapter">Chapters</option>
+                                        <option value="content">Content</option>
+                                    </select>
+                                </div>
+
+                                <div className="grid grid-cols-4 gap-1 bg-black/5 p-1 rounded-lg text-[10px] font-bold">
+                                    {[
+                                        { key: 'all', label: 'All' },
+                                        { key: 'remedy', label: 'Remedies' },
+                                        { key: 'chapter', label: 'Chapters' },
+                                        { key: 'content', label: 'Content' }
+                                    ].map((chip) => (
+                                        <button
+                                            key={chip.key}
+                                            type="button"
+                                            onClick={() => setContentFilterType(chip.key)}
+                                            className={`py-1 rounded-md transition cursor-pointer truncate px-0.5 ${contentFilterType === chip.key
+                                                ? 'bg-[#6b1d52] text-white shadow-xs'
+                                                : 'hover:bg-black/5 opacity-80'
+                                                }`}>
+                                            {chip.label}
+                                        </button>
+                                    ))}
+                                </div>
+
+                                <label className="flex items-center justify-between gap-2 text-[10px] font-semibold cursor-pointer select-none opacity-85">
+                                    <span className="truncate">Load sliced item PDF on click</span>
+                                    <input
+                                        type="checkbox"
+                                        checked={extractItemPdfMode}
+                                        onChange={(e) => setExtractItemPdfMode(e.target.checked)}
+                                        className="accent-[#6b1d52] cursor-pointer"
+                                    />
+                                </label>
+
+                                {activeSlicedItem && (
+                                    <div className="flex items-center justify-between gap-1.5 bg-amber-400/20 border border-amber-500/40 rounded-md px-2 py-1 text-[10px] font-bold">
+                                        <span className="truncate">Sliced: {activeSlicedItem.title}</span>
+                                        <button
+                                            type="button"
+                                            onClick={handleLoadFullBookPdf}
+                                            className="underline shrink-0 cursor-pointer">
+                                            Full Book
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
                         <div className="flex-1 overflow-y-auto p-3 space-y-1">
                             {sidebarTab === 'toc' ? (
                                 <>
-                                    {filteredSections.length > 0 ? filteredSections.map((sec, idx) => {
-                                        const nextSecPage = tocSections[idx + 1]?.page || (numPages + 1);
-                                        const rangeEnd = sec.endPage || Math.max(sec.page, nextSecPage - 1);
-                                        const isActive = pageNumber >= sec.page && pageNumber <= rangeEnd;
+                                    {loadingContents && displayedTocItems.length === 0 ? (
+                                        <p className={`text-xs text-center py-6 ${themeConfig.sidebarSub}`}>
+                                            Loading contents...
+                                        </p>
+                                    ) : displayedTocItems.length > 0 ? displayedTocItems.map((sec, idx) => {
+                                        const isSlicedMatch = activeSlicedItem && activeSlicedItem.id === sec.id;
+                                        const isActive = isSlicedMatch || (
+                                            !activeSlicedItem &&
+                                            pageNumber >= sec.page &&
+                                            pageNumber <= sec.endPage
+                                        );
                                         return (
-                                            <button
-                                                key={`${sec.page}-${idx}`}
-                                                type="button"
-                                                onClick={() => handleSelectChapter(sec.page, rangeEnd)}
-                                                className={`w-full text-left px-2.5 py-2 rounded-lg transition cursor-pointer flex items-start justify-between gap-2 ${isActive
+                                            <div
+                                                key={`${sec.type}-${sec.id}-${idx}`}
+                                                className={`w-full rounded-lg transition flex items-stretch gap-1 ${isActive
                                                     ? 'bg-[#6b1d52] text-white font-semibold shadow-sm'
                                                     : 'hover:bg-black/5'
                                                     }`}>
-                                                <span className={`text-[11px] leading-snug ${sec.isSub ? 'pl-2' : 'font-semibold'}`}>
-                                                    {sec.title}
-                                                </span>
-                                                <span className={`text-[10px] shrink-0 font-bold ${isActive ? 'text-amber-200' : themeConfig.sidebarSub}`}>
-                                                    P.{sec.page}
-                                                </span>
-                                            </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleSelectChapter(sec.page, sec.endPage, sec, false)}
+                                                    className="flex-1 text-left px-2.5 py-2 cursor-pointer flex items-start justify-between gap-2 min-w-0">
+                                                    <div className="min-w-0 flex-1">
+                                                        <span className={`block text-[11px] leading-snug ${sec.isSub ? 'pl-2' : 'font-semibold'}`}>
+                                                            {sec.title}
+                                                        </span>
+                                                        <span className={`block text-[9px] uppercase tracking-wide mt-0.5 ${isActive ? 'text-amber-200' : themeConfig.sidebarSub}`}>
+                                                            {sec.type}
+                                                        </span>
+                                                    </div>
+                                                    <span className={`text-[10px] shrink-0 font-bold ${isActive ? 'text-amber-200' : themeConfig.sidebarSub}`}>
+                                                        P.{sec.page}
+                                                    </span>
+                                                </button>
+
+                                                {sec.id > 0 && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={loadingSlicedPdf}
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            handleSelectChapter(sec.page, sec.endPage, sec, true);
+                                                        }}
+                                                        title="Open extracted PDF for this remedy/content/chapter only"
+                                                        className={`px-2 my-1.5 mr-1 rounded text-[9px] font-extrabold shrink-0 cursor-pointer transition ${isActive
+                                                            ? 'bg-white/20 hover:bg-white/30 text-white'
+                                                            : 'bg-[#6b1d52]/10 hover:bg-[#6b1d52]/20 text-[#6b1d52] dark:text-amber-200'
+                                                            }`}>
+                                                        PDF
+                                                    </button>
+                                                )}
+                                            </div>
                                         );
                                     }) : (
                                         <p className={`text-xs text-center py-6 ${themeConfig.sidebarSub}`}>
@@ -1670,11 +1994,15 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                                             key={bm.page}
                                             type="button"
                                             onClick={() => {
+                                                if (activeSlicedItem) {
+                                                    handleLoadFullBookPdf();
+                                                }
                                                 setActiveChapterRange(null);
                                                 setRenderWindowAnchor(bm.page);
+                                                pageNumberRef.current = bm.page;
                                                 setPageNumber(bm.page);
                                                 setJumpPageInput(String(bm.page));
-                                                setTimeout(() => scrollToPageCard(bm.page), 40);
+                                                setTimeout(() => scrollToPageCard(bm.page), 35);
                                                 if (isMobileViewport) setSidebarOpen(false);
                                             }}
                                             className={`w-full text-left px-2.5 py-2 rounded-lg text-xs flex items-center justify-between cursor-pointer ${pageNumber === bm.page ? 'bg-[#6b1d52] text-white font-bold' : 'hover:bg-black/5'
@@ -1720,10 +2048,12 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                     onTouchEnd={handleTouchEnd}
                     className={`flex-1 overflow-y-scroll overflow-x-hidden relative drm-reader-canvas-stage ${themeConfig.stageClass}`}>
                     <div ref={continuousContainerRef} className="drm-pdf-scroll-stack">
-                        {loading ? (
+                        {loading || loadingSlicedPdf ? (
                             <div className="m-auto bg-white px-6 py-5 rounded-xl flex flex-col items-center gap-3 text-slate-800 border border-slate-200 shadow-sm">
                                 <i className="fa-solid fa-book-open fa-fade text-3xl text-[#6b1d52]"></i>
-                                <span className="text-xs font-bold uppercase tracking-wider">Opening DRM Reader...</span>
+                                <span className="text-xs font-bold uppercase tracking-wider">
+                                    {loadingSlicedPdf ? 'Extracting Remedy / Section PDF...' : 'Opening DRM Reader...'}
+                                </span>
                             </div>
                         ) : errorMsg ? (
                             <div className="m-auto bg-red-50 border border-red-300 text-red-800 p-5 rounded-xl text-xs font-bold max-w-md text-center shadow-sm">
@@ -1733,19 +2063,25 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                             <div className={`w-full flex flex-col items-center gap-3.5 ${isBlurred ? 'blur-xl opacity-30' : ''}`}>
                                 {visiblePages.map((pgNum) => (
                                     <div
-                                        key={pgNum}
+                                        key={`${activeSlicedItem ? activeSlicedItem.id : 'full'}-${pgNum}`}
                                         ref={(el) => { pageCardRefs.current[pgNum] = el; }}
                                         className={`drm-pdf-page-sheet px-3 py-2.5 sm:px-4 sm:py-3 ${themeConfig.paperBg}`}>
 
                                         <div className="w-full flex items-center justify-between text-[10px] tracking-wider uppercase font-semibold opacity-65 pb-1.5 mb-2 border-b border-current/15">
-                                            <span className="truncate pr-2">{bookTitle}</span>
+                                            <span className="truncate pr-2">
+                                                {activeSlicedItem ? `${activeSlicedItem.title} (${bookTitle})` : bookTitle}
+                                            </span>
                                             <div className="flex items-center gap-2 shrink-0">
                                                 {isTextZoomed && (
                                                     <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold">
                                                         TXT {Math.round(textZoomLevel * 100)}%
                                                     </span>
                                                 )}
-                                                <span>PAGE {pgNum}</span>
+                                                <span>
+                                                    {activeSlicedItem
+                                                        ? `PAGE ${pgNum} (BOOK P.${Math.min(activeSlicedItem.endPage, activeSlicedItem.startPage + pgNum - 1)})`
+                                                        : `PAGE ${pgNum}`}
+                                                </span>
                                             </div>
                                         </div>
 
@@ -1787,7 +2123,16 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                         Page <strong>{pageNumber}</strong> of <strong>{numPages || '—'}</strong>
                     </span>
 
-                    {activeChapterRange && (
+                    {activeSlicedItem && (
+                        <button
+                            type="button"
+                            onClick={handleLoadFullBookPdf}
+                            className="text-[10px] bg-amber-500/20 text-amber-900 dark:text-amber-200 border border-amber-500/40 px-2 py-0.5 rounded font-bold cursor-pointer">
+                            Sliced: {activeSlicedItem.title} (Show Full Book)
+                        </button>
+                    )}
+
+                    {!activeSlicedItem && activeChapterRange && (
                         <button
                             type="button"
                             onClick={() => setActiveChapterRange(null)}
@@ -1810,14 +2155,14 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                 <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                     <button
                         type="button"
-                        disabled={pageNumber <= 1 || loading}
+                        disabled={pageNumber <= 1 || loading || loadingSlicedPdf}
                         onClick={() => handlePageChange('prev')}
                         className="px-2.5 sm:px-3.5 py-1 rounded-md bg-black/10 hover:bg-black/15 text-[11px] sm:text-xs font-bold disabled:opacity-35 transition cursor-pointer">
                         ← Prev
                     </button>
                     <button
                         type="button"
-                        disabled={pageNumber >= numPages || loading}
+                        disabled={pageNumber >= numPages || loading || loadingSlicedPdf}
                         onClick={() => handlePageChange('next')}
                         className="px-3 sm:px-4 py-1 rounded-md bg-[#6b1d52] hover:bg-[#551541] text-white text-[11px] sm:text-xs font-extrabold disabled:opacity-35 transition cursor-pointer shadow-sm">
                         Next →

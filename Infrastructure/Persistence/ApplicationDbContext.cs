@@ -2,6 +2,7 @@
 using BookPublishingSystem.Domain.Constants;
 using BookPublishingSystem.Domain.Entities;
 using Domain.Entities;
+using Infrastructure.Persistence.Configurations;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using System.Reflection.Emit;
@@ -46,6 +47,7 @@ namespace Infrastructure.Persistence
         public DbSet<SavedPaymentMethod> SavedPaymentMethods { get; set; }
         public DbSet<SubscriptionOrderIntent> SubscriptionOrderIntents { get; set; }
         public DbSet<SubscriptionPaymentTransaction> SubscriptionPaymentTransactions { get; set; }
+        public DbSet<BookContentItem> BookContentItems => Set<BookContentItem>();
 
         protected override void OnModelCreating(ModelBuilder builder)
         {
@@ -63,6 +65,26 @@ namespace Infrastructure.Persistence
 
                 entity.HasIndex(e => e.GatewayOrderId).IsUnique();
                 entity.HasIndex(e => new { e.UserId, e.Status });
+            });
+            builder.Entity<BookContentItem>(entity =>
+            {
+                entity.ToTable("BookContentItems", t =>
+                    t.HasCheckConstraint("CK_BookContentItems_PageRange", "[StartPage] >= 1 AND [EndPage] >= [StartPage]"));
+
+                entity.HasKey(e => e.Id);
+
+                entity.Property(e => e.ItemType)
+                    .IsRequired()
+                    .HasMaxLength(32);
+
+                entity.Property(e => e.Title)
+                    .IsRequired()
+                    .HasMaxLength(250);
+
+                entity.Property(e => e.ParentTitle)
+                    .HasMaxLength(250);
+
+                entity.HasIndex(e => new { e.BookId, e.ItemType, e.SortOrder, e.StartPage });
             });
 
             builder.Entity<ProcessedWebhookEvent>(entity =>
