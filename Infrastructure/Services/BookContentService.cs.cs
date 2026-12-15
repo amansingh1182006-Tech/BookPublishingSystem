@@ -220,7 +220,7 @@ public sealed class BookContentService : IBookContentService
         public int EndPage { get; set; }
     }
 
-    // Type normalization helper in BookContentService:
+    
     private static string NormalizeFilterType(string? type)
     {
         if (string.IsNullOrWhiteSpace(type)) return "all";

@@ -3,6 +3,8 @@ using Domain.Entities;
 using Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using PdfSharpCore.Pdf;
+using PdfSharpCore.Pdf.Content;
+using PdfSharpCore.Pdf.Content.Objects;
 using PdfSharpCore.Pdf.IO;
 using System;
 using System.Collections.Generic;
@@ -20,12 +22,8 @@ namespace BookPublishingSystem.Infrastructure.Services
         private readonly ApplicationDbContext _dbContext;
 
         private static readonly Regex ChapterRegex = new(
-            @"^(CHAPTER\s+[\divxlcdm]+|PART\s+[\divxlcdm]+|SECTION\s+[\divxlcdm]+|INTRODUCTION|PREFACE|CONTENTS|TABLE\s+OF\s+CONTENTS|MATERIA\s+MEDICA|REPERTORY|INDEX|APPENDIX)\b.*$",
+            @"^(CHAPTER\s+[\divxlcdm]+|CH\.\s*[\divxlcdm]+|PART\s+[\divxlcdm]+|SECTION\s+[\divxlcdm]+|UNIT\s+[\divxlcdm]+|INTRODUCTION|PREFACE|CONTENTS|TABLE\s+OF\s+CONTENTS|MATERIA\s+MEDICA|REPERTORY|INDEX|APPENDIX)\b.*$",
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
-        private static readonly Regex RemedyLineRegex = new(
-            @"^[A-Z][A-Z\s\-'\.]{2,55}$",
-            RegexOptions.Compiled);
 
         private static readonly HashSet<string> NoiseTokens = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -46,6 +44,7 @@ namespace BookPublishingSystem.Infrastructure.Services
         {
             var extractedItems = new List<BookContentItem>();
             int totalPages = totalPagesFallback > 0 ? totalPagesFallback : 1;
+            int sortOrder = 1;
 
             if (pdfBytes != null && pdfBytes.Length > 0)
             {
@@ -53,90 +52,89 @@ namespace BookPublishingSystem.Infrastructure.Services
                 using var doc = PdfReader.Open(ms, PdfDocumentOpenMode.Import);
                 totalPages = Math.Max(1, doc.PageCount);
 
-                // 1. Pehle PDF Outlines / Bookmarks check karein (agar PDF me TOC bookmarks hain)
+                
                 if (doc.Outlines != null && doc.Outlines.Count > 0)
                 {
-                    int sort = 1;
                     foreach (var outline in doc.Outlines)
                     {
-                        string title = outline.Title?.Trim() ?? string.Empty;
-                        if (string.IsNullOrWhiteSpace(title)) continue;
+                        cancellationToken.ThrowIfCancellationRequested();
+                        string rawTitle = CleanExtractedTitle(outline.Title ?? string.Empty);
+                        if (string.IsNullOrWhiteSpace(rawTitle) || IsWatermarkOrNoise(rawTitle))
+                            continue;
 
                         int startPage = 1;
                         if (outline.DestinationPage != null)
                         {
                             int pageIndex = FindDestinationPageIndex(doc, outline.DestinationPage);
-                            if (pageIndex >= 0) startPage = pageIndex + 1;
+                            if (pageIndex >= 0) startPage = Math.Min(totalPages, pageIndex + 1);
                         }
 
-                        string itemType = DetectItemType(title);
+                        string itemType = ClassifyItemType(rawTitle);
                         extractedItems.Add(new BookContentItem
                         {
                             BookId = bookId,
                             ItemType = itemType,
-                            Title = CleanTitle(title),
+                            Title = CleanTitle(rawTitle),
                             ParentTitle = itemType == "remedy" ? "Remedies" : null,
                             StartPage = startPage,
                             EndPage = startPage,
-                            SortOrder = sort++,
+                            SortOrder = sortOrder++,
                             CreatedAtUtc = DateTime.UtcNow
                         });
                     }
                 }
 
-                // 2. Agar Outlines nahi mile to PDF content stream text se headings/remedies/chapters nikaalein
+                
                 if (extractedItems.Count == 0)
                 {
-                    int sort = 1;
                     for (int p = 0; p < doc.PageCount; p++)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         int pageNum = p + 1;
-                        string pageText = ExtractReadableTextFromPage(doc.Pages[p]);
+                        string pageText = ExtractTextFromPdfPage(doc.Pages[p]);
+                        if (string.IsNullOrWhiteSpace(pageText))
+                            continue;
 
-                        if (string.IsNullOrWhiteSpace(pageText)) continue;
+                        var lines = pageText
+                            .Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
+                            .Select(l => CleanExtractedTitle(l))
+                            .Where(l => !string.IsNullOrWhiteSpace(l))
+                            .ToList();
 
-                        var lines = pageText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                        foreach (var rawLine in lines)
+                        foreach (var line in lines)
                         {
-                            string line = Regex.Replace(rawLine, @"\s+", " ").Trim();
-                            if (line.Length < 3 || line.Length > 75) continue;
-                            if (IsWatermarkOrNoise(line)) continue;
+                            if (IsWatermarkOrNoise(line))
+                                continue;
 
-                            if (ChapterRegex.IsMatch(line))
+                            if (IsLikelyHeadingOrRemedy(line))
                             {
-                                extractedItems.Add(new BookContentItem
+                                string itemType = ClassifyItemType(line);
+
+                                bool isDuplicate = extractedItems.Any(x =>
+                                    string.Equals(x.Title, CleanTitle(line), StringComparison.OrdinalIgnoreCase) &&
+                                    Math.Abs(x.StartPage - pageNum) <= 1);
+
+                                if (!isDuplicate)
                                 {
-                                    BookId = bookId,
-                                    ItemType = "chapter",
-                                    Title = CleanTitle(line),
-                                    ParentTitle = null,
-                                    StartPage = pageNum,
-                                    EndPage = pageNum,
-                                    SortOrder = sort++,
-                                    CreatedAtUtc = DateTime.UtcNow
-                                });
-                            }
-                            else if (IsLikelyRemedy(line))
-                            {
-                                extractedItems.Add(new BookContentItem
-                                {
-                                    BookId = bookId,
-                                    ItemType = "remedy",
-                                    Title = CleanTitle(line),
-                                    ParentTitle = "Remedies",
-                                    StartPage = pageNum,
-                                    EndPage = pageNum,
-                                    SortOrder = sort++,
-                                    CreatedAtUtc = DateTime.UtcNow
-                                });
+                                    extractedItems.Add(new BookContentItem
+                                    {
+                                        BookId = bookId,
+                                        ItemType = itemType,
+                                        Title = CleanTitle(line),
+                                        ParentTitle = itemType == "remedy" ? "Remedies" : null,
+                                        StartPage = pageNum,
+                                        EndPage = pageNum,
+                                        SortOrder = sortOrder++,
+                                        CreatedAtUtc = DateTime.UtcNow
+                                    });
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // 3. Agar PDF scanned/image-only hai ya koi heading nahi mili, to Content section create karein
+            
             if (extractedItems.Count == 0)
             {
                 extractedItems.Add(new BookContentItem
@@ -153,13 +151,12 @@ namespace BookPublishingSystem.Infrastructure.Services
             }
             else
             {
-                // EndPage calculate karein next item ke StartPage se pehle tak
                 for (int i = 0; i < extractedItems.Count; i++)
                 {
-                    int nextStart = (i + 1 < extractedItems.Count)
-                        ? extractedItems[i + 1].StartPage
-                        : totalPages;
-                    extractedItems[i].EndPage = Math.Max(extractedItems[i].StartPage, Math.Min(totalPages, Math.Max(extractedItems[i].StartPage, nextStart - 1)));
+                    int nextStart = (i + 1 < extractedItems.Count) ? extractedItems[i + 1].StartPage : totalPages + 1;
+                    extractedItems[i].EndPage = Math.Max(
+                        extractedItems[i].StartPage,
+                        Math.Min(totalPages, nextStart - 1));
                 }
             }
 
@@ -177,24 +174,45 @@ namespace BookPublishingSystem.Infrastructure.Services
                 _dbContext.BookContentItems.RemoveRange(existingItems);
             }
 
-            await _dbContext.BookContentItems.AddRangeAsync(distinctItems, cancellationToken);
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            if (distinctItems.Count > 0)
+            {
+                await _dbContext.BookContentItems.AddRangeAsync(distinctItems, cancellationToken);
+                await _dbContext.SaveChangesAsync(cancellationToken);
+            }
 
             return distinctItems.Count;
         }
 
-        private static string DetectItemType(string title)
+        private static string ClassifyItemType(string title)
         {
-            if (ChapterRegex.IsMatch(title)) return "chapter";
-            if (title.Equals(title.ToUpperInvariant()) && title.Length >= 3 && title.Length <= 50) return "remedy";
+            if (ChapterRegex.IsMatch(title))
+                return "chapter";
+
+            var lower = title.ToLowerInvariant();
+            if (Regex.IsMatch(lower, @"\b(chapter|ch\.|section|part|unit|appendix|introduction|index)\b"))
+                return "chapter";
+
+            if (Regex.IsMatch(lower, @"^[a-z][a-z\s\-\.']{2,45}$") && !lower.Contains("page"))
+                return "remedy";
+
             return "content";
         }
 
-        private static bool IsLikelyRemedy(string line)
+        private static bool IsLikelyHeadingOrRemedy(string line)
         {
-            if (!RemedyLineRegex.IsMatch(line)) return false;
-            int words = line.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-            return words is >= 1 and <= 5;
+            if (line.Length < 3 || line.Length > 90)
+                return false;
+            if (Regex.IsMatch(line, @"^\d+$"))
+                return false;
+            if (ChapterRegex.IsMatch(line) || Regex.IsMatch(line, @"^(chapter|ch\.|section|part|unit)\s+[\divxlcdm]+", RegexOptions.IgnoreCase))
+                return true;
+
+            int letters = line.Count(char.IsLetter);
+            if (letters < 3) return false;
+
+            int upperCount = line.Count(char.IsUpper);
+            double upperRatio = (double)upperCount / letters;
+            return upperRatio >= 0.65;
         }
 
         private static bool IsWatermarkOrNoise(string line)
@@ -207,9 +225,16 @@ namespace BookPublishingSystem.Infrastructure.Services
             return false;
         }
 
+        private static string CleanExtractedTitle(string input)
+        {
+            if (string.IsNullOrWhiteSpace(input)) return string.Empty;
+            string cleaned = Regex.Replace(input, @"\s+", " ").Trim();
+            return cleaned.Length > 140 ? cleaned[..140].Trim() : cleaned;
+        }
+
         private static string CleanTitle(string text)
         {
-            var cleaned = Regex.Replace(text, @"\s+", " ").Trim();
+            var cleaned = CleanExtractedTitle(text);
             if (cleaned.Equals(cleaned.ToUpperInvariant()) && cleaned.Length > 1)
             {
                 return System.Globalization.CultureInfo.InvariantCulture.TextInfo
@@ -218,29 +243,48 @@ namespace BookPublishingSystem.Infrastructure.Services
             return cleaned;
         }
 
-        private static string ExtractReadableTextFromPage(PdfPage page)
+        private static string ExtractTextFromPdfPage(PdfPage page)
         {
-            if (page.Contents == null || page.Contents.Elements.Count == 0)
-                return string.Empty;
-
-            var sb = new StringBuilder();
-            for (int i = 0; i < page.Contents.Elements.Count; i++)
+            try
             {
-                var item = page.Contents.Elements.GetObject(i) as PdfSharpCore.Pdf.PdfDictionary;
-                if (item?.Stream?.Value == null) continue;
-
-                string raw = Encoding.Latin1.GetString(item.Stream.Value);
-                foreach (Match m in Regex.Matches(raw, @"\(([^()\\]*(?:\\.[^()\\]*)*)\)"))
-                {
-                    string token = m.Groups[1].Value
-                        .Replace(@"\(", "(")
-                        .Replace(@"\)", ")")
-                        .Replace(@"\\", @"\");
-                    if (!string.IsNullOrWhiteSpace(token))
-                        sb.AppendLine(token);
-                }
+                var content = ContentReader.ReadContent(page);
+                var sb = new StringBuilder();
+                ExtractStrings(content, sb);
+                return sb.ToString();
             }
-            return sb.ToString();
+            catch
+            {
+                return string.Empty;
+            }
+        }
+
+        private static void ExtractStrings(CObject obj, StringBuilder sb)
+        {
+            switch (obj)
+            {
+                case CString cStr:
+                    if (!string.IsNullOrWhiteSpace(cStr.Value))
+                        sb.Append(cStr.Value);
+                    break;
+                case CArray cArr:
+                    foreach (var item in cArr)
+                        ExtractStrings(item, sb);
+                    break;
+                case CSequence cSeq:
+                    foreach (var item in cSeq)
+                        ExtractStrings(item, sb);
+                    break;
+                case COperator cOp:
+                    string opName = cOp.OpCode.Name.ToString();
+                    if (string.Equals(opName, "Tj", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(opName, "TJ", StringComparison.OrdinalIgnoreCase))
+                    {
+                        foreach (var operand in cOp.Operands)
+                            ExtractStrings(operand, sb);
+                        sb.AppendLine();
+                    }
+                    break;
+            }
         }
 
         private static int FindDestinationPageIndex(PdfDocument doc, object destination)

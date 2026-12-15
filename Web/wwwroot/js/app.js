@@ -174,9 +174,9 @@ window.smoothScrollToY = function (targetY, duration = 750) {
     const originalFetch = window.fetch;
     const apiCache = new Map();
     const inFlightRequests = new Map();
-    const CACHE_TTL_MS = 60 * 1000; // 1 minute smart cache for GET master APIs
+    const CACHE_TTL_MS = 60 * 1000; 
 
-    // Auto-detect base URL (works on localhost, IP:Port, or IIS virtual directory)
+    
     const getBaseUrl = () => {
         if (window.__APP_BASE_URL__) return window.__APP_BASE_URL__.replace(/\/$/, '');
         return window.location.origin;
@@ -189,7 +189,7 @@ window.smoothScrollToY = function (targetY, duration = 750) {
         return `${getBaseUrl()}${cleanPath}`;
     };
 
-    // Safe JSON parser to prevent "Unexpected end of JSON input" on 400/405/500
+    
     window.safeJsonParse = async function (response) {
         if (!response) return {};
         const text = await response.text();
@@ -201,7 +201,7 @@ window.smoothScrollToY = function (targetY, duration = 750) {
         }
     };
 
-    // Clear cache on data mutations (POST/PUT/DELETE)
+    
     window.clearApiCache = function (prefix = '') {
         if (!prefix) {
             apiCache.clear();
@@ -235,7 +235,7 @@ window.smoothScrollToY = function (targetY, duration = 750) {
             credentials: init.credentials || 'include'
         };
 
-        // Fast Cache & Deduplication for GET API requests (excluding binary PDF streams)
+        
         const isBinary = headers.get('Accept')?.includes('application/pdf');
         const cacheKey = `${method}:${url}`;
 
@@ -255,12 +255,12 @@ window.smoothScrollToY = function (targetY, duration = 750) {
             }
         }
 
-        // Invalidate cache automatically on write operations
+        
         if (isApiCall && ['POST', 'PUT', 'DELETE', 'PATCH'].includes(method)) {
             window.clearApiCache();
         }
 
-        // Timeout controller (25 seconds max so server doesn't hang UI)
+        
         const controller = new AbortController();
         const timeoutMs = isBinary ? 120000 : 25000;
         const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -286,7 +286,7 @@ window.smoothScrollToY = function (targetY, duration = 750) {
                     } catch (e) { }
                 }
 
-                // Store successful GET JSON responses in fast memory cache
+               
                 if (isApiCall && method === 'GET' && response.ok && !isBinary) {
                     const cloneForCache = response.clone();
                     const textBody = await cloneForCache.text();
@@ -436,8 +436,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
     const [pdfDoc, setPdfDoc] = useState(null);
     const [defaultPageAspect, setDefaultPageAspect] = useState(1.38);
 
-    // Backend Remedies, Content & Chapters filtering states
-    // 'all' | 'remedy' | 'chapter' | 'content'
+    
     const [contentFilterType, setContentFilterType] = useState('all');
     const [contentItems, setContentItems] = useState([]);
     const [loadingContents, setLoadingContents] = useState(false);
@@ -728,28 +727,38 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                 transform-origin: center top;
                 will-change: transform;
             }
-            .drm-persistent-watermark-layer {
+            .drm-small-logo-watermark-layer {
                 position: absolute;
                 inset: 0;
                 overflow: hidden;
                 pointer-events: none;
                 z-index: 25;
-                display: grid;
-                grid-template-columns: repeat(2, minmax(0, 1fr));
-                grid-template-rows: repeat(3, minmax(0, 1fr));
-                align-items: center;
-                justify-items: center;
-                padding: 8px;
             }
-            .drm-persistent-watermark-item {
-                font-size: 11px;
-                font-weight: 800;
-                letter-spacing: 0.04em;
-                color: rgba(190, 30, 45, 0.20);
-                transform: rotate(-28deg);
-                white-space: nowrap;
+            .drm-small-logo-watermark-spot {
+                position: absolute;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                gap: 2px;
+                opacity: 0.16;
                 user-select: none;
                 pointer-events: none;
+            }
+            .drm-small-logo-watermark-img {
+                width: 42px;
+                max-width: 42px;
+                height: auto;
+                max-height: 22px;
+                object-fit: contain;
+                display: block;
+            }
+            .drm-small-logo-watermark-label {
+                font-size: 7.5px;
+                font-weight: 700;
+                letter-spacing: 0.03em;
+                color: rgba(107, 29, 82, 0.75);
+                white-space: nowrap;
+                line-height: 1;
             }
             .drm-pdf-text-layer {
                 position: absolute;
@@ -1058,28 +1067,53 @@ function SecurePdfViewerModal({ book, user, onClose }) {
         const ctx = canvasEl.getContext('2d');
         if (!ctx || canvasEl.width === 0 || canvasEl.height === 0) return;
 
-        ctx.save();
-        const safeScale = Math.max(0.65, renderScale || 1);
-        const fontSize = Math.max(15, Math.round(15 * safeScale));
-        ctx.font = `900 ${fontSize}px 'Segoe UI', Arial, sans-serif`;
-        ctx.fillStyle = "rgba(190, 30, 45, 0.20)";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.rotate((-28 * Math.PI) / 180);
+        const w = canvasEl.width;
+        const h = canvasEl.height;
+        const spots = [
+            { x: w * 0.50, y: h * 0.50, rot: -14 }, // Beech (center)
+            { x: w * 0.15, y: h * 0.22, rot: -18 }, // Top-left side
+            { x: w * 0.85, y: h * 0.25, rot: 16 },  // Top-right side
+            { x: w * 0.14, y: h * 0.76, rot: 15 },  // Bottom-left side
+            { x: w * 0.86, y: h * 0.78, rot: -16 }  // Bottom-right side
+        ];
 
-        const watermarkText = `USER ID: ${email}  |  ${new Date().toLocaleDateString('en-IN')}  |  B. JAIN DRM`;
-        const textMetrics = ctx.measureText(watermarkText);
-        const stepX = Math.max(Math.round(textMetrics.width + 80 * safeScale), 260);
-        const stepY = Math.max(Math.round(145 * safeScale), 125);
+        const drawMiniTag = (imgEl = null) => {
+            ctx.save();
+            const safeScale = Math.max(0.75, Math.min(1.5, renderScale || 1));
+            const logoW = Math.round(38 * safeScale);
+            const logoH = imgEl && imgEl.naturalWidth > 0
+                ? Math.max(12, Math.round((imgEl.naturalHeight / imgEl.naturalWidth) * logoW))
+                : Math.round(18 * safeScale);
+            const fontSize = Math.max(7, Math.round(7.5 * safeScale));
 
-        const diag = Math.hypot(canvasEl.width, canvasEl.height);
-        for (let y = -diag; y < diag * 2; y += stepY) {
-            const rowOffset = (Math.abs(Math.round(y / stepY)) % 2) * (stepX / 2);
-            for (let x = -diag; x < diag * 2; x += stepX) {
-                ctx.fillText(watermarkText, x + rowOffset, y);
-            }
-        }
-        ctx.restore();
+            spots.forEach((sp) => {
+                ctx.save();
+                ctx.translate(sp.x, sp.y);
+                ctx.rotate((sp.rot * Math.PI) / 180);
+                ctx.globalAlpha = 0.15;
+
+                if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
+                    ctx.drawImage(imgEl, -logoW / 2, -logoH / 2 - (fontSize * 0.5), logoW, logoH);
+                }
+
+                ctx.font = `700 ${fontSize}px 'Segoe UI', Arial, sans-serif`;
+                ctx.fillStyle = "rgba(107, 29, 82, 0.85)";
+                ctx.textAlign = "center";
+                ctx.textBaseline = "top";
+                ctx.fillText(
+                    imgEl && imgEl.naturalWidth > 0 ? "B.jainRx" : `B.jainRx • ${email}`,
+                    0,
+                    imgEl && imgEl.naturalWidth > 0 ? (logoH / 2 - fontSize * 0.3) : 0
+                );
+                ctx.restore();
+            });
+            ctx.restore();
+        };
+
+        const logoImg = new Image();
+        logoImg.onload = () => drawMiniTag(logoImg);
+        logoImg.onerror = () => drawMiniTag(null);
+        logoImg.src = '/images/B.jainRxlogos.png';
     };
 
     const renderKey = `1_${viewportSize.width}_${sidebarOpen ? 1 : 0}_${activeSlicedItem ? `s_${activeSlicedItem.id}` : 'full'}`;
@@ -1194,6 +1228,7 @@ function SecurePdfViewerModal({ book, user, onClose }) {
 
     const handleLoadFullBookPdf = useCallback(() => {
         revokeSlicedBlobUrl();
+        renderedKeyPerPageRef.current = {};
         setActiveSlicedItem(null);
         setActiveChapterRange(null);
         setReloadFullTrigger(prev => prev + 1);
@@ -1213,7 +1248,18 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                     headers: { 'Accept': 'application/pdf' }
                 });
                 if (!res.ok) {
-                    throw new Error(`Sliced PDF request failed (Status: ${res.status})`);
+                    revokeSlicedBlobUrl();
+                    setActiveSlicedItem(null);
+                    setActiveChapterRange({ start: startPg, end: endPg });
+                    setRenderWindowAnchor(startPg);
+                    pageNumberRef.current = startPg;
+                    setPageNumber(startPg);
+                    setJumpPageInput(String(startPg));
+                    setErrorMsg('');
+                    setReloadFullTrigger(prev => prev + 1);
+
+                    if (isMobileViewport) setSidebarOpen(false);
+                    return;
                 }
                 const arrayBuffer = await res.arrayBuffer();
                 if (!arrayBuffer || arrayBuffer.byteLength === 0) {
@@ -1694,8 +1740,52 @@ function SecurePdfViewerModal({ book, user, onClose }) {
             String(s.page || '').includes(q)
         );
     }, [contentItems, loadingContents, tocSections, tocSearch, contentFilterType, numPages]);
+    const groupedTocSections = useMemo(() => {
+        if (!Array.isArray(displayedTocItems) || displayedTocItems.length === 0) return [];
+
+        const groups = [];
+        let currentGroup = {
+            key: 'default-section',
+            heading: 'Chapters, Remedies & Sections',
+            page: displayedTocItems[0]?.page || 1,
+            children: []
+        };
+
+        displayedTocItems.forEach((item, idx) => {
+            const isSectionHeader =
+                String(item.type || '').toLowerCase() === 'chapter' &&
+                /^section\b/i.test(String(item.title || '').trim());
+
+            if (isSectionHeader) {
+                if (currentGroup.children.length > 0 || groups.length > 0) {
+                    groups.push(currentGroup);
+                }
+                currentGroup = {
+                    key: `sec-${item.id || idx}`,
+                    heading: item.title,
+                    page: item.page,
+                    children: []
+                };
+            } else {
+                currentGroup.children.push({ ...item, _idx: idx });
+            }
+        });
+
+        if (currentGroup.children.length > 0 || groups.length === 0) {
+            groups.push(currentGroup);
+        }
+
+        return groups;
+    }, [displayedTocItems]);
 
     const watermarkStamp = `${userEmail} • B. JAIN DRM`;
+    const smallWatermarkSpots = [
+        { style: { top: '50%', left: '50%', transform: 'translate(-50%, -50%) rotate(-14deg)' } },
+        { style: { top: '20%', left: '14%', transform: 'translate(-50%, -50%) rotate(-18deg)' } },
+        { style: { top: '24%', left: '86%', transform: 'translate(-50%, -50%) rotate(16deg)' } },
+        { style: { top: '76%', left: '14%', transform: 'translate(-50%, -50%) rotate(15deg)' } },
+        { style: { top: '78%', left: '86%', transform: 'translate(-50%, -50%) rotate(-16deg)' } }
+    ];
 
     return (
         <div
@@ -1932,56 +2022,68 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                                         <p className={`text-xs text-center py-6 ${themeConfig.sidebarSub}`}>
                                             Loading contents...
                                         </p>
-                                    ) : displayedTocItems.length > 0 ? displayedTocItems.map((sec, idx) => {
-                                        const isSlicedMatch = activeSlicedItem && activeSlicedItem.id === sec.id;
-                                        const isActive = isSlicedMatch || (
-                                            !activeSlicedItem &&
-                                            pageNumber >= sec.page &&
-                                            pageNumber <= sec.endPage
-                                        );
-                                        return (
-                                            <div
-                                                key={`${sec.type}-${sec.id}-${idx}`}
-                                                className={`w-full rounded-lg transition flex items-stretch gap-1 ${isActive
-                                                    ? 'bg-[#6b1d52] text-white font-semibold shadow-sm'
-                                                    : 'hover:bg-black/5'
-                                                    }`}>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleSelectChapter(sec.page, sec.endPage, sec, false)}
-                                                    className="flex-1 text-left px-2.5 py-2 cursor-pointer flex items-start justify-between gap-2 min-w-0">
-                                                    <div className="min-w-0 flex-1">
-                                                        <span className={`block text-[11px] leading-snug ${sec.isSub ? 'pl-2' : 'font-semibold'}`}>
-                                                            {sec.title}
-                                                        </span>
-                                                        <span className={`block text-[9px] uppercase tracking-wide mt-0.5 ${isActive ? 'text-amber-200' : themeConfig.sidebarSub}`}>
-                                                            {sec.type}
-                                                        </span>
-                                                    </div>
-                                                    <span className={`text-[10px] shrink-0 font-bold ${isActive ? 'text-amber-200' : themeConfig.sidebarSub}`}>
-                                                        P.{sec.page}
-                                                    </span>
-                                                </button>
+                                    ) : groupedTocSections.length > 0 ? (
+                                        groupedTocSections.map((grp) => (
+                                            <div key={grp.key} className="mb-2.5 space-y-1">
+                                                <div className="px-2 py-1 rounded bg-black/5 text-[10px] font-extrabold uppercase tracking-wide flex items-center justify-between">
+                                                    <span className="truncate pr-1">{grp.heading}</span>
+                                                    <span className="shrink-0 opacity-75">P.{grp.page}</span>
+                                                </div>
 
-                                                {sec.id > 0 && (
-                                                    <button
-                                                        type="button"
-                                                        disabled={loadingSlicedPdf}
-                                                        onClick={(e) => {
-                                                            e.stopPropagation();
-                                                            handleSelectChapter(sec.page, sec.endPage, sec, true);
-                                                        }}
-                                                        title="Open extracted PDF for this remedy/content/chapter only"
-                                                        className={`px-2 my-1.5 mr-1 rounded text-[9px] font-extrabold shrink-0 cursor-pointer transition ${isActive
-                                                            ? 'bg-white/20 hover:bg-white/30 text-white'
-                                                            : 'bg-[#6b1d52]/10 hover:bg-[#6b1d52]/20 text-[#6b1d52] dark:text-amber-200'
-                                                            }`}>
-                                                        PDF
-                                                    </button>
-                                                )}
+                                                {grp.children.map((sec) => {
+                                                    const isSlicedMatch = activeSlicedItem && activeSlicedItem.id === sec.id;
+                                                    const isActive = isSlicedMatch || (
+                                                        !activeSlicedItem &&
+                                                        pageNumber >= sec.page &&
+                                                        pageNumber <= sec.endPage
+                                                    );
+
+                                                    return (
+                                                        <div
+                                                            key={`${sec.type}-${sec.id}-${sec._idx}`}
+                                                            className={`w-full rounded-lg transition flex items-stretch gap-1 ${isActive
+                                                                ? 'bg-[#6b1d52] text-white font-semibold shadow-sm'
+                                                                : 'hover:bg-black/5'
+                                                                }`}>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleSelectChapter(sec.page, sec.endPage, sec, false)}
+                                                                className="flex-1 text-left px-2.5 py-2 cursor-pointer flex items-start justify-between gap-2 min-w-0">
+                                                                <div className="min-w-0 flex-1">
+                                                                    <span className={`block text-[11px] leading-snug ${sec.isSub ? 'pl-2' : 'font-semibold'}`}>
+                                                                        {sec.title}
+                                                                    </span>
+                                                                    <span className={`block text-[9px] uppercase tracking-wide mt-0.5 ${isActive ? 'text-amber-200' : themeConfig.sidebarSub}`}>
+                                                                        {sec.type}
+                                                                    </span>
+                                                                </div>
+                                                                <span className={`text-[10px] shrink-0 font-bold ${isActive ? 'text-amber-200' : themeConfig.sidebarSub}`}>
+                                                                    P.{sec.page}
+                                                                </span>
+                                                            </button>
+
+                                                            {sec.id > 0 && (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={loadingSlicedPdf}
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        handleSelectChapter(sec.page, sec.endPage, sec, true);
+                                                                    }}
+                                                                    title="Open extracted PDF for this remedy/content/chapter only"
+                                                                    className={`px-2 my-1.5 mr-1 rounded text-[9px] font-extrabold shrink-0 cursor-pointer transition ${isActive
+                                                                        ? 'bg-white/20 hover:bg-white/30 text-white'
+                                                                        : 'bg-[#6b1d52]/10 hover:bg-[#6b1d52]/20 text-[#6b1d52] dark:text-amber-200'
+                                                                        }`}>
+                                                                    PDF
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })}
                                             </div>
-                                        );
-                                    }) : (
+                                        ))
+                                    ) : (
                                         <p className={`text-xs text-center py-6 ${themeConfig.sidebarSub}`}>
                                             No matching sections found.
                                         </p>
@@ -2098,13 +2200,25 @@ function SecurePdfViewerModal({ book, user, onClose }) {
                                                     ref={(el) => { pageTextLayerRefs.current[pgNum] = el; }}
                                                     className="drm-pdf-text-layer"
                                                 />
-                                                <div className="drm-persistent-watermark-layer" aria-hidden="true">
-                                                    <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
-                                                    <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
-                                                    <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
-                                                    <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
-                                                    <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
-                                                    <span className="drm-persistent-watermark-item">{watermarkStamp}</span>
+                                                <div className="drm-small-logo-watermark-layer" aria-hidden="true">
+                                                    {smallWatermarkSpots.map((spot, idx) => (
+                                                        <div
+                                                            key={idx}
+                                                            style={spot.style}
+                                                            className="drm-small-logo-watermark-spot">
+                                                            <img
+                                                                src="/images/B.jainRxlogos.png"
+                                                                alt="B.jainRx"
+                                                                className="drm-small-logo-watermark-img"
+                                                                onError={(e) => {
+                                                                    e.currentTarget.style.display = 'none';
+                                                                }}
+                                                            />
+                                                            <span className="drm-small-logo-watermark-label">
+                                                                B.jainRx
+                                                            </span>
+                                                        </div>
+                                                    ))}
                                                 </div>
                                             </div>
                                         </div>

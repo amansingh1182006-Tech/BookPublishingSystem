@@ -1,6 +1,7 @@
 ﻿using Application.DTOs;
 using Application.Interfaces;
 using BookPublishingSystem.Domain.Entities;
+using BookPublishingSystem.Infrastructure.Services;
 using Domain.Entities;
 using Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
@@ -982,110 +983,233 @@ namespace Web.Areas.Reader.Controllers
         }
         [HttpGet("api/book-contents/{bookId:int}")]
         [HttpGet("api/book-contents/{bookId:guid}")]
+        [HttpGet("api/book-contents/{bookId}")]
+        [HttpGet("api/book-contents/{bookId}")]
+        [HttpGet("api/book-contents/{bookId}")]
         public async Task<IActionResult> GetBookContents(
-    [FromRoute] Guid bookId,
+    string bookId,
+    [FromServices] BookContentExtractionService extractionService,
     [FromQuery] string? type = null,
     [FromQuery] string? search = null,
-    CancellationToken cancellationToken = default)
+    CancellationToken ct = default)
         {
-            if (bookId == Guid.Empty)
+            if (string.IsNullOrWhiteSpace(bookId))
                 return BadRequest(new { message = "Invalid bookId." });
 
-            var result = await _bookContentService.GetBookContentsAsync(bookId, type, search, cancellationToken);
-            return Ok(result);
-        }
+            string cleanBookId = bookId.Trim();
+            bool hasParsedGuid = Guid.TryParse(cleanBookId, out var parsedBookId);
+            Guid effectiveBookId = hasParsedGuid ? parsedBookId : Guid.Empty;
 
-        [HttpGet("api/book-contents/{bookId:guid}/{itemId:int}/pdf")]
-        public async Task<IActionResult> GetBookContentItemPdf(
-            [FromRoute] Guid bookId,
-            [FromRoute] int itemId,
-            CancellationToken cancellationToken = default)
-        {
-            if (bookId == Guid.Empty || itemId == 0)
-                return BadRequest(new { message = "Invalid bookId or itemId." });
+            var contentRows = await GetBookContentItemsByKeyAsync(cleanBookId, effectiveBookId, ct);
 
-            var item = await _bookContentService.GetContentItemByIdAsync(bookId, itemId, cancellationToken);
-            if (item is null)
-                return NotFound(new { message = "Content or remedy item not found." });
-
-            byte[]? pdfBytes = await _bookContentService.ExtractItemPdfAsync(
-                bookId,
-                itemId,
-                (Guid id, CancellationToken ct) => ReassembleFullPdfBytesAsync(id, ct),
-                cancellationToken);
-
-            if (pdfBytes is null || pdfBytes.Length == 0)
-                return NotFound(new { message = "Could not generate PDF for the selected item." });
-
-            Response.Headers["X-Content-Type-Options"] = "nosniff";
-            Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
-            Response.Headers["Content-Disposition"] = "inline";
-
-            return File(pdfBytes, "application/pdf");
-        }
-        private async Task<byte[]?> ReassembleFullPdfBytesAsync(Guid bookId, CancellationToken cancellationToken)
-        {
-            var book = await _dbContext.Books.AsNoTracking().FirstOrDefaultAsync(b => b.Id == bookId, cancellationToken);
-            if (book == null) return null;
-
-            var alphaSegments = await _dbContext.BookSegmentsAlpha.Where(s => s.BookId == bookId).ToListAsync(cancellationToken);
-            var betaSegments = await _dbContext.BookSegmentsBeta.Where(s => s.BookId == bookId).ToListAsync(cancellationToken);
-            var gammaSegments = await _dbContext.BookSegmentsGamma.Where(s => s.BookId == bookId).ToListAsync(cancellationToken);
-
-            var combinedList = new List<SegmentNode>();
-            combinedList.AddRange(alphaSegments.Select(a => new SegmentNode { Id = a.Id, ParentId = a.ParentChunkId, Path = a.StorageRelativePath }));
-            combinedList.AddRange(betaSegments.Select(b => new SegmentNode { Id = b.Id, ParentId = b.ParentChunkId, Path = b.StorageRelativePath }));
-            combinedList.AddRange(gammaSegments.Select(g => new SegmentNode { Id = g.Id, ParentId = g.ParentChunkId, Path = g.StorageRelativePath }));
-
-            if (!combinedList.Any())
+            
+            if (contentRows.Count == 0)
             {
-                string physicalFilePath = Path.Combine(_environment.WebRootPath, "uploads", "books", $"{bookId}.pdf");
-                if (System.IO.File.Exists(physicalFilePath))
-                    return await System.IO.File.ReadAllBytesAsync(physicalFilePath, cancellationToken);
-
-                return null;
-            }
-
-            var orderedSegments = new List<SegmentNode>();
-            var current = combinedList.FirstOrDefault(s => s.ParentId == null);
-            while (current != null)
-            {
-                orderedSegments.Add(current);
-                current = combinedList.FirstOrDefault(s => s.ParentId == current.Id);
-            }
-            if (!orderedSegments.Any()) orderedSegments = combinedList;
-
-            var openedDocuments = new List<PdfDocument>();
-            try
-            {
-                using var outputDocument = new PdfDocument();
-                foreach (var seg in orderedSegments)
+                var book = await FindBookByKeyAsync(cleanBookId, effectiveBookId, ct);
+                if (book != null)
                 {
-                    string physicalPath = Path.Combine(_environment.ContentRootPath, seg.Path);
-                    if (System.IO.File.Exists(physicalPath))
+                    byte[]? pdfBytes = await TryLoadBookPdfBytesAsync(book, ct);
+                    int fallbackPages = book.NoOfPages > 0 ? book.NoOfPages : 1;
+                    string title = book.ItemName ?? "Book";
+
+                    await extractionService.ExtractAndSaveFromPdfBytesAsync(
+                        effectiveBookId,
+                        pdfBytes,
+                        title,
+                        fallbackPages,
+                        ct);
+
+                    contentRows = await GetBookContentItemsByKeyAsync(cleanBookId, effectiveBookId, ct);
+                }
+            }
+
+            IEnumerable<BookContentItem> filtered = contentRows;
+
+            if (!string.IsNullOrWhiteSpace(type) && !string.Equals(type, "all", StringComparison.OrdinalIgnoreCase))
+            {
+                var normType = type.Trim().ToLowerInvariant();
+                filtered = filtered.Where(x => x.ItemType != null && x.ItemType.ToLowerInvariant() == normType);
+            }
+
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var q = search.Trim().ToLowerInvariant();
+                filtered = filtered.Where(x =>
+                    (x.Title != null && x.Title.ToLowerInvariant().Contains(q)) ||
+                    (x.ParentTitle != null && x.ParentTitle.ToLowerInvariant().Contains(q)));
+            }
+
+            var items = filtered
+                .OrderBy(x => x.SortOrder)
+                .ThenBy(x => x.StartPage)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.BookId,
+                    x.ItemType,
+                    x.Title,
+                    x.ParentTitle,
+                    x.StartPage,
+                    x.EndPage,
+                    x.SortOrder
+                })
+                .ToList();
+
+            return Ok(new { items });
+        }
+
+        private async Task<List<BookContentItem>> GetBookContentItemsByKeyAsync(
+     string rawBookId,
+     Guid parsedBookId,
+     CancellationToken ct)
+        {
+            var allRows = await _dbContext.BookContentItems
+                .AsNoTracking()
+                .ToListAsync(ct);
+
+            return allRows
+                .Where(x =>
+                {
+                    var val = x.BookId.ToString()?.Trim();
+                    if (string.IsNullOrWhiteSpace(val)) return false;
+
+                    if (parsedBookId != Guid.Empty && Guid.TryParse(val, out var rowGuid) && rowGuid == parsedBookId)
+                        return true;
+
+                    return string.Equals(val, rawBookId, StringComparison.OrdinalIgnoreCase);
+                })
+                .ToList();
+        }
+
+        private async Task<Book?> FindBookByKeyAsync(
+            string rawBookId,
+            Guid parsedBookId,
+            CancellationToken ct)
+        {
+            var allBooks = await _dbContext.Books
+                .AsNoTracking()
+                .ToListAsync(ct);
+
+            return allBooks.FirstOrDefault(b =>
+            {
+                var idVal = b.Id.ToString()?.Trim();
+                if (string.IsNullOrWhiteSpace(idVal)) return false;
+
+                if (parsedBookId != Guid.Empty && Guid.TryParse(idVal, out var bookGuid) && bookGuid == parsedBookId)
+                    return true;
+
+                if (int.TryParse(rawBookId, out var reqInt) && int.TryParse(idVal, out var bookInt) && bookInt == reqInt)
+                    return true;
+
+                return string.Equals(idVal, rawBookId, StringComparison.OrdinalIgnoreCase);
+            });
+        }
+        private async Task<byte[]?> TryLoadBookPdfBytesAsync(object book, CancellationToken ct)
+        {
+            if (book == null)
+                return null;
+
+            var bookType = book.GetType();
+            string[] candidatePropNames =
+            {
+        "PdfFilePath",
+        "PdfPath",
+        "FilePath",
+        "StoragePath",
+        "DocumentPath",
+        "PdfUrl"
+    };
+
+            foreach (var propName in candidatePropNames)
+            {
+                var prop = bookType.GetProperty(propName);
+                if (prop == null) continue;
+
+                var rawValue = prop.GetValue(book)?.ToString()?.Trim();
+                if (string.IsNullOrWhiteSpace(rawValue)) continue;
+
+                
+                if (!rawValue.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                    !rawValue.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    string fullPath = Path.IsPathRooted(rawValue)
+                        ? rawValue
+                        : Path.Combine(
+                            _environment?.WebRootPath ?? Directory.GetCurrentDirectory(),
+                            rawValue.TrimStart('~', '/', '\\'));
+
+                    if (System.IO.File.Exists(fullPath))
                     {
-                        var inputChunk = PdfReader.Open(physicalPath, PdfDocumentOpenMode.Import);
-                        openedDocuments.Add(inputChunk);
-                        for (int pageIdx = 0; pageIdx < inputChunk.PageCount; pageIdx++)
-                        {
-                            outputDocument.AddPage(inputChunk.Pages[pageIdx]);
-                        }
+                        return await System.IO.File.ReadAllBytesAsync(fullPath, ct);
+                    }
+
+                    string altPath = Path.Combine(
+                        Directory.GetCurrentDirectory(),
+                        rawValue.TrimStart('~', '/', '\\'));
+
+                    if (System.IO.File.Exists(altPath))
+                    {
+                        return await System.IO.File.ReadAllBytesAsync(altPath, ct);
                     }
                 }
-
-                if (outputDocument.PageCount == 0) return null;
-
-                using var ms = new MemoryStream();
-                outputDocument.Save(ms, false);
-                return ms.ToArray();
             }
-            finally
-            {
-                foreach (var doc in openedDocuments) doc.Dispose();
-            }
+
+            return null;
         }
+        [HttpGet("api/sliced-pdf/{bookId}")]
+        [HttpGet("api/book-contents/{bookId}/pdf")]
+        public async Task<IActionResult> GetSlicedContentPdf(
+    string bookId,
+    [FromQuery] int? itemId = null,
+    [FromQuery] int startPage = 1,
+    [FromQuery] int endPage = 1,
+    CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(bookId))
+                return BadRequest(new { message = "Invalid bookId." });
 
+            string cleanBookId = bookId.Trim();
+            bool hasParsedGuid = Guid.TryParse(cleanBookId, out var parsedBookId);
+            Guid effectiveBookId = hasParsedGuid ? parsedBookId : Guid.Empty;
 
+            if (itemId.HasValue && itemId.Value > 0)
+            {
+                var contentItem = await _dbContext.BookContentItems
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.Id == itemId.Value, ct);
+
+                if (contentItem != null)
+                {
+                    startPage = contentItem.StartPage;
+                    endPage = contentItem.EndPage;
+                }
+            }
+
+            var book = await FindBookByKeyAsync(cleanBookId, effectiveBookId, ct);
+            if (book == null)
+                return NotFound(new { message = "Book not found." });
+
+            byte[]? pdfBytes = await TryLoadBookPdfBytesAsync(book, ct);
+            if (pdfBytes == null || pdfBytes.Length == 0)
+                return NotFound(new { message = "PDF file not found on server for this book." });
+
+            using var inputMs = new MemoryStream(pdfBytes);
+            using var inputDoc = PdfReader.Open(inputMs, PdfDocumentOpenMode.Import);
+
+            int totalPages = Math.Max(1, inputDoc.PageCount);
+            int safeStart = Math.Clamp(startPage, 1, totalPages);
+            int safeEnd = Math.Clamp(endPage <= 0 ? safeStart : endPage, safeStart, totalPages);
+
+            using var outputDoc = new PdfDocument();
+            for (int p = safeStart - 1; p < safeEnd; p++)
+            {
+                outputDoc.AddPage(inputDoc.Pages[p]);
+            }
+
+            using var outMs = new MemoryStream();
+            outputDoc.Save(outMs, false);
+            return File(outMs.ToArray(), "application/pdf", $"section-{safeStart}-{safeEnd}.pdf");
+        }
     }
 
 }
