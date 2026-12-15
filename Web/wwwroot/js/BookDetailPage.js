@@ -260,6 +260,8 @@
 
         const bookPayload = {
             ...mergedBook,
+            id: bookId || mergedBook.id || mergedBook.bookId,
+            bookId: bookId || mergedBook.bookId || mergedBook.id,
             isUnlocked: true,
             hasAccess: true
         };
@@ -270,6 +272,8 @@
             await onReadBook(bookPayload);
         } else if (typeof onOpenBook === 'function') {
             await onOpenBook(bookPayload);
+        } else {
+            triggerToast && triggerToast('Reader handler not connected on this page.', 'error');
         }
     };
     return (

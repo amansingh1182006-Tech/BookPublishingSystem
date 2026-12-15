@@ -1343,7 +1343,7 @@
 
                 if (!allowed) {
                     if (user?.isLoggedIn) {
-                        openLockedBookDetailsPage(bk);
+                        openSubscriptionPlansForLockedBook(bk);
                     }
                     return;
                 }
@@ -1378,7 +1378,7 @@
                 return;
             }
             if (!user?.isLoggedIn) return;
-            openLockedBookDetailsPage(bk);
+            openSubscriptionPlansForLockedBook(bk);
         };
 
         const loadStoreCatalogAndJournals = React.useCallback(async (isMountedRef = { current: true }) => {
@@ -1429,48 +1429,48 @@
                         setJournalItems(activeJournals);
                     }
                 }
-
                 if (plansRes && plansRes.ok) {
                     const plansData = await plansRes.json().catch(() => []);
                     if (isMountedRef.current && Array.isArray(plansData)) {
                         setAllPlans(plansData);
-                    }
-                }
-                const matchedFreePlan = plansData.find((p) => {
-                    const nm = String(p?.planName || p?.PlanName || '').toLowerCase();
-                    const pr = Number(p?.priceIncludingTax ?? p?.PriceIncludingTax ?? p?.price ?? 0);
-                    return nm.includes('free') || pr <= 0;
-                });
 
-                if (matchedFreePlan) {
-                    const resolvedFree = resolveBooksFromPlanRaw(matchedFreePlan);
-                    if (resolvedFree.length > 0) {
-                        setFreeBooks((prevFree) => (prevFree && prevFree.length > 0 ? prevFree : resolvedFree));
-                        setMyShelfBooks((prevShelf) => {
-                            const existing = new Set();
-                            prevShelf.forEach((item) => {
-                                const k = getBookId(item).toLowerCase();
-                                const tk = normalizeTitleKey(getBookTitle(item));
-                                if (k) existing.add(k);
-                                if (tk) existing.add(`t:${tk}`);
-                            });
-
-                            const additions = [];
-                            resolvedFree.forEach((bk) => {
-                                const k = getBookId(bk).toLowerCase();
-                                const tk = normalizeTitleKey(getBookTitle(bk));
-                                if ((!k || !existing.has(k)) && (!tk || !existing.has(`t:${tk}`))) {
-                                    if (k) existing.add(k);
-                                    if (tk) existing.add(`t:${tk}`);
-                                    additions.push({
-                                        ...bk,
-                                        sourcePlan: matchedFreePlan.planName || matchedFreePlan.PlanName || 'Free Starter Plan'
-                                    });
-                                }
-                            });
-
-                            return additions.length > 0 ? [...additions, ...prevShelf] : prevShelf;
+                        const matchedFreePlan = plansData.find((p) => {
+                            const nm = String(p?.planName || p?.PlanName || '').toLowerCase();
+                            const pr = Number(p?.priceIncludingTax ?? p?.PriceIncludingTax ?? p?.price ?? 0);
+                            return nm.includes('free') || pr <= 0;
                         });
+
+                        if (matchedFreePlan) {
+                            const resolvedFree = resolveBooksFromPlanRaw(matchedFreePlan);
+                            if (resolvedFree.length > 0) {
+                                setFreeBooks((prevFree) => (prevFree && prevFree.length > 0 ? prevFree : resolvedFree));
+                                setMyShelfBooks((prevShelf) => {
+                                    const existing = new Set();
+                                    prevShelf.forEach((item) => {
+                                        const k = getBookId(item).toLowerCase();
+                                        const tk = normalizeTitleKey(getBookTitle(item));
+                                        if (k) existing.add(k);
+                                        if (tk) existing.add(`t:${tk}`);
+                                    });
+
+                                    const additions = [];
+                                    resolvedFree.forEach((bk) => {
+                                        const k = getBookId(bk).toLowerCase();
+                                        const tk = normalizeTitleKey(getBookTitle(bk));
+                                        if ((!k || !existing.has(k)) && (!tk || !existing.has(`t:${tk}`))) {
+                                            if (k) existing.add(k);
+                                            if (tk) existing.add(`t:${tk}`);
+                                            additions.push({
+                                                ...bk,
+                                                sourcePlan: matchedFreePlan.planName || matchedFreePlan.PlanName || 'Free Starter Plan'
+                                            });
+                                        }
+                                    });
+
+                                    return additions.length > 0 ? [...additions, ...prevShelf] : prevShelf;
+                                });
+                            }
+                        }
                     }
                 }
             } catch (err) {
