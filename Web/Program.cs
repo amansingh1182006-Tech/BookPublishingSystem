@@ -39,6 +39,8 @@ builder.Services.AddScoped<IChapterStreamService, DRMStreamService>();
 builder.Services.AddScoped<Application.Interfaces.IRoyaltyDistributionService, Infrastructure.Services.RoyaltyDistributionService>();
 builder.Services.AddScoped<IBookContentService, BookContentService>();
 builder.Services.AddScoped<BookContentExtractionService>();
+builder.Services.AddHttpClient();
+builder.Services.AddScoped<ISubscriptionCheckoutService, SubscriptionCheckoutService>();
 
 
 builder.Services.AddAuthorizationBuilder()

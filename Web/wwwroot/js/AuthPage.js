@@ -132,7 +132,7 @@ function OptionalProfileDetailsModal({
                     if (typeof onClose === "function") onClose();
                 }, 600);
             } else {
-                // Save locally even if endpoint isn't migrated yet so user never gets stuck
+                
                 if (typeof onSaved === "function") {
                     onSaved(payload);
                 }
@@ -356,7 +356,7 @@ function AuthPortalPage({
         }
     }, [isAuthenticated, hasPromptedAfterLogin, currentUserProfile]);
 
-    // Jab user "Sign In" / "Get Started" (activeTab === 'auth') par click kare, turant open karein
+    
     React.useEffect(() => {
         if (!isAuthenticated && forceOpen) {
             setIsVisible(true);
@@ -371,7 +371,7 @@ function AuthPortalPage({
         }
     }, [onBackToStore]);
 
-    // Har 4 second (4000ms) baad automatic transparent login page dikhayein
+    
     React.useEffect(() => {
         if (isAuthenticated) {
             setIsVisible(false);

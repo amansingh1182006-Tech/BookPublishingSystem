@@ -1,5 +1,36 @@
 ﻿
 const { useState, useEffect, useCallback, useMemo, useRef } = React;
+class AppErrorBoundary extends React.Component {
+    constructor(props) {
+        super(props);
+        this.state = { hasError: false, errorMessage: '' };
+    }
+    static getDerivedStateFromError(error) {
+        return { hasError: true, errorMessage: error?.message || 'Unexpected UI error' };
+    }
+    componentDidCatch(error, info) {
+        console.error('BJainRx ErrorBoundary caught:', error, info);
+    }
+    render() {
+        if (this.state.hasError) {
+            return (
+                <div className="min-h-screen flex items-center justify-center bg-slate-100 p-6 text-center">
+                    <div className="max-w-md bg-white p-6 rounded-2xl shadow border border-slate-200 space-y-3">
+                        <h2 className="text-base font-extrabold text-slate-900">Something went wrong</h2>
+                        <p className="text-xs text-slate-600">{this.state.errorMessage}</p>
+                        <button
+                            type="button"
+                            onClick={() => window.location.reload()}
+                            className="px-4 py-2 rounded-lg bg-[#00A884] text-white text-xs font-bold cursor-pointer">
+                            Reload Page
+                        </button>
+                    </div>
+                </div>
+            );
+        }
+        return this.props.children;
+    }
+}
 
 // ============================================================================
 // ULTRA-SMOOTH 60FPS PHYSICS SCROLL & 3D ENGINE (BROWSER-INDEPENDENT)
@@ -2975,10 +3006,16 @@ function App() {
     }, []);
 
     const handleOpenBookDetail = (bookItem) => {
+        if (typeof isAdmin !== 'undefined' && isAdmin) {
+            if (typeof handleOpenPdfModal === 'function') handleOpenPdfModal(bookItem);
+            return;
+        }
         if (!bookItem) return;
         setSelectedDetailBook(bookItem);
         setActiveTab('book-detail');
-        changeNavState({ activeTab: 'book-detail' });
+        if (typeof changeNavState === 'function') {
+            changeNavState({ activeTab: 'book-detail' });
+        }
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
     
@@ -4030,6 +4067,7 @@ function App() {
         }
 
         const targetId = bookObj.id || bookObj.Id || bookObj.bookId;
+        if (isAdmin) { await openBookWithSavedProgress(); return; }
 
         const openBookWithSavedProgress = async () => {
             let resumePage = bookObj.initialPage || bookObj.lastReadPage || 1;
@@ -5006,7 +5044,20 @@ function App() {
                         <span>Trusted by 60,000+ Homeopaths Worldwide | <strong>www.bjainrx.com</strong></span>
                     </span>
                     <div className="hidden md:flex items-center space-x-6 text-xs text-slate-300">
-                        <button type="button" onClick={() => scrollToHomeSection('about-us')} className="hover:text-emeraldPrimary transition cursor-pointer">About BJainRx</button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                if (typeof changeNavState === 'function') {
+                                    changeNavState({ activeTab: 'about-us' });
+                                } else if (typeof setActiveTab === 'function') {
+                                    setActiveTab('about-us');
+                                }
+                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                            className={`transition cursor-pointer ${activeTab === 'about-us' ? 'text-emeraldPrimary font-bold' : 'hover:text-emeraldPrimary'}`}
+                        >
+                            About BJainRx
+                        </button>
                         <button type="button" onClick={() => scrollToHomeSection('plans')} className="hover:text-emeraldPrimary transition cursor-pointer">Subscriptions</button>
                         <button type="button" onClick={() => scrollToHomeSection('contact')} className="hover:text-emeraldPrimary transition cursor-pointer"><i className="fa-solid fa-headset mr-1"></i> Support</button>
                     </div>
@@ -5046,7 +5097,20 @@ function App() {
                                 className={`transition cursor-pointer ${activeTab === 'store' ? 'text-emeraldPrimary font-bold' : 'hover:text-emeraldPrimary'}`}>
                                 Home
                             </button>
-                            <button type="button" onClick={() => scrollToHomeSection('about-us')} className="hover:text-emeraldPrimary transition cursor-pointer">About Us</button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (typeof changeNavState === 'function') {
+                                        changeNavState({ activeTab: 'about-us' });
+                                    } else if (typeof setActiveTab === 'function') {
+                                        setActiveTab('about-us');
+                                    }
+                                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                                }}
+                                className={`transition cursor-pointer ${activeTab === 'about-us' ? 'text-emeraldPrimary font-bold' : 'hover:text-emeraldPrimary'}`}
+                            >
+                                About Us
+                            </button>
 
                             {/* Categories Dropdown */}
                             <div className="relative group">
@@ -5883,6 +5947,28 @@ function App() {
                         </div>
                     );
                 })()}
+                {activeTab === 'about-us' && typeof window.BJainRxAboutPage === 'function' && (
+                    <window.BJainRxAboutPage
+                        onBackHome={() => {
+                            if (typeof setSelectedCategoryFilter === 'function') setSelectedCategoryFilter('All');
+                            if (typeof changeNavState === 'function') {
+                                changeNavState({ activeTab: 'store' });
+                            } else if (typeof setActiveTab === 'function') {
+                                setActiveTab('store');
+                            }
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        onExploreLibrary={() => {
+                            if (typeof setSelectedCategoryFilter === 'function') setSelectedCategoryFilter('All');
+                            if (typeof changeNavState === 'function') {
+                                changeNavState({ activeTab: 'store' });
+                            } else if (typeof setActiveTab === 'function') {
+                                setActiveTab('store');
+                            }
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                    />
+                )}
 
                 {activeTab === 'vendor-profile' && isVendor && (
                     VendorMasterComp ? (
@@ -8668,7 +8754,17 @@ function BulkLanguageGridContainer({ onSuccess, onCancel }) {
 }
 
 const containerElement = document.getElementById('root') || document.getElementById('main-app-container');
-if (containerElement) {
-    const root = ReactDOM.createRoot(containerElement);
-    root.render(<App />);
+if (containerElement && window.ReactDOM) {
+    const appTree = (
+        <AppErrorBoundary>
+            <App />
+        </AppErrorBoundary>
+    );
+
+    if (typeof ReactDOM.createRoot === 'function') {
+        const root = ReactDOM.createRoot(containerElement);
+        root.render(appTree);
+    } else if (typeof ReactDOM.render === 'function') {
+        ReactDOM.render(appTree, containerElement);
+    }
 }

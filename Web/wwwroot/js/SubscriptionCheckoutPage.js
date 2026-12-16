@@ -1,7 +1,28 @@
 ﻿(() => {
-    const { useState, useEffect, useMemo } = React;
+    const { useState, useEffect, useMemo, useRef } = React;
 
     const GST_RATE = 0.18;
+
+    const isGuidLike = (val) =>
+        typeof val === 'string' &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val.trim());
+
+    const loadRazorpaySdk = () =>
+        new Promise((resolve) => {
+            if (window.Razorpay) return resolve(true);
+            const existing = document.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+            if (existing) {
+                existing.addEventListener('load', () => resolve(true), { once: true });
+                existing.addEventListener('error', () => resolve(false), { once: true });
+                return;
+            }
+            const script = document.createElement('script');
+            script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+            script.async = true;
+            script.onload = () => resolve(true);
+            script.onerror = () => resolve(false);
+            document.body.appendChild(script);
+        });
 
     const pickValidPrice = (...candidates) => {
         for (const c of candidates) {
@@ -129,6 +150,14 @@
         onOpenManageSubscription,
         onSubscriptionActivated
     }) {
+        const isMountedRef = useRef(true);
+        useEffect(() => {
+            isMountedRef.current = true;
+            return () => {
+                isMountedRef.current = false;
+            };
+        }, []);
+
         const [step, setStep] = useState('checkout');
 
         const dynamicPlansList = useMemo(() => {
@@ -149,7 +178,7 @@
             } else if (dynamicPlansList.length > 0 && !dynamicPlansList.some((p) => p.id === activePlanId)) {
                 setActivePlanId(dynamicPlansList[0].id);
             }
-        }, [selectedPlanInput, dynamicPlansList]);
+        }, [selectedPlanInput, dynamicPlansList, activePlanId]);
 
         const selectedPlan = useMemo(() => {
             if (selectedPlanInput) {
@@ -337,6 +366,13 @@
             return record;
         };
 
+        const safeSetOutcome = (outcomeObj) => {
+            const savedRecord = persistSubscriptionRecord(outcomeObj);
+            if (!isMountedRef.current) return savedRecord;
+            setPaymentResult({ ...outcomeObj, record: savedRecord });
+            return savedRecord;
+        };
+
         const executePaymentAndSubscription = async (simulateFailure = false) => {
             if (!acceptTerms) {
                 setFormError('Please accept the Subscription Terms & Conditions before proceeding.');
@@ -349,6 +385,11 @@
                 if (typeof triggerToast === 'function') {
                     triggerToast('User email is required to activate subscription.', 'error');
                 }
+                return;
+            }
+
+            if (!simulateFailure && (!pricing.totalPayable || pricing.totalPayable <= 0)) {
+                setFormError('Invalid payable amount for selected plan.');
                 return;
             }
 
@@ -368,50 +409,28 @@
             setStep('status');
             window.scrollTo({ top: 0, behavior: 'smooth' });
 
-            const payload = {
-                transactionId: txnId,
-                planId: selectedPlan.id,
-                planName: selectedPlan.name,
-                userEmail: resolvedEmail,
-                UserEmail: resolvedEmail,
-                billingCycle: selectedPlan.billingFrequency.toUpperCase(),
-                billingFrequency: selectedPlan.billingFrequency,
-                durationDays: selectedPlan.durationDays,
-                baseAmount: pricing.baseAmount,
-                gstAmount: pricing.gstAmount,
-                finalPayableAmount: pricing.totalPayable,
-                paymentMethod,
-                paymentTokenRef:
-                    paymentMethod === 'card'
-                        ? `tok_${cardBrand.toLowerCase()}_${cardLast4 || '4242'}`
-                        : paymentMethod === 'upi'
-                            ? `upi_${upiId.trim()}`
-                            : `nb_${bankName.toLowerCase().replace(/\s+/g, '_')}`,
-                savePaymentMethod: Boolean(savePaymentMethod),
-                autoDebitEnabled: Boolean(enableAutoDebit),
-                recurringAuthorized: Boolean(enableAutoDebit && recurringConsent),
-                customer: {
-                    fullName: (customer.fullName || user?.fullName || '').trim(),
-                    email: resolvedEmail,
-                    mobile: (customer.mobile || '').trim()
+            if (simulateFailure) {
+                const failedData = {
+                    ...pendingState,
+                    paymentStatus: 'FAILED',
+                    subscriptionStatus: 'NOT_ACTIVATED',
+                    mandateStatus: 'MANDATE_FAILED',
+                    failureReason: 'Payment authorization was declined by issuer or cancelled.'
+                };
+                safeSetOutcome(failedData);
+                if (isMountedRef.current) setIsProcessing(false);
+                if (typeof triggerToast === 'function') {
+                    triggerToast('Payment failed. Your plan was not activated.', 'error');
                 }
-            };
+                return;
+            }
+
+            let settled = false;
 
             try {
-                if (simulateFailure) {
-                    const failedData = {
-                        ...pendingState,
-                        paymentStatus: 'FAILED',
-                        subscriptionStatus: 'NOT_ACTIVATED',
-                        mandateStatus: 'MANDATE_FAILED',
-                        failureReason: 'Payment authorization was declined by issuer or cancelled.'
-                    };
-                    persistSubscriptionRecord(failedData);
-                    setPaymentResult(failedData);
-                    if (typeof triggerToast === 'function') {
-                        triggerToast('Payment failed. Your plan was not activated.', 'error');
-                    }
-                    return;
+                const sdkLoaded = await loadRazorpaySdk();
+                if (!sdkLoaded || !window.Razorpay) {
+                    throw new Error('Razorpay checkout SDK could not load.');
                 }
 
                 const token =
@@ -422,111 +441,179 @@
                 if (token) headers.Authorization = `Bearer ${token}`;
 
                 const rawItem = selectedPlan?.raw || selectedPlanInput?.raw || selectedPlanInput || {};
-                const isSingleBook =
-                    selectedPlanInput?.itemType === 'single-book' ||
-                    rawItem?.itemType === 'single-book' ||
-                    String(selectedPlan?.name || '').toLowerCase().startsWith('single book');
-                const isBundle =
-                    selectedPlanInput?.itemType === 'bundle' ||
-                    rawItem?.itemType === 'bundle' ||
-                    String(selectedPlan?.name || '').toLowerCase().startsWith('bundle');
+                const candidatePlanId =
+                    rawItem?.id || rawItem?.Id || rawItem?.planId || rawItem?.PlanId || selectedPlan.id;
+                const validPlanGuid = isGuidLike(String(candidatePlanId || '')) ? String(candidatePlanId).trim() : null;
 
-                if (isSingleBook || isBundle) {
-                    const endpoint = isBundle
-                        ? '/api/single-book/purchase-bundle'
-                        : '/api/single-book/purchase';
-                    const bodyPayload = isBundle
-                        ? {
-                            bundleId: rawItem.bundleId || rawItem.id || rawItem.Id || selectedPlan.id,
-                            currentBookId: rawItem.currentBookId || null,
-                            validityDays: selectedPlan.durationDays || 365,
-                            amount: pricing.totalPayable,
-                            userEmail: resolvedEmail
-                        }
-                        : {
-                            bookId: rawItem.bookId || rawItem.id || rawItem.Id || selectedPlan.id,
-                            validityDays: selectedPlan.durationDays || 365,
-                            amount: pricing.totalPayable,
-                            userEmail: resolvedEmail
-                        };
+                const maskedIdentifier =
+                    paymentMethod === 'card'
+                        ? `${cardBrand} •••• ${cardLast4 || '4242'}`
+                        : paymentMethod === 'upi'
+                            ? upiId.trim()
+                            : bankName;
 
-                    const itemRes = await fetch(endpoint, {
+                let orderReferenceId = txnId;
+
+                if (validPlanGuid) {
+                    const reviewRes = await fetch('/api/subscription/review-order', {
                         method: 'POST',
                         headers,
-                        body: JSON.stringify(bodyPayload)
+                        body: JSON.stringify({
+                            planId: validPlanGuid,
+                            fullName: (customer.fullName || user?.fullName || '').trim(),
+                            email: resolvedEmail,
+                            mobileNumber: (customer.mobile || '').trim(),
+                            paymentMethod: paymentMethod === 'card' ? 'Card' : paymentMethod === 'upi' ? 'UPI' : 'NetBanking',
+                            paymentProvider: paymentMethod === 'card' ? cardBrand : paymentMethod === 'upi' ? 'UPI' : bankName,
+                            last4Digits: paymentMethod === 'card' ? (cardLast4 || '4242') : null,
+                            maskedIdentifier,
+                            savePaymentMethod: Boolean(savePaymentMethod),
+                            enableAutoRenewal: Boolean(enableAutoDebit),
+                            recurringConsentAccepted: Boolean(enableAutoDebit && recurringConsent),
+                            termsAccepted: Boolean(acceptTerms)
+                        })
                     });
-                    const itemData = await itemRes.json().catch(() => ({}));
-                    if (!itemRes.ok || itemData?.success === false) {
-                        throw new Error(itemData?.message || 'Could not complete purchase.');
+                    const reviewData = await reviewRes.json().catch(() => ({}));
+                    if (!reviewRes.ok || reviewData?.success === false || !reviewData?.orderReferenceId) {
+                        throw new Error(reviewData?.message || 'Could not prepare order.');
                     }
-
-                    const successData = {
-                        transactionId: itemData?.transactionId || txnId,
-                        paymentStatus: 'SUCCESS',
-                        subscriptionStatus: 'ACTIVE',
-                        mandateStatus: enableAutoDebit ? 'ACTIVE (Auto-Debit Enabled)' : 'DISABLED (Manual Renewal)',
-                        message: itemData?.message || `${selectedPlan.name} unlocked successfully!`
-                    };
-
-                    const savedRecord = persistSubscriptionRecord(successData);
-                    setPaymentResult({ ...successData, record: savedRecord });
-                    if (typeof triggerToast === 'function') triggerToast(successData.message);
-                    if (typeof onSubscriptionActivated === 'function') onSubscriptionActivated(savedRecord, rawItem);
-                    return;
+                    orderReferenceId = reviewData.orderReferenceId;
                 }
 
-                const subRes = await fetch('/api/plan/subscribe-direct', {
+                const rzpOrderRes = await fetch('/api/subscription/create-razorpay-order', {
                     method: 'POST',
                     headers,
                     body: JSON.stringify({
-                        planId: selectedPlan.id,
+                        orderReferenceId,
+                        planId: validPlanGuid,
                         planName: selectedPlan.name,
-                        userEmail: resolvedEmail,
-                        UserEmail: resolvedEmail,
                         amount: pricing.totalPayable,
-                        autoDebitEnabled: Boolean(enableAutoDebit),
-                        paymentMethod,
-                        transactionId: txnId
+                        userEmail: resolvedEmail
                     })
                 });
-
-                const subData = await subRes.json().catch(() => ({}));
-                if (!subRes.ok || subData?.success === false) {
-                    const backendErr =
-                        subData?.errors?.UserEmail?.[0] ||
-                        subData?.errors?.userEmail?.[0] ||
-                        subData?.message ||
-                        subData?.title ||
-                        'Could not activate plan.';
-                    throw new Error(backendErr);
+                const rzpOrderData = await rzpOrderRes.json().catch(() => ({}));
+                if (!rzpOrderRes.ok || rzpOrderData?.success === false || !rzpOrderData?.orderId || !rzpOrderData?.keyId) {
+                    throw new Error(rzpOrderData?.message || 'Could not create Razorpay order.');
                 }
 
-                await fetch('/api/subscription/checkout-and-activate', {
-                    method: 'POST',
-                    headers,
-                    body: JSON.stringify(payload)
-                }).catch(() => null);
+                const options = {
+                    key: rzpOrderData.keyId,
+                    amount: rzpOrderData.amountInPaise || Math.round(pricing.totalPayable * 100),
+                    currency: rzpOrderData.currency || 'INR',
+                    order_id: rzpOrderData.orderId,
+                    name: 'B.JainRx',
+                    description: `${selectedPlan.name} (${selectedPlan.durationLabel})`,
+                    prefill: {
+                        name: (customer.fullName || user?.fullName || '').trim(),
+                        email: resolvedEmail,
+                        contact: (customer.mobile || '').replace(/\D/g, '').slice(-10)
+                    },
+                    notes: {
+                        orderReferenceId,
+                        planName: selectedPlan.name
+                    },
+                    theme: {
+                        color: '#00A884'
+                    },
+                    handler: async function (rzpResponse) {
+                        if (settled) return;
+                        settled = true;
+                        try {
+                            const verifyRes = await fetch('/api/subscription/verify-razorpay-payment', {
+                                method: 'POST',
+                                headers,
+                                body: JSON.stringify({
+                                    orderReferenceId,
+                                    planId: validPlanGuid,
+                                    planName: selectedPlan.name,
+                                    amount: pricing.totalPayable,
+                                    userEmail: resolvedEmail,
+                                    autoDebitEnabled: Boolean(enableAutoDebit),
+                                    paymentMethod,
+                                    razorpayOrderId: rzpResponse.razorpay_order_id,
+                                    razorpayPaymentId: rzpResponse.razorpay_payment_id,
+                                    razorpaySignature: rzpResponse.razorpay_signature
+                                })
+                            });
+                            const verifyData = await verifyRes.json().catch(() => ({}));
+                            if (!verifyRes.ok || verifyData?.success === false) {
+                                throw new Error(verifyData?.message || 'Payment verification failed.');
+                            }
 
-                const successData = {
-                    transactionId: subData?.transactionId || subData?.TransactionId || txnId,
-                    paymentStatus: 'SUCCESS',
-                    subscriptionStatus: 'ACTIVE',
-                    mandateStatus: enableAutoDebit
-                        ? (subData?.mandateStatus || 'ACTIVE (Auto-Debit Enabled)')
-                        : 'DISABLED (Manual Renewal)',
-                    message: subData?.message || `${selectedPlan.name} activated successfully!`
+                            const finalTxnId = verifyData?.transactionId || rzpResponse.razorpay_payment_id || txnId;
+                            const successData = {
+                                transactionId: finalTxnId,
+                                paymentStatus: 'SUCCESS',
+                                subscriptionStatus: 'ACTIVE',
+                                mandateStatus: enableAutoDebit
+                                    ? (verifyData?.mandateSetupStatus || 'ACTIVE (Auto-Debit Enabled)')
+                                    : 'DISABLED (Manual Renewal)',
+                                message: verifyData?.message || `${selectedPlan.name} activated successfully!`
+                            };
+
+                            const savedRecord = safeSetOutcome(successData);
+                            if (typeof triggerToast === 'function') triggerToast(successData.message);
+                            if (typeof onSubscriptionActivated === 'function') {
+                                onSubscriptionActivated(savedRecord, selectedPlan.raw);
+                            }
+                        } catch (verifyErr) {
+                            const failVerify = {
+                                ...pendingState,
+                                transactionId: rzpResponse?.razorpay_payment_id || txnId,
+                                paymentStatus: 'FAILED',
+                                subscriptionStatus: 'NOT_ACTIVATED',
+                                mandateStatus: 'MANDATE_FAILED',
+                                failureReason: verifyErr?.message || 'Payment verification failed.'
+                            };
+                            safeSetOutcome(failVerify);
+                            if (typeof triggerToast === 'function') {
+                                triggerToast(failVerify.failureReason, 'error');
+                            }
+                        } finally {
+                            if (isMountedRef.current) setIsProcessing(false);
+                        }
+                    },
+                    modal: {
+                        ondismiss: function () {
+                            if (settled) return;
+                            settled = true;
+                            const cancelledData = {
+                                ...pendingState,
+                                paymentStatus: 'FAILED',
+                                subscriptionStatus: 'NOT_ACTIVATED',
+                                mandateStatus: 'CANCELLED',
+                                failureReason: 'Payment checkout was closed before completing payment.'
+                            };
+                            safeSetOutcome(cancelledData);
+                            if (isMountedRef.current) setIsProcessing(false);
+                            if (typeof triggerToast === 'function') {
+                                triggerToast('Payment cancelled.', 'error');
+                            }
+                        }
+                    }
                 };
 
-                const savedRecord = persistSubscriptionRecord(successData);
-                setPaymentResult({ ...successData, record: savedRecord });
-
-                if (typeof triggerToast === 'function') {
-                    triggerToast(successData.message);
-                }
-                if (typeof onSubscriptionActivated === 'function') {
-                    onSubscriptionActivated(savedRecord, selectedPlan.raw);
-                }
+                const rzp = new window.Razorpay(options);
+                rzp.on('payment.failed', function (errResp) {
+                    if (settled) return;
+                    settled = true;
+                    const failData = {
+                        ...pendingState,
+                        paymentStatus: 'FAILED',
+                        subscriptionStatus: 'NOT_ACTIVATED',
+                        mandateStatus: 'MANDATE_FAILED',
+                        failureReason: errResp?.error?.description || 'Razorpay payment failed.'
+                    };
+                    safeSetOutcome(failData);
+                    if (isMountedRef.current) setIsProcessing(false);
+                    if (typeof triggerToast === 'function') {
+                        triggerToast(failData.failureReason, 'error');
+                    }
+                });
+                rzp.open();
             } catch (err) {
+                if (settled) return;
+                settled = true;
                 const errData = {
                     ...pendingState,
                     paymentStatus: 'FAILED',
@@ -534,13 +621,11 @@
                     mandateStatus: 'MANDATE_FAILED',
                     failureReason: err?.message || 'Could not complete payment. Please try again.'
                 };
-                persistSubscriptionRecord(errData);
-                setPaymentResult(errData);
+                safeSetOutcome(errData);
+                if (isMountedRef.current) setIsProcessing(false);
                 if (typeof triggerToast === 'function') {
                     triggerToast(err?.message || 'Could not complete payment. Please try again.', 'error');
                 }
-            } finally {
-                setIsProcessing(false);
             }
         };
 

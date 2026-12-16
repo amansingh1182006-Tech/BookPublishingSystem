@@ -1,6 +1,7 @@
 ﻿@{
     ViewData["Title"] = "BJainRx - Premier Homeopathy Digital Library & Platform";
     Layout = null;
+    var assetVersion = "1.0.0"; // Deployment par isko badha dein (e.g. 1.0.1)
 }
 <!DOCTYPE html>
 <html lang="en" class="scroll-smooth">
@@ -8,15 +9,18 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>@ViewData["Title"]</title>
+
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
-    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;1,400&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js" crossorigin></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js" crossorigin></script>
+    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;1,400&display=swap" rel="stylesheet" />
 
     <script>
         tailwind.config = {
@@ -40,44 +44,30 @@
                     }
                 }
             }
-        }
+        };
     </script>
 
     <style>
-        body {
-            background-color: #F8FAF9;
-            color: #1E293B;
-        }
-
         html,
         body,
         #root {
-            background-color: #f1f5f9 !important;
+            background-color: #f1f5f9;
             min-height: 100vh;
+            color: #1E293B;
         }
 
-        /* Sabhi sections ka background light gray rakhein */
         section,
         main,
         .bg-creamBg,
         .bg-slate-50,
         .bg-slate-50\/70 {
-            background-color: #f3f6f8 !important;
+            background-color: #f3f6f8;
         }
 
-        /* Cards, form inputs & book tiles clean white rakhein */
         .bg-white,
         .bg-white\/90,
-        .bg-white\/95,
-        input,
-        select,
-        textarea {
-            background-color: #f3f6f8 !important;
-        }
-
-        .bg-creamBg,
-        .bg-slate-50 {
-            background-color: #f3f6f8 !important;
+        .bg-white\/95 {
+            background-color: #ffffff;
         }
 
         .no-select {
@@ -114,31 +104,31 @@
         }
     </style>
 </head>
-<body class="bg-[#5fc8e8] text-slate-800 font-sans antialiased no-select">
+<body class="text-slate-800 font-sans antialiased no-select">
     <div id="root"></div>
 
-    <!-- Scripts with explicit reactivity handling -->
-    <script type="text/babel" data-presets="react" src="/js/AddBookForm.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/EditBookForm.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/AddAuthorForm.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/EditAuthorForm.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/AddCategoryForm.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/EditCategoryForm.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/AddLanguageForm.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/EditLanguageForm.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/AddPlanForm.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/VendorMaster.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/PlanMaster.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/BundleMaster.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/UserPlansPage.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/SingleBookMaster.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/PlatformRevenueMaster.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/JournalMaster.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/EmbeddedReaderProfile.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/AuthPage.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/SubscriptionCheckoutPage.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/SubscriptionManagementPage.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/BookDetailPage.js?v=@DateTime.Now.Ticks"></script>
-    <script type="text/babel" data-presets="react" src="/js/app.js?v=@DateTime.Now.Ticks"></script>
+    <script type="text/babel" data-presets="react" src="/js/AddBookForm.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/EditBookForm.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/AddAuthorForm.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/EditAuthorForm.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/AddCategoryForm.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/EditCategoryForm.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/AddLanguageForm.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/EditLanguageForm.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/AddPlanForm.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/VendorMaster.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/PlanMaster.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/BundleMaster.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/UserPlansPage.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/SingleBookMaster.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/PlatformRevenueMaster.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/JournalMaster.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/EmbeddedReaderProfile.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/AuthPage.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/SubscriptionCheckoutPage.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/SubscriptionManagementPage.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/BookDetailPage.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/AboutUsPage.js?v=@assetVersion"></script>
+    <script type="text/babel" data-presets="react" src="/js/app.js?v=@assetVersion"></script>
 </body>
 </html>
