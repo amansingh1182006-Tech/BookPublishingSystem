@@ -11,6 +11,8 @@
     triggerToast,
     handleReadAccess,
     handleOpenSingleBookCheckoutWithSuggestion,
+    onReadBook,
+    onOpenBook,
     getBookAuthorName,
     getBookCategoryName,
     setSelectedCategoryFilter,
@@ -194,26 +196,20 @@
     const visibleRelated = relatedPool.slice(relatedOffset, relatedOffset + 4);
 
     const isCurrentBookUnlocked = Boolean(
-        mergedBook?.isUnlocked ||
-        mergedBook?.hasAccess ||
-        (typeof isUnlocked !== 'undefined' && isUnlocked)
+        mergedBook?.isUnlocked === true ||
+        mergedBook?.hasAccess === true ||
+        mergedBook?.isFree === true ||
+        Number(price) === 0
     );
 
     const openSubscriptionPlansView = (bkItem) => {
         if (!bkItem) return;
-        setPendingBookForPlan && setPendingBookForPlan(bkItem);
+        if (typeof setPendingBookForPlan === 'function') {
+            setPendingBookForPlan(bkItem);
+        }
 
         if (typeof window.openSubscriptionPlansFullScreen === 'function') {
             window.openSubscriptionPlansFullScreen(bkItem);
-            return;
-        }
-
-        if (typeof changeNavState === 'function') {
-            changeNavState({
-                activeTab: 'subscription',
-                section: 'subscription',
-                pendingBook: bkItem
-            });
         }
 
         window.dispatchEvent(
@@ -228,13 +224,30 @@
             })
         );
 
-        triggerToast && triggerToast('This book is locked. Please choose a Subscription Plan.');
+        if (typeof changeNavState === 'function') {
+            changeNavState({
+                activeTab: user?.isLoggedIn ? 'reader-profile' : 'subscription',
+                profileSection: 'subscription',
+                section: 'subscription',
+                pendingBook: bkItem
+            });
+        }
+
+        window.scrollTo({ top: 0, behavior: 'auto' });
+        if (typeof triggerToast === 'function') {
+            triggerToast('This book is locked. Please choose a Subscription Plan.');
+        }
     };
 
-    const handleBuyClick = async () => {
+    const handleBuyClick = async (e) => {
+        if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+
         if (!user?.isLoggedIn) {
-            setPendingBookForPlan && setPendingBookForPlan(mergedBook);
-            openAuthModal && openAuthModal('login');
+            if (typeof setPendingBookForPlan === 'function') setPendingBookForPlan(mergedBook);
+            if (typeof openAuthModal === 'function') openAuthModal('login');
             return;
         }
 
@@ -243,13 +256,20 @@
             return;
         }
 
-        handleOpenSingleBookCheckoutWithSuggestion && handleOpenSingleBookCheckoutWithSuggestion(mergedBook);
+        if (typeof handleOpenSingleBookCheckoutWithSuggestion === 'function') {
+            handleOpenSingleBookCheckoutWithSuggestion(mergedBook);
+        }
     };
 
-    const handleReadClick = async () => {
+    const handleReadClick = async (e) => {
+        if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+
         if (!user?.isLoggedIn) {
-            setPendingBookForPlan && setPendingBookForPlan(mergedBook);
-            openAuthModal && openAuthModal('login');
+            if (typeof setPendingBookForPlan === 'function') setPendingBookForPlan(mergedBook);
+            if (typeof openAuthModal === 'function') openAuthModal('login');
             return;
         }
 
@@ -272,8 +292,8 @@
             await onReadBook(bookPayload);
         } else if (typeof onOpenBook === 'function') {
             await onOpenBook(bookPayload);
-        } else {
-            triggerToast && triggerToast('Reader handler not connected on this page.', 'error');
+        } else if (typeof triggerToast === 'function') {
+            triggerToast('Reader handler not connected on this page.', 'error');
         }
     };
     return (
@@ -470,14 +490,14 @@
                                             type="button"
                                             onClick={handleBuyClick}
                                             className="bg-emeraldPrimary hover:bg-emeraldHover text-white font-semibold px-4 py-2 rounded-lg text-xs cursor-pointer transition">
-                                            Buy Book
+                                            {isCurrentBookUnlocked ? 'Buy Extra Copy' : 'Unlock / Buy Plan'}
                                         </button>
 
                                         <button
                                             type="button"
                                             onClick={handleReadClick}
                                             className="bg-navyDark hover:bg-navyDeep text-white font-semibold px-4 py-2 rounded-lg text-xs cursor-pointer transition">
-                                            Read Book
+                                            {isCurrentBookUnlocked ? 'Read Book' : '🔒 Read Book (Plans)'}
                                         </button>
 
                                         <button

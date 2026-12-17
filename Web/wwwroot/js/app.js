@@ -2584,7 +2584,8 @@ function SingleRowAutoCarousel({
 
             <div
                 ref={trackRef}
-                className="flex flex-nowrap items-stretch gap-4 overflow-x-hidden scroll-smooth">
+                onPointerDown={() => setIsPaused(true)}
+                className="flex flex-nowrap items-stretch gap-4 overflow-x-auto no-scrollbar scroll-smooth">
                 {items.map((item, index) => renderItem(item, index))}
             </div>
         </div>
@@ -3687,31 +3688,23 @@ function App() {
         return () => window.removeEventListener('popstate', handlePopState);
     }, [isAuthOpen, selectedBookForDrm, deleteConfirmModal.show, showAddModal, showAddCategoryModal, showAddLanguageModal, showAddAuthorModal]);
 
-    const changeNavState = (newState) => {
-        const updatedState = {
-            activeTab,
-            selectedMaster,
-            bookPageMode,
-            authorPageMode,
-            categoryPageMode,
-            languagePageMode,
-            planPageMode,
-            ...newState
-        };
+    const changeNavState = useCallback((newState) => {
+        setActiveTab(prevTab => {
+            const nextTab = newState.activeTab !== undefined ? newState.activeTab : prevTab;
+            window.history.pushState({ activeTab: nextTab, ...newState }, '');
+            return nextTab;
+        });
 
-        window.history.pushState(updatedState, '');
-
-        if (newState.activeTab !== undefined) setActiveTab(newState.activeTab);
         if (newState.selectedMaster !== undefined) setSelectedMaster(newState.selectedMaster);
         if (newState.bookPageMode !== undefined) setBookPageMode(newState.bookPageMode);
         if (newState.authorPageMode !== undefined) setAuthorPageMode(newState.authorPageMode);
         if (newState.categoryPageMode !== undefined) setCategoryPageMode(newState.categoryPageMode);
         if (newState.languagePageMode !== undefined) setLanguagePageMode(newState.languagePageMode);
         if (newState.planPageMode !== undefined) setPlanPageMode(newState.planPageMode);
-        if (newState.profileSection !== undefined && typeof setProfileSectionState === 'function') {
-            setProfileSectionState(newState.profileSection);
-        }
-    };
+        if (newState.profileSection !== undefined) setProfileSectionState(newState.profileSection);
+
+        window.scrollTo({ top: 0, behavior: 'instant' });
+    }, []);
 
     const triggerToast = (message, type = 'success') => {
         setToast({ show: true, message, type });
@@ -3753,26 +3746,36 @@ function App() {
         changeNavState({ activeTab: tabName });
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
-    const openSubscriptionPlansFullScreen = useCallback(() => {
+    const openSubscriptionPlansFullScreen = useCallback((bkItem = null) => {
         setIsAuthOpen(false);
         setProfileDropdown(false);
         if (typeof setIsPlanModalOpen === 'function') setIsPlanModalOpen(false);
         if (typeof setSelectedBookForDrm === 'function') setSelectedBookForDrm(null);
+        if (bkItem && typeof setPendingBookForPlan === 'function') {
+            setPendingBookForPlan(bkItem);
+        }
 
         const targetTab = user?.isLoggedIn ? 'reader-profile' : 'user-plans';
         setActiveTab(targetTab);
+        setProfileSectionState(null);
         changeNavState({ activeTab: targetTab, profileSection: 'subscription' });
 
         setTimeout(() => {
+            setProfileSectionState('subscription');
             window.dispatchEvent(
                 new CustomEvent('bjain:open-subscription-plans', {
-                    detail: { section: 'subscription', fullScreen: true }
+                    detail: {
+                        section: 'subscription',
+                        fullScreen: true,
+                        fromLockedBookAction: true,
+                        userInitiated: true,
+                        pendingBook: bkItem || null
+                    }
                 })
             );
+            window.scrollTo({ top: 0, behavior: 'auto' });
         }, 0);
-
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-    }, [user?.isLoggedIn]);
+    }, [user?.isLoggedIn, changeNavState]);
 
     useEffect(() => {
         window.openSubscriptionPlansFullScreen = openSubscriptionPlansFullScreen;
@@ -4060,61 +4063,106 @@ function App() {
     };
 
     const handleReadAccess = async (bookObj) => {
-        if (!user.isLoggedIn) {
+        if (!bookObj) return;
+
+        if (!user?.isLoggedIn) {
             setPendingBookForPlan(bookObj);
             openAuthModal('login');
             return;
         }
 
-        const targetId = bookObj.id || bookObj.Id || bookObj.bookId;
-        if (isAdmin) { await openBookWithSavedProgress(); return; }
+        const targetId = bookObj.id || bookObj.Id || bookObj.bookId || bookObj.itemNo;
 
         const openBookWithSavedProgress = async () => {
             let resumePage = bookObj.initialPage || bookObj.lastReadPage || 1;
-            try {
-                const libRes = await fetch(`/api/reader/my-library?_t=${Date.now()}`, { noCache: true });
-                if (libRes.ok) {
-                    const libData = await window.safeJsonParse(libRes);
-                    const found = Array.isArray(libData) && libData.find(item =>
-                        String(item.bookId).toLowerCase() === String(targetId).toLowerCase()
-                    );
-                    if (found && found.lastReadPage > 1) {
-                        resumePage = found.lastReadPage;
+            if (targetId) {
+                try {
+                    const libRes = await fetch(`/Reader/api/my-library?_t=${Date.now()}`, { noCache: true });
+                    if (libRes.ok) {
+                        const libData = await window.safeJsonParse(libRes);
+                        const found = Array.isArray(libData) && libData.find(item =>
+                            String(item.bookId).toLowerCase() === String(targetId).toLowerCase()
+                        );
+                        if (found && found.lastReadPage > 1) {
+                            resumePage = found.lastReadPage;
+                        }
                     }
-                }
-            } catch (e) { }
+                } catch (_) { }
+            }
 
             const bookWithResume = { ...bookObj, initialPage: resumePage };
             window.history.pushState({ modal: 'reader' }, '');
             setSelectedBookForDrm(bookWithResume);
         };
 
-        if (isAdmin) {
-            await openBookWithSavedProgress();
-            return;
-        }
-        if (bookObj?.isUnlocked === true || bookObj?.hasAccess === true) {
+        if (isAdmin || bookObj?.isUnlocked === true || bookObj?.hasAccess === true) {
             await openBookWithSavedProgress();
             return;
         }
 
-        const isOwned = await checkBookOwnership(targetId);
+        // Fresh ownership check (bypass stale 60s cache)
+        const cleanTarget = String(targetId || '').toLowerCase().trim();
+        let isOwned = false;
+
+        if (cleanTarget) {
+            try {
+                const emailKey = String(user?.email || user?.id || 'guest').toLowerCase();
+                const cachedRaw = localStorage.getItem(`bjain_reader_profile_cache_${emailKey}`);
+                if (cachedRaw) {
+                    const cachedObj = JSON.parse(cachedRaw);
+                    const freeList = Array.isArray(cachedObj?.freeBooks) ? cachedObj.freeBooks : [];
+                    if (freeList.some(fb => String(fb?.id || fb?.bookId || fb?.itemNo || '').toLowerCase().trim() === cleanTarget)) {
+                        isOwned = true;
+                    }
+                }
+            } catch (_) { }
+
+            if (!isOwned) {
+                try {
+                    const [accessRes, memberRes] = await Promise.allSettled([
+                        fetch(`/api/single-book/check-access/${encodeURIComponent(targetId)}?_t=${Date.now()}`, { noCache: true }),
+                        fetch(`/api/plan/my-profile-membership?_t=${Date.now()}`, { noCache: true })
+                    ]);
+
+                    if (accessRes.status === 'fulfilled' && accessRes.value.ok) {
+                        const accessData = await window.safeJsonParse(accessRes.value);
+                        if (accessData?.hasAccess === true) isOwned = true;
+                    }
+
+                    if (!isOwned && memberRes.status === 'fulfilled' && memberRes.value.ok) {
+                        const memberData = await window.safeJsonParse(memberRes.value);
+                        const planMatch = Array.isArray(memberData?.plans) && memberData.plans.some(plan =>
+                            plan.isActive !== false &&
+                            Array.isArray(plan.books) &&
+                            plan.books.some(b => String(b.id || b.bookId || '').toLowerCase().trim() === cleanTarget)
+                        );
+                        const bundleMatch = Array.isArray(memberData?.bundles) && memberData.bundles.some(bundle =>
+                            Array.isArray(bundle.books) &&
+                            bundle.books.some(b => String(b.id || b.bookId || '').toLowerCase().trim() === cleanTarget)
+                        );
+                        if (planMatch || bundleMatch) isOwned = true;
+                    }
+                } catch (_) { }
+            }
+        }
 
         if (isOwned) {
             await openBookWithSavedProgress();
             return;
         }
 
-        const hasPlanHistory = hasEverPurchasedPlan || await checkUserPlanHistory();
-        if (!hasPlanHistory) {
-            setPendingBookForPlan(bookObj);
-            changeNavState({ activeTab: 'user-plans' });
-            triggerToast("You Don't have this book please Purchase the plane!");
-            return;
-        }
+        // Locked book: hamesha pending book set karein aur subscription page open karein
+        setPendingBookForPlan(bookObj);
+        setSelectedCheckoutPlan({
+            id: targetId,
+            planName: `Book Access: ${bookObj.itemName || bookObj.ItemName || bookObj.title || 'Selected Book'}`,
+            price: Number(bookObj.price ?? bookObj.Price ?? 0),
+            validityInDays: 365,
+            billingPeriod: '365 Days Access'
+        });
 
-        triggerToast("You don't have this book in your bundle and Subscription plane .", "error");
-        handleOpenSingleBookCheckoutWithSuggestion(bookObj);
+        changeNavState({ activeTab: 'user-plans', profileSection: 'subscription' });
+        triggerToast("This book is locked. Please select a subscription plan or bundle to unlock.", "error");
     };
 
     
@@ -7029,7 +7077,7 @@ function App() {
                 </div>
             </footer>
                    
-                )
+                
                 
 
             {/* INTEGRATED SECURE CANVASES DRM PDF VIEWER MODAL */}

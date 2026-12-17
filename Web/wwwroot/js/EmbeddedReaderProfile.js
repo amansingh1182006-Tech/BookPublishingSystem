@@ -153,6 +153,25 @@
                 setActiveSection(resolveInitialSection(profileSection));
             }
         }, [profileSection]);
+        React.useEffect(() => {
+            const handleForceSubscriptionOpen = (event) => {
+                const detail = event?.detail || {};
+                if (detail.pendingBook) {
+                    window.__BJAIN_PENDING_PLAN_BOOK__ = detail.pendingBook;
+                }
+                setShowSubMgmt(false);
+                setCheckoutPlan(null);
+                setIsEditingProfile(false);
+                setMobileNavOpen(false);
+                setActiveSection('subscription');
+                window.scrollTo({ top: 0, behavior: 'auto' });
+            };
+
+            window.addEventListener('bjain:open-subscription-plans', handleForceSubscriptionOpen);
+            return () => {
+                window.removeEventListener('bjain:open-subscription-plans', handleForceSubscriptionOpen);
+            };
+        }, []);
 
         const userKey = (user?.email || user?.id || 'guest').toLowerCase();
         const doneFlagKey = `bjain_reader_profile_done_${userKey}`;
@@ -1301,6 +1320,7 @@
             setShowSubMgmt(false);
             setCheckoutPlan(null);
             setActiveSection('subscription');
+            window.scrollTo({ top: 0, behavior: 'auto' });
         };
 
         const handleOpenBookDetails = (bk) => {
@@ -2184,6 +2204,12 @@
                                 } else if (nextTab === 'store' || nextTab === 'overview') {
                                     setActiveSection('overview');
                                 }
+                            }}
+                            onReadBook={async (bkToRead) => {
+                                await handleReadBook(bkToRead || selectedBookDetail);
+                            }}
+                            onOpenBook={async (bkToOpen) => {
+                                await handleReadBook(bkToOpen || selectedBookDetail);
                             }}
                             triggerToast={triggerToast}
                             handleReadAccess={async (bkToRead) => {
