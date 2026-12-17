@@ -1123,12 +1123,20 @@
             }
         };
 
-        const isBookUnlocked = (bk) => {
+        const isBookUnlocked = (bk, options = {}) => {
             if (!bk) return false;
             if (isAdminUser) return true;
-            if (bk?.isUnlocked === true || bk?.hasAccess === true) return true;
+            if (options.forceUnlocked === true) return true;
 
-            const candidateIds = [bk.id, bk.Id, bk.bookId, bk.BookId, bk.itemNo, bk.ItemNo]
+            const candidateIds = [
+                bk.id,
+                bk.Id,
+                bk.bookId,
+                bk.BookId,
+                bk.itemNo,
+                bk.ItemNo,
+                bk.slug
+            ]
                 .filter((v) => v !== null && v !== undefined && String(v).trim() !== '')
                 .map((v) => String(v).trim().toLowerCase());
 
@@ -1143,7 +1151,6 @@
 
             return false;
         };
-
         const isBookmarked = (bk) => {
             const id = getBookId(bk).toLowerCase();
             return bookmarkedBooks.some((item) => getBookId(item).toLowerCase() === id);
@@ -1323,9 +1330,10 @@
             window.scrollTo({ top: 0, behavior: 'auto' });
         };
 
-        const handleOpenBookDetails = (bk) => {
+        const handleOpenBookDetails = (bk, options = {}) => {
             if (!bk) return;
             const id = getBookId(bk);
+            const unlockedNow = Boolean(isBookUnlocked(bk, options));
             const detailPayload = {
                 ...bk,
                 id,
@@ -1335,7 +1343,10 @@
                 authorName: getBookAuthor(bk),
                 image: getBookCover(bk),
                 coverImage: getBookCover(bk),
-                price: getBookPrice(bk)
+                price: getBookPrice(bk),
+                isUnlocked: unlockedNow,
+                hasAccess: unlockedNow,
+                isDigitalShelfBook: Boolean(options.fromDigitalShelf && unlockedNow)
             };
 
             if (typeof window.onOpenBookDetailsPage === 'function') {
@@ -1347,11 +1358,10 @@
                 return;
             }
 
-            setSelectedBookDetail(bk);
+            setSelectedBookDetail(detailPayload);
             setActiveSection('book-details');
             setMobileNavOpen(false);
         };
-
         const handleReadBook = async (bk) => {
             const id = getBookId(bk);
             if (!id && !bk?.streamUrl) return;
@@ -3437,7 +3447,7 @@
                                                                 e.currentTarget.onerror = null;
                                                                 e.currentTarget.src = '/images/default-cover.png';
                                                             }}
-                                                            className="w-full h-auto max-h-[210px] sm:h-[290px] sm:max-h-none lg:h-[360px] object-contain sm:object-cover object-center block select-none"
+                                                            className="w-full h-auto max-h-[240px] sm:max-h-[340px] lg:max-h-[400px] object-contain mx-auto block select-none"
                                                         />
                                                     </div>
                                                 ))}
@@ -3799,7 +3809,7 @@
                                             {displayedShelfBooks.length > 0 ? (
                                                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-2.5">
                                                     {displayedShelfBooks.filter(matchesCategory).map((bk, idx) =>
-                                                        renderHomeStyleBookCard(bk, idx)
+                                                        renderHomeStyleBookCard(bk, idx, { fromDigitalShelf: true })
                                                     )}
                                                 </div>
                                             ) : (

@@ -274,6 +274,7 @@
         }
 
         if (!isCurrentBookUnlocked) {
+            if (typeof setPendingBookForPlan === 'function') setPendingBookForPlan(mergedBook);
             openSubscriptionPlansView(mergedBook);
             return;
         }
