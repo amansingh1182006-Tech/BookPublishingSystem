@@ -15,24 +15,32 @@ namespace Infrastructure.Storage
     public class LocalSecureStorageService : IStorageService
     {
         private readonly IWebHostEnvironment _environment;
+        private readonly string _driveRootPath;
         private readonly string _baseStoragePath;
+        private readonly string _coversStoragePath;
 
         public LocalSecureStorageService(IWebHostEnvironment environment, IConfiguration configuration)
         {
             _environment = environment;
 
-           
             string configuredPath = configuration["StorageSettings:BaseDrivePath"];
             if (string.IsNullOrWhiteSpace(configuredPath))
             {
                 configuredPath = @"C:\RadarBooks\B.Jain Store Book";
             }
 
-            _baseStoragePath = Path.Combine(configuredPath, "Books");
+            _driveRootPath = configuredPath;
+            _baseStoragePath = Path.Combine(_driveRootPath, "Books");
+            _coversStoragePath = Path.Combine(_driveRootPath, "Covers");
 
             if (!Directory.Exists(_baseStoragePath))
             {
                 Directory.CreateDirectory(_baseStoragePath);
+            }
+
+            if (!Directory.Exists(_coversStoragePath))
+            {
+                Directory.CreateDirectory(_coversStoragePath);
             }
         }
 
@@ -41,22 +49,26 @@ namespace Infrastructure.Storage
             if (coverImage == null || coverImage.Length == 0)
                 return "/images/default-cover.png";
 
-            string wwwrootCoversFolder = Path.Combine(_environment.WebRootPath, "images", "covers");
-            if (!Directory.Exists(wwwrootCoversFolder))
+            if (!Directory.Exists(_coversStoragePath))
             {
-                Directory.CreateDirectory(wwwrootCoversFolder);
+                Directory.CreateDirectory(_coversStoragePath);
             }
 
             string extension = Path.GetExtension(coverImage.FileName);
-            string fileName = $"{bookCode}_cover_{Guid.NewGuid()}{extension}";
-            string fullPath = Path.Combine(wwwrootCoversFolder, fileName);
+            string safeBookCode = string.IsNullOrWhiteSpace(bookCode)
+                ? "BOOK"
+                : Path.GetFileNameWithoutExtension(Path.GetRandomFileName()) + "_" +
+                  new string(Array.FindAll(bookCode.ToCharArray(), char.IsLetterOrDigit));
+
+            string fileName = $"{safeBookCode}_cover_{Guid.NewGuid()}{extension}";
+            string fullPath = Path.Combine(_coversStoragePath, fileName);
 
             using (var stream = new FileStream(fullPath, FileMode.Create))
             {
                 await coverImage.CopyToAsync(stream);
             }
 
-            return $"/images/covers/{fileName}";
+            return $"/api/storage/cover/{Uri.EscapeDataString(fileName)}";
         }
 
         public async Task<string> SaveChapterFileAsync(IFormFile file, Guid bookId, int sequenceNumber)
@@ -88,9 +100,9 @@ namespace Infrastructure.Storage
 
             string[] threeFolders = new string[]
             {
-        Path.Combine(bookFolder, "Alpha_Storage"),
-        Path.Combine(bookFolder, "Beta_Storage"),
-        Path.Combine(bookFolder, "Gamma_Storage")
+                Path.Combine(bookFolder, "Alpha_Storage"),
+                Path.Combine(bookFolder, "Beta_Storage"),
+                Path.Combine(bookFolder, "Gamma_Storage")
             };
 
             foreach (var dir in threeFolders)
