@@ -469,6 +469,12 @@
                 if (typeof onPlanSaved === 'function') {
                     await onPlanSaved(null);
                 }
+                if (typeof onPlanSaved === 'function') {
+                    await onPlanSaved(null);
+                }
+                window.dispatchEvent(new CustomEvent('bjain:plan-updated', {
+                    detail: { planId: payload.id, planName: payload.planName, bookIds: cleanBookIds }
+                }));
             } else {
                 alert(data.message || `Failed to save/edit plan (Status ${res.status}).`);
             }

@@ -3973,6 +3973,30 @@ function App() {
             setSelectedCustomerForProfile(null);
         }
     };
+    useEffect(() => {
+        const updateNavbarOffset = () => {
+            const navEl = document.getElementById('bjain-static-navbar');
+            if (!navEl) return;
+            const h = Math.ceil(navEl.getBoundingClientRect().height);
+            document.documentElement.style.setProperty('--bjain-header-offset', `${h}px`);
+            document.documentElement.style.scrollPaddingTop = `${h + 12}px`;
+        };
+
+        updateNavbarOffset();
+        window.addEventListener('resize', updateNavbarOffset);
+
+        const navEl = document.getElementById('bjain-static-navbar');
+        let observer = null;
+        if (typeof ResizeObserver !== 'undefined' && navEl) {
+            observer = new ResizeObserver(updateNavbarOffset);
+            observer.observe(navEl);
+        }
+
+        return () => {
+            window.removeEventListener('resize', updateNavbarOffset);
+            if (observer) observer.disconnect();
+        };
+    }, [user.isLoggedIn, activeTab, mobileMenuOpen]);
 
     const handleSelectSingleMasterRow = (id) => {
         setSelectedMasterIds(prev =>
@@ -5213,7 +5237,8 @@ function App() {
         const smoothScrollToTarget = () => {
             const el = document.getElementById(sectionId);
             if (!el) return;
-            const headerOffset = 88;
+            const navEl = document.getElementById('bjain-static-navbar');
+            const headerOffset = navEl ? Math.ceil(navEl.getBoundingClientRect().height) + 12 : 128;
             const elementPosition = el.getBoundingClientRect().top;
             const offsetPosition = elementPosition + window.pageYOffset - headerOffset;
 
@@ -5258,7 +5283,9 @@ function App() {
 
 
     return (
-        <div className="min-h-screen flex flex-col bg-gray-100 text-slate-800 w-full overflow-x-hidden relative">
+        <div
+            style={{ paddingTop: 'var(--bjain-header-offset, 116px)' }}
+            className="min-h-screen flex flex-col bg-gray-100 text-slate-800 w-full relative">
 
             {toast.show && (
                 <div className={`fixed top-5 right-5 z-[100] px-5 py-3 rounded-lg shadow-2xl font-bold text-xs flex items-center gap-3 transition-all transform animate-bounce ${toast.type === 'error' ? 'bg-red-600 text-white' : 'bg-emerald-600 text-white'
@@ -5267,7 +5294,7 @@ function App() {
                     <span>{toast.message}</span>
                 </div>
             )}
-
+            <div id="bjain-static-navbar" className="fixed top-0 inset-x-0 z-50 w-full">
             {/* TOP ANNOUNCEMENT BAR */}
             <div className="bg-navyDark text-white px-4 py-2 text-xs font-medium border-b border-white/10">
                 <div className="max-w-7xl mx-auto w-full flex justify-between items-center">
@@ -5549,7 +5576,8 @@ function App() {
                         )}
                     </div>
                 )}
-            </header>
+                </header>
+            </div>
 
             <div className={activeTab === 'store' ? 'w-full flex-1' : 'w-full px-3 sm:px-6 lg:px-10 py-6 flex-1 space-y-6'}>
                 {activeTab === 'admin' && isAdmin && (() => {

@@ -601,21 +601,42 @@
 
         const resolveBooksFromPlanRaw = React.useCallback((rawPlan) => {
             if (!rawPlan || typeof rawPlan !== 'object') return [];
-            const rawDirect =
-                rawPlan.books ||
-                rawPlan.Books ||
-                rawPlan.includedBooks ||
-                rawPlan.IncludedBooks ||
-                rawPlan.planBooks ||
-                rawPlan.PlanBooks ||
-                [];
 
-            const rawIds =
-                rawPlan.bookIds ||
-                rawPlan.BookIds ||
-                rawPlan.selectedBookIds ||
-                rawPlan.SelectedBookIds ||
-                [];
+            const matchedCatalogPlan = (Array.isArray(allPlans) ? allPlans : []).find((p) => {
+                if (!p || typeof p !== 'object') return false;
+                const pId = String(p.id ?? p.Id ?? p.planId ?? p.PlanId ?? '').trim().toLowerCase();
+                const rId = String(rawPlan.id ?? rawPlan.Id ?? rawPlan.planId ?? rawPlan.PlanId ?? '').trim().toLowerCase();
+                if (pId && rId && pId === rId) return true;
+                const pName = normalizeTitleKey(p.planName ?? p.PlanName ?? p.name ?? '');
+                const rName = normalizeTitleKey(rawPlan.planName ?? rawPlan.PlanName ?? rawPlan.name ?? '');
+                return Boolean(pName && rName && pName === rName);
+            });
+
+            const sources = [rawPlan, matchedCatalogPlan].filter(Boolean);
+            const rawDirect = [];
+            const rawIds = [];
+
+            sources.forEach((src) => {
+                const lists = [
+                    src.books, src.Books,
+                    src.includedBooks, src.IncludedBooks,
+                    src.planBooks, src.PlanBooks,
+                    src.bookItems, src.BookItems,
+                    src.items, src.selectedBooks
+                ];
+                lists.forEach((arr) => {
+                    if (Array.isArray(arr)) rawDirect.push(...arr);
+                });
+
+                const idLists = [
+                    src.bookIds, src.BookIds,
+                    src.includedBookIds, src.IncludedBookIds,
+                    src.selectedBookIds, src.SelectedBookIds
+                ];
+                idLists.forEach((arr) => {
+                    if (Array.isArray(arr)) rawIds.push(...arr);
+                });
+            });
 
             const result = [];
             const seen = new Set();
@@ -627,15 +648,8 @@
 
                 const idVal = isObj
                     ? String(
-                        rawObj?.id ??
-                        rawObj?.Id ??
-                        rawObj?.bookId ??
-                        rawObj?.BookId ??
-                        rawObj?.itemNo ??
-                        rawObj?.ItemNo ??
-                        entry.id ??
-                        entry.Id ??
-                        ''
+                        rawObj?.id ?? rawObj?.Id ?? rawObj?.bookId ?? rawObj?.BookId ??
+                        rawObj?.itemNo ?? rawObj?.ItemNo ?? entry.id ?? entry.Id ?? ''
                     ).trim()
                     : String(entry).trim();
 
@@ -655,35 +669,20 @@
                     id: idVal || matched?.id || matched?.Id || `book-${result.length + 1}`,
                     bookId: idVal || matched?.bookId || matched?.id || `book-${result.length + 1}`,
                     itemName:
-                        rawObj?.itemName ||
-                        rawObj?.ItemName ||
-                        rawObj?.title ||
-                        rawObj?.Title ||
-                        rawObj?.name ||
-                        matched?.itemName ||
-                        matched?.ItemName ||
-                        matched?.title ||
-                        rawTitle ||
-                        'Untitled Edition',
+                        rawObj?.itemName || rawObj?.ItemName || rawObj?.title || rawObj?.Title ||
+                        rawObj?.name || matched?.itemName || matched?.ItemName || matched?.title ||
+                        rawTitle || 'Untitled Edition',
                     authorName:
-                        rawObj?.authorName ||
-                        rawObj?.AuthorName ||
-                        rawObj?.author ||
-                        matched?.authorName ||
-                        matched?.AuthorName ||
-                        'B. Jain Publishers',
+                        rawObj?.authorName || rawObj?.AuthorName || rawObj?.author ||
+                        matched?.authorName || matched?.AuthorName || 'B. Jain Publishers',
                     image:
-                        rawObj?.image ||
-                        rawObj?.Image ||
-                        rawObj?.coverImage ||
-                        rawObj?.coverImagePath ||
-                        rawObj?.CoverImagePath ||
-                        matched?.image ||
-                        matched?.Image ||
-                        matched?.coverImage ||
-                        matched?.coverImagePath ||
-                        '/images/default-cover.png',
-                    price: extractNumericPrice(rawObj) ?? extractNumericPrice(matched) ?? 0
+                        rawObj?.image || rawObj?.Image || rawObj?.coverImage ||
+                        rawObj?.coverImagePath || rawObj?.CoverImagePath ||
+                        matched?.image || matched?.Image || matched?.coverImage ||
+                        matched?.coverImagePath || '/images/default-cover.png',
+                    price: extractNumericPrice(rawObj) ?? extractNumericPrice(matched) ?? 0,
+                    isUnlocked: true,
+                    hasAccess: true
                 };
 
                 const dedupKey = idKey || `title:${normalizeTitleKey(mergedBook.itemName)}`;
@@ -692,11 +691,11 @@
                 result.push(mergedBook);
             };
 
-            if (Array.isArray(rawDirect)) rawDirect.forEach(pushEntry);
-            if (Array.isArray(rawIds)) rawIds.forEach(pushEntry);
+            rawDirect.forEach(pushEntry);
+            rawIds.forEach(pushEntry);
 
             return result;
-        }, [catalogLookupMap]);
+        }, [allPlans, catalogLookupMap]);
 
         const getBookPrice = (bk) => {
             if (!bk) return 0;
@@ -898,29 +897,17 @@
                         ? resolvedBooks
                         : (kind === 'free' && Array.isArray(freeBooks) && freeBooks.length > 0
                             ? freeBooks
-                            : (Array.isArray(myShelfBooks) ? myShelfBooks : []));
+                            : []);
 
                 const priceVal =
-                    pl.priceIncludingTax ??
-                    pl.PriceIncludingTax ??
-                    pl.price ??
-                    pl.amount ??
+                    pl.priceIncludingTax ?? pl.PriceIncludingTax ?? pl.price ?? pl.amount ??
                     (kind === 'free' ? 0 : null);
 
                 const expiryVal =
-                    pl.expiresAt ||
-                    pl.expiryDate ||
-                    pl.validTill ||
-                    pl.endDate ||
-                    pl.subscriptionEndDate ||
-                    null;
+                    pl.expiresAt || pl.expiryDate || pl.validTill || pl.endDate ||
+                    pl.subscriptionEndDate || null;
 
-                const daysVal =
-                    pl.durationDays ??
-                    pl.validityDays ??
-                    pl.validityInDays ??
-                    null;
-
+                const daysVal = pl.durationDays ?? pl.validityDays ?? pl.validityInDays ?? null;
                 const periodVal = pl.billingPeriod || pl.BillingPeriod || '';
 
                 let formattedExpiry = '';
@@ -928,12 +915,14 @@
                     const dt = new Date(expiryVal);
                     if (!Number.isNaN(dt.getTime())) {
                         formattedExpiry = dt.toLocaleDateString('en-IN', {
-                            day: '2-digit',
-                            month: 'short',
-                            year: 'numeric'
+                            day: '2-digit', month: 'short', year: 'numeric'
                         });
                     }
                 }
+
+                const declaredCount = Number(
+                    pl.includedBooksCount ?? pl.IncludedBooksCount ?? fallbackBooks.length ?? 0
+                );
 
                 rows.push({
                     rowKey,
@@ -946,7 +935,7 @@
                         : (daysVal ? `${daysVal} Days` : periodVal),
                     status: pl.isActive === false ? 'Expired' : (kind === 'free' ? 'Free Plan' : 'Purchased / Active'),
                     books: fallbackBooks,
-                    bookCount: fallbackBooks.length
+                    bookCount: Math.max(fallbackBooks.length, declaredCount)
                 });
             };
 
@@ -960,12 +949,7 @@
                 pushPlanRow(freePlanFromCatalog, 'free');
             } else {
                 pushPlanRow(
-                    {
-                        id: 'free-starter-plan',
-                        planName: 'Free Starter Plan',
-                        priceIncludingTax: 0,
-                        books: freeBooks
-                    },
+                    { id: 'free-starter-plan', planName: 'Free Starter Plan', priceIncludingTax: 0, books: freeBooks },
                     'free'
                 );
             }
@@ -973,7 +957,7 @@
             (purchasedPlansList || []).forEach((pl) => pushPlanRow(pl, 'purchased'));
 
             return rows;
-        }, [allPlans, purchasedPlansList, freeBooks, myShelfBooks, resolveBooksFromPlanRaw]);
+        }, [allPlans, purchasedPlansList, freeBooks, resolveBooksFromPlanRaw]);
         React.useEffect(() => {
             const freeRow = (planRowsWithBooks || []).find((r) => r && r.kind === 'free');
             const sourceBooks = Array.isArray(freeRow?.books) && freeRow.books.length > 0
@@ -1054,7 +1038,8 @@
                 return freeRow.books;
             }
             return Array.isArray(freeBooks) ? freeBooks : [];
-        }, [selectedPlanRow, myShelfBooks]);
+        }, [selectedPlanRow, myShelfBooks, planRowsWithBooks, freeBooks]);
+        
 
         const unlockedBookIdSet = React.useMemo(() => {
             const set = new Set();
@@ -1091,30 +1076,32 @@
             setActiveSection('overview');
 
             if (Array.isArray(planRow.books) && planRow.books.length > 0) {
+                const mappedPlanBooks = planRow.books.map((bk, idx) => ({
+                    ...bk,
+                    id: getBookId(bk) || `${planRow.id}-bk-${idx + 1}`,
+                    bookId: getBookId(bk) || `${planRow.id}-bk-${idx + 1}`,
+                    sourcePlan: planRow.planName,
+                    isUnlocked: true,
+                    hasAccess: true
+                }));
+
                 setMyShelfBooks((prev) => {
-                    const existingKeys = new Set();
-                    prev.forEach((item) => {
+                    const prevList = Array.isArray(prev) ? prev : [];
+                    const planKeys = new Set();
+                    mappedPlanBooks.forEach((b) => {
+                        const k = getBookId(b).toLowerCase();
+                        const tk = normalizeTitleKey(getBookTitle(b));
+                        if (k) planKeys.add(`id:${k}`);
+                        if (tk) planKeys.add(`t:${tk}`);
+                    });
+
+                    const remaining = prevList.filter((item) => {
                         const k = getBookId(item).toLowerCase();
                         const tk = normalizeTitleKey(getBookTitle(item));
-                        if (k) existingKeys.add(k);
-                        if (tk) existingKeys.add(`t:${tk}`);
+                        return !(k && planKeys.has(`id:${k}`)) && !(tk && planKeys.has(`t:${tk}`));
                     });
 
-                    const additions = [];
-                    planRow.books.forEach((bk) => {
-                        const k = getBookId(bk).toLowerCase();
-                        const tk = normalizeTitleKey(getBookTitle(bk));
-                        if ((!k || !existingKeys.has(k)) && (!tk || !existingKeys.has(`t:${tk}`))) {
-                            if (k) existingKeys.add(k);
-                            if (tk) existingKeys.add(`t:${tk}`);
-                            additions.push({
-                                ...bk,
-                                sourcePlan: planRow.planName
-                            });
-                        }
-                    });
-
-                    return additions.length > 0 ? [...additions, ...prev] : prev;
+                    return [...mappedPlanBooks, ...remaining];
                 });
             }
 
@@ -1473,7 +1460,9 @@
                         if (matchedFreePlan) {
                             const resolvedFree = resolveBooksFromPlanRaw(matchedFreePlan);
                             if (resolvedFree.length > 0) {
-                                setFreeBooks((prevFree) => (prevFree && prevFree.length > 0 ? prevFree : resolvedFree));
+                                // PURANA: setFreeBooks((prevFree) => (prevFree && prevFree.length > 0 ? prevFree : resolvedFree));
+                                // NAYA (latest plan books se update karein):
+                                setFreeBooks(resolvedFree);
                                 setMyShelfBooks((prevShelf) => {
                                     const existing = new Set();
                                     prevShelf.forEach((item) => {
@@ -1512,8 +1501,15 @@
             try {
                 const headers = getAuthHeaders();
                 const [subRes, memRes] = await Promise.all([
-                    fetch('/api/plan/my-subscription-status', { headers }).catch(() => null),
-                    fetch('/api/plan/my-profile-membership', { headers }).catch(() => null)
+                    fetch(`/api/plan/my-subscription-status?_t=${Date.now()}`, { headers, cache: 'no-store', noCache: true }).catch(() => null),
+                    fetch(`/api/plan/my-profile-membership?_t=${Date.now()}`, { headers, cache: 'no-store', noCache: true }).catch(() => null)
+                ]);
+
+                const [booksRes, journalsRes, categoriesRes, plansRes] = await Promise.all([
+                    fetch('/api/reader/catalog/all-books', { headers, cache: 'no-store', noCache: true }).catch(() => null),
+                    fetch('/api/journal/all', { headers, cache: 'no-store', noCache: true }).catch(() => null),
+                    fetch('/api/category/all', { headers, cache: 'no-store', noCache: true }).catch(() => null),
+                    fetch(`/api/plan/get-all?_t=${Date.now()}`, { headers, cache: 'no-store', noCache: true }).catch(() => null)
                 ]);
 
                 let subData = null;
@@ -1802,6 +1798,15 @@
             };
         }, [activeSection, loadMembershipAndPlan, loadStoreCatalogAndJournals]);
         React.useEffect(() => {
+            const handlePlanUpdated = () => {
+                const ref = { current: true };
+                loadMembershipAndPlan(ref);
+                loadStoreCatalogAndJournals(ref);
+            };
+            window.addEventListener('bjain:plan-updated', handlePlanUpdated);
+            return () => window.removeEventListener('bjain:plan-updated', handlePlanUpdated);
+        }, [loadMembershipAndPlan, loadStoreCatalogAndJournals]);
+        React.useEffect(() => {
             if (!Array.isArray(allPlans) || allPlans.length === 0) return;
 
             const freePlan = allPlans.find((p) => {
@@ -1809,42 +1814,35 @@
                 const pr = Number(p?.priceIncludingTax ?? p?.PriceIncludingTax ?? p?.price ?? 0);
                 return nm.includes('free') || pr <= 0;
             });
+            if (!freePlan) return;
 
             const activeIsFree =
                 !activePlanInfo?.hasActivePlan ||
                 String(activePlanInfo?.planName || '').toLowerCase().includes('free') ||
                 Number(activePlanInfo?.priceIncludingTax ?? activePlanInfo?.price ?? 0) <= 0;
-
-            if (!activeIsFree || !freePlan) return;
+            if (!activeIsFree) return;
 
             const planBooks = resolveBooksFromPlanRaw(freePlan);
             const sourceBooks = planBooks.length > 0 ? planBooks : (Array.isArray(freeBooks) ? freeBooks : []);
             if (sourceBooks.length === 0) return;
 
+            setFreeBooks(sourceBooks);
             setMyShelfBooks((prev) => {
-                const existing = new Set();
-                prev.forEach((item) => {
-                    const k = getBookId(item).toLowerCase();
-                    const tk = normalizeTitleKey(getBookTitle(item));
-                    if (k) existing.add(k);
-                    if (tk) existing.add(`t:${tk}`);
+                const prevList = Array.isArray(prev) ? prev : [];
+                const nonFreeBooks = prevList.filter((item) => {
+                    const src = String(item?.sourcePlan || '').toLowerCase();
+                    return !src.includes('free') && !src.includes('basic') && !src.includes('starter');
                 });
-
-                const additions = [];
-                sourceBooks.forEach((bk) => {
-                    const k = getBookId(bk).toLowerCase();
-                    const tk = normalizeTitleKey(getBookTitle(bk));
-                    if ((!k || !existing.has(k)) && (!tk || !existing.has(`t:${tk}`))) {
-                        if (k) existing.add(k);
-                        if (tk) existing.add(`t:${tk}`);
-                        additions.push({
-                            ...bk,
-                            sourcePlan: freePlan.planName || freePlan.PlanName || 'Free Starter Plan'
-                        });
-                    }
-                });
-
-                return additions.length > 0 ? [...additions, ...prev] : prev;
+                const label = freePlan.planName || freePlan.PlanName || 'Free Starter Plan';
+                const mappedFree = sourceBooks.map((bk, idx) => ({
+                    ...bk,
+                    id: getBookId(bk) || `free-book-${idx + 1}`,
+                    bookId: getBookId(bk) || `free-book-${idx + 1}`,
+                    sourcePlan: label,
+                    isUnlocked: true,
+                    hasAccess: true
+                }));
+                return [...mappedFree, ...nonFreeBooks];
             });
         }, [allPlans, activePlanInfo, freeBooks, resolveBooksFromPlanRaw]);
 
@@ -1989,10 +1987,41 @@
             }
         };
 
+        
+
         const selectNavSection = (sec) => {
             setActiveSection(sec);
             setMobileNavOpen(false);
         };
+
+        const profileCardRef = React.useRef(null);
+        const sidebarRef = React.useRef(null);
+        const [readerTopOffset, setReaderTopOffset] = React.useState(116);
+
+        React.useEffect(() => {
+            const syncHeaderHeight = () => {
+                const navEl =
+                    document.getElementById('bjain-static-navbar') ||
+                    document.querySelector('header.fixed, header.sticky, header');
+                const measured = navEl ? Math.ceil(navEl.getBoundingClientRect().height) : 116;
+                setReaderTopOffset(measured > 0 ? measured : 116);
+            };
+
+            syncHeaderHeight();
+            window.addEventListener('resize', syncHeaderHeight);
+
+            const navEl = document.getElementById('bjain-static-navbar');
+            let ro = null;
+            if (typeof ResizeObserver !== 'undefined' && navEl) {
+                ro = new ResizeObserver(syncHeaderHeight);
+                ro.observe(navEl);
+            }
+
+            return () => {
+                window.removeEventListener('resize', syncHeaderHeight);
+                if (ro) ro.disconnect();
+            };
+        }, []);
 
         const badgeLabel = activePlanInfo?.hasActivePlan
             ? `${activePlanInfo.planName} • ${getPlanTimingSummary.timingText}`
@@ -3156,8 +3185,12 @@
         }
 
         return (
-            <div className="w-full max-w-none min-h-[calc(100vh-110px)] bg-slate-50 px-3 sm:px-5 lg:px-6 py-3.5 sm:py-4">
-                <div className="w-full max-w-none bg-white rounded-xl border border-slate-200 overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[620px]">
+            <div
+                style={{ height: `calc(100vh - ${readerTopOffset}px)` }}
+                className="w-full max-w-none bg-slate-50 px-3 sm:px-5 lg:px-6 py-3 sm:py-4 overflow-hidden">
+                <div
+                    ref={profileCardRef}
+                    className="w-full h-full max-w-none bg-white rounded-xl border border-slate-200 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
                     <div className="lg:hidden flex items-center justify-between px-3.5 py-2.5 bg-[#f5f8f6] border-b border-slate-200">
                         <span className="text-[11px] font-semibold tracking-wide uppercase text-[#0b5d3b]">
                             Digital Library Menu
@@ -3172,8 +3205,9 @@
                     </div>
 
                     <aside
-                        className={`${mobileNavOpen ? 'block' : 'hidden'
-                            } lg:flex lg:col-span-3 xl:col-span-2 bg-[#f5f8f6] border-r border-slate-200 p-3 flex-col justify-between lg:sticky lg:top-0 lg:self-start lg:min-h-[620px]`}
+                        ref={sidebarRef}
+                        className={`${mobileNavOpen ? 'flex' : 'hidden'
+                            } lg:flex lg:col-span-3 xl:col-span-2 h-full min-h-0 overflow-y-auto overscroll-contain bg-[#f5f8f6] border-r border-slate-200 rounded-l-xl p-3 flex-col justify-between`}
                     >
                         <div className="space-y-3.5">
                             <div>
@@ -3414,7 +3448,7 @@
                         </div>
                     </aside>
 
-                    <main className="lg:col-span-9 xl:col-span-10 w-full max-w-none p-3.5 sm:p-5 space-y-4">
+                    <main className="lg:col-span-9 xl:col-span-10 h-full min-h-0 overflow-y-auto overscroll-contain w-full max-w-none p-3.5 sm:p-5 space-y-4">
                         {(() => {
                             const totalSlides = Array.isArray(homeopathyBanners) ? homeopathyBanners.length : 0;
                             const safeIdx = totalSlides > 0 ? (((Number(activeBannerIdx) || 0) % totalSlides) + totalSlides) % totalSlides : 0;
@@ -3938,102 +3972,48 @@
                                     </div>
                                 </div>
 
-                                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-                                    <div className="lg:col-span-4 xl:col-span-3 bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col justify-between">
+                                <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5 min-w-0 w-full">
+                                    <div className="flex flex-wrap items-start sm:items-center justify-between gap-2 leading-tight">
                                         <div>
-                                            <div className="bg-slate-900 text-white px-3.5 py-2.5 text-xs font-bold uppercase tracking-wider flex items-center justify-between">
-                                                <span>Categories</span>
-                                                <span className="px-2 py-0.5 rounded bg-slate-700 text-[10px]">{categoryOptions.length}</span>
+                                            <div className="text-[10px] font-semibold tracking-wide uppercase text-emerald-700">
+                                                Latest Additions
                                             </div>
-                                            <div className="divide-y divide-slate-100 text-xs">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setSelectedCategoryFilter('ALL')}
-                                                    className={`w-full text-left px-3.5 py-2.5 flex items-center justify-between cursor-pointer ${selectedCategoryFilter === 'ALL'
-                                                        ? 'bg-emerald-50 text-[#0b5d3b] font-semibold'
-                                                        : 'text-slate-700 hover:bg-slate-50'
-                                                        }`}
+                                            <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                                                <h3 className="text-sm font-bold text-slate-900">New Release Books</h3>
+                                                <select
+                                                    aria-label="Filter by Category"
+                                                    value={selectedCategoryFilter}
+                                                    onChange={(e) => setSelectedCategoryFilter(e.target.value)}
+                                                    className="lg:hidden rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-800 focus:outline-none focus:border-[#0b5d3b]"
                                                 >
-                                                    <span>All Categories</span>
-                                                    <span className="text-[11px] font-semibold text-slate-500">({catalogBooks.length})</span>
-                                                </button>
-                                                {categoryOptions.map((catName) => {
-                                                    const activeCat = selectedCategoryFilter === catName;
-                                                    const catCount = catName === 'JOURNAL'
-                                                        ? journalItems.length
-                                                        : (catalogBooks || []).filter((b) => getBookCategory(b) === catName).length;
-                                                    return (
-                                                        <button
-                                                            key={catName}
-                                                            type="button"
-                                                            onClick={() => setSelectedCategoryFilter(activeCat ? 'ALL' : catName)}
-                                                            className={`w-full text-left px-3.5 py-2.5 flex items-center justify-between cursor-pointer ${activeCat
-                                                                ? 'bg-emerald-50 text-[#0b5d3b] font-semibold'
-                                                                : 'text-slate-700 hover:bg-slate-50'
-                                                                }`}
-                                                        >
-                                                            <span className="truncate">{catName}</span>
-                                                            <span className="text-[11px] text-slate-500 shrink-0">({catCount})</span>
-                                                        </button>
-                                                    );
-                                                })}
+                                                    <option value="ALL">All ({catalogBooks.length})</option>
+                                                    {categoryOptions.map((catName) => (
+                                                        <option key={catName} value={catName}>
+                                                            {catName}
+                                                        </option>
+                                                    ))}
+                                                </select>
                                             </div>
+                                            <p className="text-[11px] text-slate-500 mt-0.5">
+                                                Click any book card to view complete book details.
+                                            </p>
                                         </div>
-
-                                        <div className="p-3 bg-slate-50 border-t border-slate-200">
-                                            <button
-                                                type="button"
-                                                onClick={() => setSelectedCategoryFilter('ALL')}
-                                                className="w-full py-2 px-3 rounded-lg bg-slate-900 hover:bg-[#0b5d3b] text-white text-[11px] font-bold uppercase tracking-wider transition cursor-pointer"
-                                            >
-                                                Reset / All Categories
-                                            </button>
-                                        </div>
+                                        <span className="text-[11px] font-semibold text-slate-600">
+                                            New ({newReleaseBooks.length})
+                                        </span>
                                     </div>
 
-                                    <div className="lg:col-span-8 xl:col-span-9 bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5 min-w-0">
-                                        <div className="flex flex-wrap items-start sm:items-center justify-between gap-2 leading-tight">
-                                            <div>
-                                                <div className="text-[10px] font-semibold tracking-wide uppercase text-emerald-700">
-                                                    Latest Additions
-                                                </div>
-                                                <div className="flex items-center gap-2 flex-wrap mt-0.5">
-                                                    <h3 className="text-sm font-bold text-slate-900">New Release Books</h3>
-                                                    <select
-                                                        aria-label="Filter by Category"
-                                                        value={selectedCategoryFilter}
-                                                        onChange={(e) => setSelectedCategoryFilter(e.target.value)}
-                                                        className="lg:hidden rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-800 focus:outline-none focus:border-[#0b5d3b]"
-                                                    >
-                                                        <option value="ALL">All ({catalogBooks.length})</option>
-                                                        {categoryOptions.map((catName) => (
-                                                            <option key={catName} value={catName}>
-                                                                {catName}
-                                                            </option>
-                                                        ))}
-                                                    </select>
-                                                </div>
-                                                <p className="text-[11px] text-slate-500 mt-0.5">
-                                                    Click any book card to view complete book details.
-                                                </p>
+                                    <ReaderAutoScrollRow
+                                        items={newReleaseBooks}
+                                        stepPx={188}
+                                        intervalMs={2800}
+                                        emptyState={
+                                            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-500">
+                                                No new release books available right now.
                                             </div>
-                                            <span className="text-[11px] font-semibold text-slate-600">
-                                                New ({newReleaseBooks.length})
-                                            </span>
-                                        </div>
-
-                                        <ReaderAutoScrollRow
-                                            items={newReleaseBooks}
-                                            stepPx={188}
-                                            intervalMs={2800}
-                                            emptyState={
-                                                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-500">
-                                                    No new release books available right now.
-                                                </div>
-                                            }
-                                            renderItem={(bk, idx) => renderHomeStyleBookCard(bk, idx)}
-                                        />
-                                    </div>
+                                        }
+                                        renderItem={(bk, idx) => renderHomeStyleBookCard(bk, idx)}
+                                    />
                                 </div>
 
                                 <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2.5 min-w-0">
