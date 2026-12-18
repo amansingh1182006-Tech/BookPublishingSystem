@@ -3472,8 +3472,7 @@
                                                 {homeopathyBanners.map((bn, idx) => (
                                                     <div
                                                         key={bn?.id || `home-banner-${idx}`}
-                                                        className="w-full shrink-0 flex items-center justify-center bg-slate-900">
-                                                    
+                                                        className="relative w-full shrink-0 overflow-hidden bg-slate-900">
                                                         <img
                                                             src={bn?.image || '/images/default-cover.png'}
                                                             alt={bn?.alt || `Banner ${idx + 1}`}
@@ -3481,7 +3480,7 @@
                                                                 e.currentTarget.onerror = null;
                                                                 e.currentTarget.src = '/images/default-cover.png';
                                                             }}
-                                                            className="w-full h-auto max-h-[240px] sm:max-h-[340px] lg:max-h-[400px] object-contain mx-auto block select-none"
+                                                            className="w-full h-auto object-contain block select-none"
                                                         />
                                                     </div>
                                                 ))}
