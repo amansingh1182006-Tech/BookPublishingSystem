@@ -812,5 +812,164 @@ namespace Web.Areas.Author.Controllers
                 book.ItemName,
                 book.NoOfPages);
         }
+        [HttpGet("complete-pdf/{identifier}")]
+        [AllowAnonymous]
+        public async Task<IActionResult> GetCompleteBookPdf(string identifier)
+        {
+            if (string.IsNullOrWhiteSpace(identifier))
+                return BadRequest(new { message = "Book identifier is required." });
+
+            string cleanId = Uri.UnescapeDataString(identifier).Trim();
+            Book? book = null;
+
+            if (Guid.TryParse(cleanId, out Guid parsedGuid))
+            {
+                book = await _dbContext.Books.FirstOrDefaultAsync(b => b.Id == parsedGuid);
+            }
+
+            if (book == null)
+            {
+                book = await _dbContext.Books.FirstOrDefaultAsync(b => b.ItemNo.ToLower() == cleanId.ToLower());
+            }
+
+            if (book == null)
+                return NotFound(new { message = $"Book '{cleanId}' not found in database." });
+
+            Guid bookId = book.Id;
+
+            var alphaSegments = await _dbContext.BookSegmentsAlpha.Where(s => s.BookId == bookId).ToListAsync();
+            var betaSegments = await _dbContext.BookSegmentsBeta.Where(s => s.BookId == bookId).ToListAsync();
+            var gammaSegments = await _dbContext.BookSegmentsGamma.Where(s => s.BookId == bookId).ToListAsync();
+
+            var combinedList = new List<SegmentNode>();
+            combinedList.AddRange(alphaSegments.Select(a => new SegmentNode { Id = a.Id, ParentId = a.ParentChunkId, Path = a.StorageRelativePath }));
+            combinedList.AddRange(betaSegments.Select(b => new SegmentNode { Id = b.Id, ParentId = b.ParentChunkId, Path = b.StorageRelativePath }));
+            combinedList.AddRange(gammaSegments.Select(g => new SegmentNode { Id = g.Id, ParentId = g.ParentChunkId, Path = g.StorageRelativePath }));
+
+            byte[] pdfBytes;
+            int totalPages = 0;
+
+            if (!combinedList.Any())
+            {
+                string uploadsFolder = Path.Combine(_environment.WebRootPath ?? "", "uploads", "books");
+                string physicalFilePath = Path.Combine(uploadsFolder, $"{bookId}.pdf");
+
+                if (!System.IO.File.Exists(physicalFilePath))
+                    physicalFilePath = Path.Combine(uploadsFolder, $"{book.ItemNo}.pdf");
+
+                if (!System.IO.File.Exists(physicalFilePath))
+                    return NotFound(new { message = "PDF segments or file missing on storage." });
+
+                pdfBytes = await System.IO.File.ReadAllBytesAsync(physicalFilePath);
+                using var checkDoc = PdfReader.Open(new MemoryStream(pdfBytes), PdfDocumentOpenMode.InformationOnly);
+                totalPages = checkDoc.PageCount;
+            }
+            else
+            {
+                var orderedSegments = new List<SegmentNode>();
+                var current = combinedList.FirstOrDefault(s => s.ParentId == null);
+
+                while (current != null)
+                {
+                    orderedSegments.Add(current);
+                    current = combinedList.FirstOrDefault(s => s.ParentId == current.Id);
+                }
+
+                if (!orderedSegments.Any()) orderedSegments = combinedList;
+
+                var openedDocuments = new List<PdfDocument>();
+                var extractedPages = new List<PdfPage>();
+
+                try
+                {
+                    string desktopBasePath = _configuration["StorageSettings:BaseDrivePath"] ?? @"C:\RadarBooks\B.Jain Store Book";
+
+                    foreach (var seg in orderedSegments)
+                    {
+                        string physicalPath = seg.Path;
+
+                        if (!System.IO.File.Exists(physicalPath))
+                        {
+                            string cleanPath = seg.Path.TrimStart('/', '\\').Replace("/", Path.DirectorySeparatorChar.ToString());
+                            physicalPath = Path.Combine(_environment.ContentRootPath, cleanPath);
+                        }
+
+                        if (!System.IO.File.Exists(physicalPath))
+                        {
+                            string fileName = Path.GetFileName(seg.Path);
+                            string folderName = seg.Path.Contains("Alpha") ? "Alpha_Storage"
+                                : (seg.Path.Contains("Beta") ? "Beta_Storage" : "Gamma_Storage");
+                            physicalPath = Path.Combine(desktopBasePath, "Books", book.ItemNo.Trim().ToUpper(), folderName, fileName);
+                        }
+
+                        if (System.IO.File.Exists(physicalPath))
+                        {
+                            PdfDocument inputChunk = PdfReader.Open(physicalPath, PdfDocumentOpenMode.Import);
+                            openedDocuments.Add(inputChunk);
+
+                            for (int pageIdx = 0; pageIdx < inputChunk.PageCount; pageIdx++)
+                            {
+                                extractedPages.Add(inputChunk.Pages[pageIdx]);
+                            }
+                        }
+                    }
+
+                    if (!extractedPages.Any())
+                        return NotFound(new { message = "PDF chunks are not available on physical disk." });
+
+                    int pagesPerChunk = 4;
+                    int totalExtracted = extractedPages.Count;
+                    PdfPage[] reorderedArray = new PdfPage[totalExtracted];
+
+                    var unmappedIndices = Enumerable.Range(0, totalExtracted).ToList();
+                    int currentSourceIdx = 0;
+                    int step = 2;
+
+                    while (unmappedIndices.Count > 0 && currentSourceIdx < totalExtracted)
+                    {
+                        int targetIndexInChunk = 0;
+                        for (int k = 0; k < pagesPerChunk && unmappedIndices.Count > 0; k++)
+                        {
+                            if (targetIndexInChunk >= unmappedIndices.Count) targetIndexInChunk = 0;
+                            int originalPageIndex = unmappedIndices[targetIndexInChunk];
+
+                            if (originalPageIndex < totalExtracted)
+                                reorderedArray[originalPageIndex] = extractedPages[currentSourceIdx++];
+
+                            unmappedIndices.RemoveAt(targetIndexInChunk);
+                            targetIndexInChunk += (step - 1);
+                        }
+                    }
+
+                    using var outputDocument = new PdfDocument();
+                    for (int i = 0; i < totalExtracted; i++)
+                    {
+                        outputDocument.AddPage(reorderedArray[i] ?? extractedPages[i]);
+                    }
+
+                    using var ms = new MemoryStream();
+                    outputDocument.Save(ms, false);
+                    pdfBytes = ms.ToArray();
+                    totalPages = outputDocument.PageCount;
+                }
+                catch (Exception ex)
+                {
+                    return StatusCode(500, new { message = $"PDF Stitching Error: {ex.Message}" });
+                }
+                finally
+                {
+                    foreach (var doc in openedDocuments) doc.Dispose();
+                }
+            }
+
+            Response.Headers["X-Book-Id"] = book.Id.ToString();
+            Response.Headers["X-Item-No"] = book.ItemNo;
+            Response.Headers["X-Total-Pages"] = totalPages.ToString();
+            Response.Headers["Content-Disposition"] = $"inline; filename=\"{book.ItemNo}.pdf\"";
+
+            return File(pdfBytes, "application/pdf");
+        }
+
+
     }
 }

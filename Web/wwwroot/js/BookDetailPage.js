@@ -109,7 +109,6 @@
     const category = typeof getBookCategoryName === 'function'
         ? getBookCategoryName(mergedBook)
         : (getCleanString(mergedBook.categoryName || mergedBook.CategoryName) || 'Homeopathy');
-    const price = mergedBook.price !== undefined && mergedBook.price !== null ? mergedBook.price : (mergedBook.Price ?? 0);
 
     const isbnCandidates = [
         mergedBook.isbn,
@@ -198,8 +197,7 @@
     const isCurrentBookUnlocked = Boolean(
         mergedBook?.isUnlocked === true ||
         mergedBook?.hasAccess === true ||
-        mergedBook?.isFree === true ||
-        Number(price) === 0
+        mergedBook?.isFree === true
     );
 
     const openSubscriptionPlansView = (bkItem) => {
@@ -297,6 +295,7 @@
             triggerToast('Reader handler not connected on this page.', 'error');
         }
     };
+
     return (
         <section id="book-detail-page" className="bg-[#F7F8FA] m-0 p-0 pb-4 border-b border-slate-200">
             <div className="w-full px-3 sm:px-6 lg:px-8 pt-0">
@@ -449,18 +448,13 @@
 
                                 {/* TITLE, DESCRIPTION, SECTION DROPDOWN & BUTTONS */}
                                 <div className="md:col-span-8 space-y-2.5">
-                                    <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-2">
-                                        <div>
-                                            <h1 className="text-lg sm:text-xl font-bold text-navyDark leading-snug">
-                                                {title}
-                                            </h1>
-                                            <p className="text-xs text-slate-500 mt-0.5">
-                                                by <span className="font-medium text-slate-700">{author}</span>
-                                            </p>
-                                        </div>
-                                        <div className="text-base sm:text-lg font-bold text-navyDark">
-                                            ₹{Number(price).toLocaleString('en-IN')}
-                                        </div>
+                                    <div className="border-b border-slate-100 pb-2">
+                                        <h1 className="text-lg sm:text-xl font-bold text-navyDark leading-snug">
+                                            {title}
+                                        </h1>
+                                        <p className="text-xs text-slate-500 mt-0.5">
+                                            by <span className="font-medium text-slate-700">{author}</span>
+                                        </p>
                                     </div>
 
                                     <p className="text-xs text-slate-600 leading-normal">
@@ -647,8 +641,7 @@
                                                     </h3>
                                                     <p className="text-[11px] text-slate-500 truncate mt-0.5">{relAuthor}</p>
                                                 </div>
-                                                <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px] font-semibold text-emeraldPrimary">
-                                                    <span>₹{Number(rel.price ?? rel.Price ?? 0).toLocaleString('en-IN')}</span>
+                                                <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-end text-[11px] font-semibold text-emeraldPrimary">
                                                     <span>View →</span>
                                                 </div>
                                             </div>

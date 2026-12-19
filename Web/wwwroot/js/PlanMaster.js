@@ -469,9 +469,6 @@
                 if (typeof onPlanSaved === 'function') {
                     await onPlanSaved(null);
                 }
-                if (typeof onPlanSaved === 'function') {
-                    await onPlanSaved(null);
-                }
                 window.dispatchEvent(new CustomEvent('bjain:plan-updated', {
                     detail: { planId: payload.id, planName: payload.planName, bookIds: cleanBookIds }
                 }));
@@ -548,7 +545,7 @@
         });
 
         return (
-            <div className="w-full bg-white p-6 rounded-lg shadow-md border border-slate-200 space-y-6">
+            <div className="w-full bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-6">
                 <div className="flex items-center justify-between border-b pb-4">
                     <div className="flex items-center gap-4">
                         <button
@@ -570,15 +567,15 @@
                     <button
                         type="button"
                         onClick={handleBackToList}
-                        className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-4 py-2 rounded text-xs cursor-pointer">
+                        className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-4 py-2 rounded-xl text-xs cursor-pointer">
                         Cancel Page
                     </button>
                 </div>
 
                 <form onSubmit={handleSavePlan} className="space-y-6 text-xs">
-                    <div className="bg-slate-50 p-5 rounded-lg border border-slate-200 space-y-4">
+                    <div className="bg-slate-50 p-5 rounded-xl border border-slate-200 space-y-4">
                         <h4 className="font-bold text-slate-800 text-sm border-b pb-2 flex items-center gap-2">
-                            <i className="fa-solid fa-pen text-indigo-600"></i> 1. Manual Plan Name, Billing Cycle & Pricing Configuration
+                            <i className="fa-solid fa-pen text-[#0b5d3b]"></i> 1. Manual Plan Name, Billing Cycle & Pricing Configuration
                         </h4>
 
                         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -591,7 +588,7 @@
                                     value={planNameInput}
                                     onChange={e => setPlanNameInput(e.target.value)}
                                     placeholder="e.g. Free Starter Plan, Basic Plan"
-                                    className="w-full border border-gray-300 rounded px-3 py-2.5 font-bold text-indigo-900 bg-white outline-none focus:border-indigo-600"
+                                    className="w-full border border-gray-300 rounded-lg px-3 py-2.5 font-bold text-slate-900 bg-white outline-none focus:border-[#0b5d3b]"
                                 />
                                 <datalist id="plan-name-suggestions">
                                     <option value="Free Starter Plan" />
@@ -612,7 +609,7 @@
                                     value={billingPeriodInput}
                                     onChange={e => setBillingPeriodInput(e.target.value)}
                                     placeholder="e.g. Monthly, Yearly, 2 Years, 5 Years"
-                                    className="w-full border border-gray-300 rounded px-3 py-2.5 font-bold text-slate-900 bg-white outline-none focus:border-indigo-600"
+                                    className="w-full border border-gray-300 rounded-lg px-3 py-2.5 font-bold text-slate-900 bg-white outline-none focus:border-[#0b5d3b]"
                                 />
                                 <datalist id="billing-period-suggestions">
                                     <option value="Monthly" />
@@ -632,7 +629,7 @@
                                     value={validityInDays}
                                     onChange={e => setValidityInDays(e.target.value)}
                                     placeholder="30"
-                                    className="w-full border border-gray-300 rounded px-3 py-2.5 font-bold text-slate-800 bg-white outline-none focus:border-indigo-600"
+                                    className="w-full border border-gray-300 rounded-lg px-3 py-2.5 font-bold text-slate-800 bg-white outline-none focus:border-[#0b5d3b]"
                                 />
                             </div>
 
@@ -651,13 +648,13 @@
                                         }
                                     }}
                                     placeholder="0 for Free Plan"
-                                    className="w-full border border-gray-300 rounded px-3 py-2.5 font-extrabold text-emerald-700 text-sm bg-white outline-none focus:border-emerald-600"
+                                    className="w-full border border-gray-300 rounded-lg px-3 py-2.5 font-extrabold text-[#0b5d3b] text-sm bg-white outline-none focus:border-[#0b5d3b]"
                                 />
                             </div>
                         </div>
                     </div>
 
-                    <div className="bg-amber-50/60 p-5 rounded-lg border border-amber-200 space-y-4">
+                    <div className="bg-amber-50/60 p-5 rounded-xl border border-amber-200 space-y-4">
                         <h4 className="font-bold text-amber-900 text-sm border-b border-amber-200 pb-2 flex items-center gap-2">
                             <i className="fa-solid fa-book text-amber-600"></i> 2. Book Access & Royalty Limits
                         </h4>
@@ -669,7 +666,7 @@
                                     type="number"
                                     value={basicBookLimit}
                                     onChange={e => setBasicBookLimit(e.target.value)}
-                                    className="w-full border border-gray-300 rounded px-3 py-2 font-bold bg-white outline-none focus:border-amber-500"
+                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 font-bold bg-white outline-none focus:border-amber-500"
                                 />
                             </div>
 
@@ -679,7 +676,7 @@
                                     type="number"
                                     value={royaltyBookLimit}
                                     onChange={e => setRoyaltyBookLimit(e.target.value)}
-                                    className="w-full border border-gray-300 rounded px-3 py-2 font-bold text-indigo-700 bg-white outline-none focus:border-amber-500"
+                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 font-bold text-slate-800 bg-white outline-none focus:border-amber-500"
                                 />
                             </div>
 
@@ -689,17 +686,17 @@
                                     type="number"
                                     readOnly
                                     value={(parseInt(basicBookLimit, 10) || 0) + (parseInt(royaltyBookLimit, 10) || 0)}
-                                    className="w-full border border-slate-300 rounded px-3 py-2 font-bold bg-slate-100 text-slate-800"
+                                    className="w-full border border-slate-300 rounded-lg px-3 py-2 font-bold bg-slate-100 text-slate-800"
                                 />
                             </div>
                         </div>
                     </div>
 
-                    <div className="bg-blue-50/50 p-5 rounded-lg border border-blue-200 space-y-4">
-                        <div className="flex flex-wrap justify-between items-center border-b border-blue-200 pb-2 gap-2">
+                    <div className="bg-emerald-50/40 p-5 rounded-xl border border-emerald-200 space-y-4">
+                        <div className="flex flex-wrap justify-between items-center border-b border-emerald-200 pb-2 gap-2">
                             <div>
-                                <h4 className="font-bold text-blue-900 text-sm flex items-center gap-2">
-                                    <i className="fa-solid fa-layer-group text-blue-600"></i>
+                                <h4 className="font-bold text-[#07261a] text-sm flex items-center gap-2">
+                                    <i className="fa-solid fa-layer-group text-[#0b5d3b]"></i>
                                     3. Select Books Included in Plan ({selectedPlanBookIds.length} Selected)
                                 </h4>
                                 <p className="text-[11px] text-slate-500">
@@ -713,27 +710,27 @@
                                     value={bookSearchQuery}
                                     onChange={e => setBookSearchQuery(e.target.value)}
                                     placeholder="Search book or vendor..."
-                                    className="border border-slate-300 rounded px-3 py-1.5 text-xs bg-white outline-none focus:border-blue-600"
+                                    className="border border-slate-300 rounded-lg px-3 py-1.5 text-xs bg-white outline-none focus:border-[#0b5d3b]"
                                 />
                                 <button
                                     type="button"
                                     onClick={() => setSelectedPlanBookIds(
                                         [...new Set(availableBooks.map(extractBookId).filter(Boolean))]
                                     )}
-                                    className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-3 py-1.5 rounded text-[11px] cursor-pointer">
+                                    className="bg-[#0b5d3b] hover:bg-[#094a2f] text-white font-bold px-3 py-1.5 rounded-lg text-[11px] cursor-pointer">
                                     Select All ({availableBooks.length})
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => setSelectedPlanBookIds([])}
-                                    className="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold px-3 py-1.5 rounded text-[11px] cursor-pointer">
+                                    className="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold px-3 py-1.5 rounded-lg text-[11px] cursor-pointer">
                                     Clear
                                 </button>
                             </div>
                         </div>
 
                         {filteredBooks.length === 0 ? (
-                            <div className="text-center py-6 bg-white rounded border border-dashed text-slate-400">
+                            <div className="text-center py-6 bg-white rounded-lg border border-dashed text-slate-400">
                                 No books available to select.
                             </div>
                         ) : (
@@ -754,8 +751,8 @@
                                     return (
                                         <label
                                             key={bId}
-                                            className={`flex items-start justify-between p-3 rounded border cursor-pointer transition gap-2 ${isChecked
-                                                ? 'bg-blue-100/70 border-blue-500 shadow-sm'
+                                            className={`flex items-start justify-between p-3 rounded-xl border cursor-pointer transition gap-2 ${isChecked
+                                                ? 'bg-emerald-50 border-[#0b5d3b] shadow-xs'
                                                 : 'bg-white border-slate-200 hover:bg-slate-50'
                                                 }`}>
                                             <div className="flex items-start gap-2.5 min-w-0">
@@ -763,7 +760,7 @@
                                                     type="checkbox"
                                                     checked={isChecked}
                                                     onChange={() => togglePlanBookSelection(bId)}
-                                                    className="mt-1 w-4 h-4 accent-blue-600 cursor-pointer shrink-0"
+                                                    className="mt-1 w-4 h-4 accent-[#0b5d3b] cursor-pointer shrink-0"
                                                 />
                                                 <img
                                                     src={coverImg}
@@ -790,7 +787,7 @@
                                                     </div>
                                                 </div>
                                             </div>
-                                            <span className="font-extrabold text-emerald-700 text-xs shrink-0">
+                                            <span className="font-extrabold text-[#0b5d3b] text-xs shrink-0">
                                                 ₹{b.price !== undefined ? b.price : b.Price}
                                             </span>
                                         </label>
@@ -800,10 +797,10 @@
                         )}
 
                         {selectedPlanBookIds.length > 0 && (
-                            <div className="bg-white p-4 rounded-lg border border-blue-300 space-y-2 mt-2">
+                            <div className="bg-white p-4 rounded-xl border border-emerald-200 space-y-2 mt-2">
                                 <div className="flex flex-wrap justify-between items-center">
-                                    <span className="font-bold text-blue-900 text-xs">
-                                        <i className="fa-solid fa-chart-pie text-blue-600 mr-1"></i>
+                                    <span className="font-bold text-[#07261a] text-xs">
+                                        <i className="fa-solid fa-chart-pie text-[#0b5d3b] mr-1"></i>
                                         Live 30% Vendor Royalty Pool Split (On ₹{planPriceNum.toFixed(2)} Plan Price = ₹{pool30.toFixed(2)} Pool)
                                     </span>
                                     <span className="text-[11px] font-bold text-slate-600">
@@ -818,7 +815,7 @@
                                 ) : (
                                     <table className="w-full text-left text-[11px] border">
                                         <thead>
-                                            <tr className="bg-blue-50 text-blue-900 font-bold border-b">
+                                            <tr className="bg-emerald-50 text-[#07261a] font-bold border-b">
                                                 <th className="p-2">Vendor Name</th>
                                                 <th className="p-2">Royalty Book</th>
                                                 <th className="p-2">Rule % / Points</th>
@@ -832,10 +829,10 @@
                                                 const payout = pool30 * ratio;
                                                 return (
                                                     <tr key={idx} className="border-b last:border-0">
-                                                        <td className="p-2 font-bold text-indigo-900">{rd.vendorName}</td>
+                                                        <td className="p-2 font-bold text-slate-900">{rd.vendorName}</td>
                                                         <td className="p-2">{rd.bookName}</td>
                                                         <td className="p-2">{rd.percentage}% ({rd.points.toFixed(2)} Pts)</td>
-                                                        <td className="p-2 font-bold text-blue-700">{(ratio * 100).toFixed(1)}%</td>
+                                                        <td className="p-2 font-bold text-[#0b5d3b]">{(ratio * 100).toFixed(1)}%</td>
                                                         <td className="p-2 text-right font-extrabold text-emerald-700">₹{payout.toFixed(2)}</td>
                                                     </tr>
                                                 );
@@ -847,26 +844,26 @@
                         )}
                     </div>
 
-                    <div className="bg-indigo-50/40 p-5 rounded-lg border border-indigo-200 space-y-4">
-                        <div className="flex justify-between items-center border-b border-indigo-200 pb-2">
-                            <h4 className="font-bold text-indigo-900 text-sm flex items-center gap-2">
-                                <i className="fa-solid fa-list-check text-indigo-600"></i> 4. Features Dropdown & Limitation Rules
+                    <div className="bg-slate-50 p-5 rounded-xl border border-slate-200 space-y-4">
+                        <div className="flex justify-between items-center border-b border-slate-200 pb-2">
+                            <h4 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+                                <i className="fa-solid fa-list-check text-[#0b5d3b]"></i> 4. Features Dropdown & Limitation Rules
                             </h4>
                             <button
                                 type="button"
                                 onClick={handleAddFeatureRow}
-                                className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-4 py-2 rounded text-xs shadow cursor-pointer flex items-center gap-1.5">
+                                className="bg-[#0b5d3b] hover:bg-[#094a2f] text-white font-bold px-4 py-2 rounded-lg text-xs shadow-xs cursor-pointer flex items-center gap-1.5">
                                 <i className="fa-solid fa-plus"></i> Add Feature Line
                             </button>
                         </div>
 
                         {features.length === 0 ? (
-                            <div className="text-center py-6 bg-white rounded border border-dashed text-slate-400 italic">
+                            <div className="text-center py-6 bg-white rounded-lg border border-dashed text-slate-400 italic">
                                 Click "+ Add Feature Line" to add plan benefits.
                             </div>
                         ) : (
                             features.map((feat, idx) => (
-                                <div key={idx} className="bg-white p-4 rounded-lg border border-slate-300 grid grid-cols-1 md:grid-cols-12 gap-3 items-center shadow-sm">
+                                <div key={idx} className="bg-white p-4 rounded-xl border border-slate-300 grid grid-cols-1 md:grid-cols-12 gap-3 items-center shadow-2xs">
                                     <div className="md:col-span-6">
                                         <label className="font-semibold block mb-1 text-slate-700">Select / Type Feature Name</label>
                                         <input
@@ -875,7 +872,7 @@
                                             value={feat.featureName}
                                             onChange={e => handleFeatureChange(idx, 'featureName', e.target.value)}
                                             placeholder="Select or enter feature name..."
-                                            className="w-full border rounded px-3 py-2 font-bold text-slate-800 outline-none focus:border-indigo-500"
+                                            className="w-full border rounded-lg px-3 py-2 font-bold text-slate-800 outline-none focus:border-[#0b5d3b]"
                                         />
                                         <datalist id={`feature-options-${idx}`}>
                                             {featureDropdownOptions.map((opt, i) => <option key={i} value={opt} />)}
@@ -889,7 +886,7 @@
                                             value={feat.limitation}
                                             onChange={e => handleFeatureChange(idx, 'limitation', e.target.value)}
                                             placeholder="e.g. Available on Web & Mobile / Included"
-                                            className="w-full border rounded px-3 py-2 text-slate-800 outline-none focus:border-indigo-500"
+                                            className="w-full border rounded-lg px-3 py-2 text-slate-800 outline-none focus:border-[#0b5d3b]"
                                         />
                                     </div>
 
@@ -899,7 +896,7 @@
                                                 type="checkbox"
                                                 checked={feat.isEnabled}
                                                 onChange={e => handleFeatureChange(idx, 'isEnabled', e.target.checked)}
-                                                className="w-4 h-4 accent-indigo-600"
+                                                className="w-4 h-4 accent-[#0b5d3b]"
                                             /> Enabled
                                         </label>
                                         <button
@@ -921,7 +918,7 @@
                                     type="checkbox"
                                     checked={isActive}
                                     onChange={e => setIsActive(e.target.checked)}
-                                    className="w-5 h-5 accent-emerald-600"
+                                    className="w-5 h-5 accent-[#0b5d3b]"
                                 /> Active Plan
                             </label>
 
@@ -931,7 +928,7 @@
                                     disabled={planPriceNum > 0}
                                     checked={planPriceNum <= 0 && isAutoAssignedDefault}
                                     onChange={e => setIsAutoAssignedDefault(e.target.checked)}
-                                    className="w-5 h-5 accent-emerald-600"
+                                    className="w-5 h-5 accent-[#0b5d3b]"
                                 /> Auto-Assign Free Plan on Register / Login (₹0 Only)
                             </label>
                         </div>
@@ -940,13 +937,13 @@
                             <button
                                 type="button"
                                 onClick={handleBackToList}
-                                className="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold px-6 py-2.5 rounded text-xs cursor-pointer">
+                                className="bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold px-6 py-2.5 rounded-xl text-xs cursor-pointer">
                                 Cancel
                             </button>
                             <button
                                 type="submit"
                                 disabled={isSaving}
-                                className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold px-8 py-2.5 rounded shadow text-xs cursor-pointer flex items-center gap-2">
+                                className="bg-[#0b5d3b] hover:bg-[#094a2f] disabled:opacity-50 text-white font-bold px-8 py-2.5 rounded-xl shadow text-xs cursor-pointer flex items-center gap-2">
                                 <i className={`fa-solid ${isSaving ? 'fa-spinner fa-spin' : 'fa-check'}`}></i>
                                 {isSaving ? 'Saving Plan...' : (editingPlan ? 'Update Subscription Plan' : 'Save Subscription Plan')}
                             </button>
@@ -957,16 +954,36 @@
         );
     }
 
+    const listSearch = (bookSearchQuery || '').trim().toLowerCase();
+    const freePlansList = plansList.filter(pl => {
+        const pName = String(pl.planName || pl.PlanName || '').toLowerCase();
+        const pPrice = Number(pl.priceIncludingTax ?? pl.PriceIncludingTax ?? 0);
+        return pPrice <= 0 || pName.includes('free');
+    });
+    const paidPlansList = plansList.filter(pl => {
+        const pName = String(pl.planName || pl.PlanName || '').toLowerCase();
+        const pPrice = Number(pl.priceIncludingTax ?? pl.PriceIncludingTax ?? 0);
+        return !(pPrice <= 0 || pName.includes('free'));
+    });
+
     return (
-        <div className="w-full space-y-6">
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center bg-white p-4 rounded-lg shadow border border-slate-200 gap-3">
-                <div>
-                    <h2 className="text-xl font-bold text-[#0d233a] flex items-center gap-2">
-                        <i className="fa-solid fa-crown text-amber-500"></i> Subscription Plans Master Page
+        <div className="w-full min-h-screen bg-[#f6f8f7] text-slate-900 px-3 sm:px-6 lg:px-8 py-5 space-y-4">
+            {/* Header matching image_8695c2.jpg */}
+            <div className="rounded-2xl bg-white border border-slate-200/90 p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                <div className="space-y-1">
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-bold uppercase tracking-wide border border-slate-200">
+                        <span>👑</span>
+                        <span>HOMEOPATHY DIGITAL MEMBERSHIP</span>
+                    </div>
+                    <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">
+                        Unlock Your Digital Library
                     </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">Manage custom plans with manual text names, billing cycles, book limits & included books.</p>
+                    <p className="text-xs sm:text-sm text-slate-600">
+                        Free Starter activates automatically on login. Upgrade to the Paid Plan to unlock the complete library.
+                    </p>
                 </div>
-                <div className="flex items-center gap-2">
+
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                     <button
                         type="button"
                         onClick={() => {
@@ -976,184 +993,217 @@
                                 })
                             );
                         }}
-                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-lg text-xs cursor-pointer flex items-center gap-1.5 shadow-xs">
+                        className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-bold cursor-pointer transition flex items-center gap-1.5">
                         <i className="fa-solid fa-up-right-from-square"></i>
-                        <span>Open New Plan Page</span>
+                        <span>Open User Plans Page</span>
                     </button>
                     <button
                         type="button"
                         onClick={() => resetAndOpenForm(null)}
-                        className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-4 py-2 rounded-lg text-xs cursor-pointer flex items-center gap-1.5 shadow-xs">
+                        className="px-4 py-2.5 rounded-xl bg-[#0b5d3b] hover:bg-[#094a2f] text-white text-xs font-bold cursor-pointer transition flex items-center gap-1.5">
                         <i className="fa-solid fa-plus"></i>
                         <span>Configure Plan</span>
                     </button>
                 </div>
             </div>
 
+            {/* Filter & Search Bar */}
+            <div className="rounded-2xl bg-white border border-slate-200/90 p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="flex items-center gap-2 flex-wrap text-xs font-bold text-slate-700">
+                    <span className="px-3.5 py-1.5 rounded-xl bg-[#0b5d3b] text-white">
+                        All Plans ({plansList.length})
+                    </span>
+                    <span className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700">
+                        Free Starter ({freePlansList.length})
+                    </span>
+                    <span className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700">
+                        Paid Plans ({paidPlansList.length})
+                    </span>
+                </div>
+
+                <input
+                    type="text"
+                    value={bookSearchQuery}
+                    onChange={e => setBookSearchQuery(e.target.value)}
+                    placeholder="Search book or author in plans..."
+                    className="w-full sm:w-80 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:border-[#0b5d3b]"
+                />
+            </div>
+
             {loading ? (
-                <div className="text-center py-10 bg-white rounded-lg border text-slate-400 font-bold">Loading Subscription Plans...</div>
+                <div className="rounded-2xl bg-white border border-slate-200 py-12 text-center text-sm font-bold text-slate-500">
+                    Loading Subscription Plans...
+                </div>
             ) : plansList.length === 0 ? (
-                <div className="text-center py-12 bg-white rounded-lg border border-dashed text-slate-500 space-y-3">
+                <div className="rounded-2xl bg-white border border-dashed border-slate-300 py-12 text-center text-slate-500 space-y-3">
                     <i className="fa-solid fa-box-open text-3xl text-slate-300"></i>
                     <p className="font-semibold">No subscription plans created yet.</p>
-                    <button onClick={() => resetAndOpenForm(null)} className="text-indigo-600 font-bold text-xs hover:underline">
+                    <button type="button" onClick={() => resetAndOpenForm(null)} className="text-[#0b5d3b] font-bold text-xs hover:underline cursor-pointer">
                         + Click here to create a new custom subscription plan
                     </button>
                 </div>
             ) : (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                    {plansList.map(plan => {
-                        const pName = plan.planName || plan.PlanName;
-                        const pPrice = plan.priceIncludingTax ?? plan.PriceIncludingTax ?? 0;
-                        const pAutoFree = Boolean(plan.isAutoAssignedDefault ?? plan.IsAutoAssignedDefault ?? false) && pPrice <= 0;
-                        const pFeatures = plan.features || plan.Features || [];
+                <div className="space-y-4">
+                    {/* Compact Free Starter Strip(s) */}
+                    {freePlansList.map(plan => {
+                        const pName = plan.planName || plan.PlanName || 'Free Starter Plan';
+                        const pDesc = plan.description || plan.Description || '';
                         const includedBooks = resolvePlanIncludedBooks(plan, availableBooks);
-                        const mappedCount = includedBooks.length || (plan.bookIds || plan.BookIds || []).length;
-                        const isPopular = pName.toLowerCase().includes('advance') || pName.toLowerCase().includes('gold') || pName.toLowerCase().includes('vip');
-
                         return (
-                            <div key={plan.id || plan.Id} className={`bg-white rounded-xl shadow-md border overflow-hidden flex flex-col justify-between relative ${isPopular ? 'border-indigo-500 ring-2 ring-indigo-500/20' : 'border-slate-200'}`}>
-                                {isPopular && (
-                                    <div className="bg-indigo-600 text-white text-[10px] font-extrabold uppercase px-3 py-1 absolute top-0 right-0 rounded-bl-lg">
-                                        Popular Choice
-                                    </div>
-                                )}
-                                <div className="p-6 space-y-4">
-                                    <div className="flex justify-between items-start gap-2">
-                                        <div>
-                                            <div className="flex flex-wrap items-center gap-1.5">
-                                                <span className="text-xs font-bold uppercase tracking-wider text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100">
-                                                    {plan.targetUser || plan.TargetUser || 'Reader'} Tier
-                                                </span>
-                                                {pAutoFree && (
-                                                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300">
-                                                        Auto Free on Login
-                                                    </span>
-                                                )}
-                                            </div>
-                                            <h3 className="text-xl font-extrabold text-slate-900 mt-1">{pName}</h3>
+                            <div
+                                key={plan.id || plan.Id}
+                                className="rounded-2xl bg-white border border-slate-200/90 px-4 py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-3"
+                            >
+                                <div className="flex items-center gap-3 min-w-0">
+                                    <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-[#0b5d3b] text-[11px] font-extrabold border border-emerald-200 shrink-0">
+                                        FREE STARTER • ₹0
+                                    </span>
+                                    <div className="min-w-0">
+                                        <div className="text-sm font-bold text-slate-900 truncate">{pName}</div>
+                                        <div className="text-xs text-slate-500 truncate">
+                                            {pDesc || `Complimentary starter plan with ${includedBooks.length} books included`}
                                         </div>
-                                    </div>
-
-                                    <div className="flex items-baseline gap-1 border-b pb-3">
-                                        <span className="text-3xl font-black text-slate-900">₹{pPrice}</span>
-                                        <span className="text-xs font-bold text-slate-500">/ {plan.billingPeriod || plan.BillingPeriod || 'Monthly'}</span>
-                                    </div>
-
-                                    <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 space-y-1.5 text-xs">
-                                        <div className="flex justify-between font-bold text-slate-700">
-                                            <span>Basic Books Access:</span>
-                                            <span className="text-emerald-700">{(plan.basicBookLimit ?? plan.BasicBookLimit) === -1 ? 'Unlimited' : `${plan.basicBookLimit ?? plan.BasicBookLimit} Books`}</span>
-                                        </div>
-                                        <div className="flex justify-between font-bold text-slate-700">
-                                            <span>Royalty Books Access:</span>
-                                            <span className="text-indigo-700">{(plan.royaltyBookLimit ?? plan.RoyaltyBookLimit) === -1 ? 'Unlimited' : `${plan.royaltyBookLimit ?? plan.RoyaltyBookLimit} Books`}</span>
-                                        </div>
-                                        <div className="flex justify-between font-bold text-blue-700 border-t pt-1">
-                                            <span>Included Books:</span>
-                                            <span>{mappedCount} Books Selected</span>
-                                        </div>
-                                        <div className="flex justify-between text-[11px] text-slate-500 font-semibold border-t pt-1">
-                                            <span>Validity:</span>
-                                            <span>{plan.validityInDays || plan.ValidityInDays} Days</span>
-                                        </div>
-                                    </div>
-
-                                    <div className="space-y-2 text-xs">
-                                        <span className="font-bold text-slate-700 flex items-center justify-between">
-                                            <span>Included Books ({includedBooks.length}):</span>
-                                            <span className="text-[10px] text-amber-700 font-extrabold">Cover & Royalty Set</span>
-                                        </span>
-
-                                        {includedBooks.length === 0 ? (
-                                            <p className="text-slate-400 italic text-[11px]">No published books available yet.</p>
-                                        ) : (
-                                            <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                                                {includedBooks.map((bk, idx) => {
-                                                    const bkId = extractBookId(bk);
-                                                    const isRoyalty = Boolean(bk.isRoyalty) || Boolean(royaltyRulesMap[bkId]?.isRoyalty);
-                                                    const cover = bk.coverImage || '/images/default-cover.png';
-                                                    const title = bk.itemName || 'Book';
-                                                    const author = bk.authorName || 'B. Jain Author';
-                                                    const price = bk.price ?? 0;
-
-                                                    return (
-                                                        <div key={bkId || idx} className="flex items-center justify-between gap-2.5 p-2 rounded-lg border border-slate-200 bg-slate-50/70 hover:bg-white transition">
-                                                            <div className="flex items-center gap-2.5 min-w-0">
-                                                                <img
-                                                                    src={cover}
-                                                                    alt={title}
-                                                                    onError={(e) => { e.currentTarget.src = '/images/default-cover.png'; }}
-                                                                    className="w-9 h-12 object-cover rounded border border-slate-300 shrink-0 shadow-xs"
-                                                                />
-                                                                <div className="min-w-0">
-                                                                    <div className="font-bold text-slate-900 text-[11px] truncate" title={title}>
-                                                                        {title}
-                                                                    </div>
-                                                                    <div className="text-[10px] text-slate-500 truncate">
-                                                                        by {author}
-                                                                    </div>
-                                                                    <div className="mt-0.5">
-                                                                        {isRoyalty ? (
-                                                                            <span className="inline-flex items-center gap-1 bg-amber-100 text-amber-900 border border-amber-300 text-[9px] font-extrabold px-1.5 py-0.2 rounded-full">
-                                                                                <i className="fa-solid fa-crown text-amber-600"></i> Royalty Set
-                                                                            </span>
-                                                                        ) : (
-                                                                            <span className="inline-block bg-emerald-100 text-emerald-800 text-[9px] font-bold px-1.5 py-0.2 rounded">
-                                                                                Basic Book
-                                                                            </span>
-                                                                        )}
-                                                                    </div>
-                                                                </div>
-                                                            </div>
-                                                            <span className="font-extrabold text-slate-800 text-[11px] shrink-0">
-                                                                ₹{price}
-                                                            </span>
-                                                        </div>
-                                                    );
-                                                })}
-                                            </div>
-                                        )}
-                                    </div>
-
-                                    <div className="space-y-2 text-xs border-t pt-3">
-                                        <span className="font-bold text-slate-700 block">Included Features & Limits:</span>
-                                        {pFeatures.length === 0 ? (
-                                            <p className="text-slate-400 italic">No features specified.</p>
-                                        ) : (
-                                            pFeatures.map((f, i) => (
-                                                <div key={i} className="flex items-start gap-2 text-slate-700">
-                                                    <i className="fa-solid fa-circle-check text-emerald-500 mt-0.5"></i>
-                                                    <div>
-                                                        <span className="font-semibold">{f.featureName || f.FeatureName}</span>
-                                                        <span className="text-[10px] text-slate-400 block">{(f.limitation || f.Limitation) ? `Limit: ${f.limitation || f.Limitation}` : ''}</span>
-                                                    </div>
-                                                </div>
-                                            ))
-                                        )}
                                     </div>
                                 </div>
 
-                                <div className="p-4 bg-slate-50 border-t flex justify-between items-center text-xs">
+                                <div className="flex items-center gap-2 shrink-0">
+                                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-[#0b5d3b] border border-emerald-200 text-xs font-bold">
+                                        ✓ Active on Account
+                                    </span>
                                     <button
                                         type="button"
                                         onClick={() => resetAndOpenForm(plan)}
-                                        className="text-indigo-600 font-bold hover:underline flex items-center gap-1 cursor-pointer">
-                                        <i className="fa-solid fa-pen-to-square"></i> Edit Plan
+                                        className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer">
+                                        Edit
                                     </button>
                                     <button
                                         type="button"
                                         onClick={() => handleDeletePlan(plan.id || plan.Id, pName)}
-                                        className="text-red-600 font-bold hover:underline flex items-center gap-1 cursor-pointer">
-                                        <i className="fa-solid fa-trash"></i> Delete
+                                        className="px-3 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold cursor-pointer">
+                                        Delete
                                     </button>
                                 </div>
                             </div>
                         );
                     })}
 
-                        </div>
+                    {/* Paid Plans Hero Cards (All Books Visible, No Limit Cards, No Book Price) */}
+                    {paidPlansList.map(plan => {
+                        const pId = plan.id || plan.Id;
+                        const pName = plan.planName || plan.PlanName || 'Basic';
+                        const pDesc = plan.description || plan.Description || '';
+                        const pPrice = plan.priceIncludingTax ?? plan.PriceIncludingTax ?? 0;
+                        const pPeriod = plan.billingPeriod || plan.BillingPeriod || 'Yearly';
+                        const pDays = plan.validityInDays || plan.ValidityInDays || 365;
+                        const includedBooks = resolvePlanIncludedBooks(plan, availableBooks);
+                        const filteredBooks = listSearch
+                            ? includedBooks.filter(bk =>
+                                String(bk.itemName || '').toLowerCase().includes(listSearch) ||
+                                String(bk.authorName || '').toLowerCase().includes(listSearch)
+                            )
+                            : includedBooks;
 
+                        return (
+                            <section
+                                key={pId}
+                                className="rounded-2xl bg-white border-2 border-[#0b5d3b]/80 overflow-hidden"
+                            >
+                                <div className="p-5 sm:p-6 bg-gradient-to-r from-[#07261a] to-[#0e4730] text-white flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                                    <div className="space-y-1">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <span className="px-2.5 py-0.5 rounded-md bg-white/15 text-[10px] font-bold uppercase tracking-wide">
+                                                {pPeriod} • {pDays} Days
+                                            </span>
+                                            <span className="px-2.5 py-0.5 rounded-md bg-[#fbbf24] text-[#07192d] text-[10px] font-extrabold uppercase">
+                                                ★ Recommended Premium Plan
+                                            </span>
+                                        </div>
+                                        <h3 className="text-xl sm:text-2xl font-extrabold">{pName}</h3>
+                                        <p className="text-xs sm:text-sm text-emerald-100/90">
+                                            {pDesc || 'Digital library access plan with curated homeopathy editions'}
+                                        </p>
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center gap-3 shrink-0">
+                                        <div className="text-left lg:text-right leading-tight">
+                                            <div className="text-2xl sm:text-3xl font-extrabold text-[#fbbf24]">
+                                                ₹{pPrice}
+                                            </div>
+                                            <div className="text-[10px] text-emerald-100/80">Incl. Tax</div>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => resetAndOpenForm(plan)}
+                                            className="px-4 py-2.5 rounded-xl bg-emerald-100 hover:bg-white text-[#07261a] text-xs sm:text-sm font-extrabold cursor-pointer transition">
+                                            <i className="fa-solid fa-pen-to-square mr-1.5"></i>Edit Plan
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => handleDeletePlan(pId, pName)}
+                                            className="px-3.5 py-2.5 rounded-xl bg-red-500/20 hover:bg-red-500/30 border border-red-300/40 text-white text-xs sm:text-sm font-bold cursor-pointer transition">
+                                            <i className="fa-solid fa-trash mr-1"></i>Delete
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div className="p-5 sm:p-6 space-y-4">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <h4 className="text-sm font-extrabold text-slate-900">
+                                            Included Books ({filteredBooks.length})
+                                        </h4>
+                                        <span className="text-xs font-semibold text-[#0b5d3b]">
+                                            Standard E-Book Reading Mode Included
+                                        </span>
+                                    </div>
+
+                                    {filteredBooks.length === 0 ? (
+                                        <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
+                                            No books included in this plan yet.
+                                        </div>
+                                    ) : (
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6 gap-2.5">
+                                            {filteredBooks.map((bk, idx) => {
+                                                const bkId = extractBookId(bk);
+                                                const cover = bk.coverImage || '/images/default-cover.png';
+                                                const title = bk.itemName || 'Book';
+                                                const author = bk.authorName || 'B. Jain Author';
+
+                                                return (
+                                                    <div
+                                                        key={bkId || idx}
+                                                        className="flex items-center gap-2.5 rounded-xl border border-slate-200/90 bg-white hover:border-[#0b5d3b]/50 p-2.5 transition"
+                                                    >
+                                                        <img
+                                                            src={cover}
+                                                            alt={title}
+                                                            onError={(e) => { e.currentTarget.src = '/images/default-cover.png'; }}
+                                                            className="w-9 h-12 object-cover rounded border border-slate-200 bg-slate-50 shrink-0"
+                                                        />
+                                                        <div className="min-w-0 leading-tight">
+                                                            <div className="text-[11px] font-bold text-slate-900 line-clamp-2" title={title}>
+                                                                {title}
+                                                            </div>
+                                                            <div className="text-[10px] text-slate-500 truncate mt-0.5" title={author}>
+                                                                by {author}
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+
+                                    <div className="pt-3 border-t border-slate-100 flex items-center gap-2 text-xs font-semibold text-slate-700">
+                                        <span className="text-[#0b5d3b]">●</span>
+                                        <span>Standard E-Book Reading Mode Included</span>
+                                    </div>
+                                </div>
+                            </section>
+                        );
+                    })}
+                </div>
             )}
         </div>
     );
