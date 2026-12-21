@@ -466,6 +466,17 @@ async function fetchCompletePdfBytes(realId, book) {
     return new Uint8Array(ab);
 }
 
+const PDF_WORKER_SRC = '/js/pdf.worker.min.js'; // Agar local file nahi hai to exact 3.11.174 CDN URL rakhein
+
+function ensurePdfWorker() {
+    const lib = window.pdfjsLib || window['pdfjs-dist/build/pdf'];
+    if (!lib) throw new Error('pdfjsLib not loaded');
+    if (lib.GlobalWorkerOptions && lib.GlobalWorkerOptions.workerSrc !== PDF_WORKER_SRC) {
+        lib.GlobalWorkerOptions.workerSrc = PDF_WORKER_SRC;
+    }
+    return lib;
+}
+
 function SecurePdfViewerModal({ book, onClose }) {
     const containerRef = useRef(null);
     const cardRefs = useRef({});
@@ -523,10 +534,9 @@ function SecurePdfViewerModal({ book, onClose }) {
     useEffect(() => { pageNumberRef.current = pageNumber; }, [pageNumber]);
 
     useEffect(() => {
-        if (window.pdfjsLib) {
-            window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-                'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-        }
+        try {
+            ensurePdfWorker();
+        } catch (_) { }
     }, []);
 
     useEffect(() => {
@@ -590,7 +600,8 @@ function SecurePdfViewerModal({ book, onClose }) {
             try {
                 if (!realId && !book?.streamUrl) throw new Error('Invalid book id.');
                 const pdfBytes = await fetchCompletePdfBytes(realId, book);
-                const pdf = await window.pdfjsLib.getDocument({
+                const pdfjsLib = ensurePdfWorker();
+                const pdf = await pdfjsLib.getDocument({
                     data: pdfBytes,
                     disableAutoFetch: false,
                     disableStream: false
@@ -3983,33 +3994,7 @@ function App() {
                 </div>
             )}
             <div id="bjain-static-navbar" className="fixed top-0 inset-x-0 z-50 w-full">
-            {/* TOP ANNOUNCEMENT BAR */}
-            <div className="bg-navyDark text-white px-4 py-2 text-xs font-medium border-b border-white/10">
-                <div className="max-w-7xl mx-auto w-full flex justify-between items-center">
-                    <span className="flex items-center space-x-2 mx-auto md:mx-0">
-                        <span className="bg-emeraldPrimary/20 text-emeraldPrimary px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider">Official Portal</span>
-                        <span>Trusted by 60,000+ Homeopaths Worldwide | <strong>www.bjainrx.com</strong></span>
-                    </span>
-                    <div className="hidden md:flex items-center space-x-6 text-xs text-slate-300">
-                        <button
-                            type="button"
-                            onClick={() => {
-                                if (typeof changeNavState === 'function') {
-                                    changeNavState({ activeTab: 'about-us' });
-                                } else if (typeof setActiveTab === 'function') {
-                                    setActiveTab('about-us');
-                                }
-                                window.scrollTo({ top: 0, behavior: 'smooth' });
-                            }}
-                            className={`transition cursor-pointer ${activeTab === 'about-us' ? 'text-emeraldPrimary font-bold' : 'hover:text-emeraldPrimary'}`}
-                        >
-                            About BJainRx
-                        </button>
-                        <button type="button" onClick={() => scrollToHomeSection('plans')} className="hover:text-emeraldPrimary transition cursor-pointer">Subscriptions</button>
-                        <button type="button" onClick={() => scrollToHomeSection('contact')} className="hover:text-emeraldPrimary transition cursor-pointer"><i className="fa-solid fa-headset mr-1"></i> Support</button>
-                    </div>
-                </div>
-            </div>
+            
 
             {/* MAIN HEADER NAVIGATION */}
             <header className="sticky top-0 z-50 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-sm w-full">
@@ -4141,20 +4126,20 @@ function App() {
                         {/* Action Items / Auth Buttons */}
                         <div className="flex items-center space-x-2.5 shrink-0">
                             {!user.isLoggedIn ? (
-                                <div className="flex items-center space-x-2">
-                                    <button
-                                        type="button"
-                                        onClick={() => openAuthModal('login')}
-                                        className="text-xs font-bold text-navyDark hover:text-emeraldPrimary px-3.5 py-2.5 rounded-xl transition cursor-pointer">
-                                        Sign In
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => openAuthModal('register')}
-                                        className="bg-emeraldPrimary hover:bg-emeraldHover text-white text-xs font-bold px-4 py-2.5 rounded-xl transition shadow-md shadow-emeraldPrimary/20 cursor-pointer">
-                                        Get Started
-                                    </button>
-                                </div>
+                                    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                                        <button
+                                            type="button"
+                                            onClick={() => openAuthModal('login')}
+                                            className="text-[11px] sm:text-xs font-bold text-navyDark hover:text-emeraldPrimary px-2 sm:px-3.5 py-2 sm:py-2.5 rounded-xl transition cursor-pointer whitespace-nowrap">
+                                            Sign In
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => openAuthModal('register')}
+                                            className="bg-emeraldPrimary hover:bg-emeraldHover text-white text-[11px] sm:text-xs font-bold px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-xl transition shadow-md shadow-emeraldPrimary/20 cursor-pointer whitespace-nowrap">
+                                            Get Started
+                                        </button>
+                                    </div>
                             ) : (
                                 <div className="relative flex items-center space-x-2" data-dropdown-container="profile">
                                     {!isAdmin && !isVendor && (

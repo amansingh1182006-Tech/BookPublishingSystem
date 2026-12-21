@@ -3395,68 +3395,70 @@
                     </aside>
 
                     <main className="lg:col-span-9 xl:col-span-10 h-full min-h-0 overflow-y-auto overscroll-contain w-full max-w-none p-3.5 sm:p-5 space-y-4">
-                        <section
-                            aria-label="Upgrade to Premium"
-                            className="relative w-full overflow-hidden rounded-xl bg-gradient-to-r from-[#06182c] via-[#0b2542] to-[#081c33] text-white border border-white/10"
-                        >
-                            <div className="relative flex flex-col xl:flex-row items-center justify-between gap-4 px-5 py-3.5 lg:px-6">
-                                <div className="flex items-center gap-3.5 shrink-0">
-                                    <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#fbbf24]/15 text-[#fbbf24]">
-                                        <svg viewBox="0 0 24 24" fill="currentColor" className="h-6 w-6">
-                                            <path d="M3 18h18v2H3v-2zm1-2L2 7l5.5 4L12 5l4.5 6L22 7l-2 9H4z" />
-                                        </svg>
-                                    </div>
-                                    <div className="leading-tight">
-                                        <div className="text-xs font-semibold text-white/90">Upgrade to</div>
-                                        <div className="text-xl font-extrabold tracking-tight text-[#fbbf24]">
-                                            Premium
+                        {!isPaidPlanActive && (
+                            <section
+                                aria-label="Upgrade to Premium"
+                                className="relative w-full overflow-hidden rounded-xl bg-gradient-to-r from-[#06182c] via-[#0b2542] to-[#081c33] text-white border border-white/10"
+                            >
+                                <div className="relative flex flex-col xl:flex-row items-center justify-between gap-4 px-5 py-3.5 lg:px-6">
+                                    <div className="flex items-center gap-3.5 shrink-0">
+                                        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#fbbf24]/15 text-[#fbbf24]">
+                                            <svg viewBox="0 0 24 24" fill="currentColor" className="h-6 w-6">
+                                                <path d="M3 18h18v2H3v-2zm1-2L2 7l5.5 4L12 5l4.5 6L22 7l-2 9H4z" />
+                                            </svg>
+                                        </div>
+                                        <div className="leading-tight">
+                                            <div className="text-xs font-semibold text-white/90">Upgrade to</div>
+                                            <div className="text-xl font-extrabold tracking-tight text-[#fbbf24]">
+                                                Premium
+                                            </div>
                                         </div>
                                     </div>
+
+                                    <div className="flex flex-1 flex-col md:flex-row items-center gap-3 lg:gap-5 xl:border-l xl:border-white/20 xl:pl-5 min-w-0">
+                                        <div className="text-sm lg:text-base font-bold tracking-tight whitespace-nowrap">
+                                            Unlock the Complete Homeopathy Library
+                                        </div>
+
+                                        <div className="flex flex-wrap items-center justify-center md:justify-start gap-3.5 lg:gap-4 text-[11px] text-white/90">
+                                            <div className="flex items-center gap-1.5 border-r border-white/15 pr-3.5 last:border-r-0 last:pr-0">
+                                                <span className="text-sm" aria-hidden="true">📖</span>
+                                                <span className="leading-tight">Full Book<br />Access</span>
+                                            </div>
+                                            <div className="flex items-center gap-1.5 border-r border-white/15 pr-3.5 last:border-r-0 last:pr-0">
+                                                <span className="text-sm" aria-hidden="true">⬇</span>
+                                                <span className="leading-tight">Download &amp;<br />Offline Reading</span>
+                                            </div>
+                                            <div className="flex items-center gap-1.5 border-r border-white/15 pr-3.5 last:border-r-0 last:pr-0">
+                                                <span className="text-sm" aria-hidden="true">🔖</span>
+                                                <span className="leading-tight">Unlimited<br />Bookmarks</span>
+                                            </div>
+                                            <div className="flex items-center gap-1.5">
+                                                <span className="text-sm" aria-hidden="true">🖥</span>
+                                                <span className="leading-tight">Access on<br />All Devices</span>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setShowSubMgmt(false);
+                                            setCheckoutPlan(null);
+                                            setIsEditingProfile(false);
+                                            setMobileNavOpen(false);
+                                            setSelectedBookDetail(null);
+                                            setActiveSection('subscription');
+                                            window.scrollTo({ top: 0, behavior: 'auto' });
+                                        }}
+                                        className="shrink-0 inline-flex items-center gap-2 rounded-full bg-[#fbbf24] hover:bg-[#f59e0b] active:scale-[0.99] text-[#07192d] font-extrabold text-xs sm:text-sm px-5 py-2.5 transition cursor-pointer"
+                                    >
+                                        <span>Upgrade Now</span>
+                                        <span aria-hidden="true">→</span>
+                                    </button>
                                 </div>
-
-                                <div className="flex flex-1 flex-col md:flex-row items-center gap-3 lg:gap-5 xl:border-l xl:border-white/20 xl:pl-5 min-w-0">
-                                    <div className="text-sm lg:text-base font-bold tracking-tight whitespace-nowrap">
-                                        Unlock the Complete Homeopathy Library
-                                    </div>
-
-                                    <div className="flex flex-wrap items-center justify-center md:justify-start gap-3.5 lg:gap-4 text-[11px] text-white/90">
-                                        <div className="flex items-center gap-1.5 border-r border-white/15 pr-3.5 last:border-r-0 last:pr-0">
-                                            <span className="text-sm" aria-hidden="true">📖</span>
-                                            <span className="leading-tight">Full Book<br />Access</span>
-                                        </div>
-                                        <div className="flex items-center gap-1.5 border-r border-white/15 pr-3.5 last:border-r-0 last:pr-0">
-                                            <span className="text-sm" aria-hidden="true">⬇</span>
-                                            <span className="leading-tight">Download &amp;<br />Offline Reading</span>
-                                        </div>
-                                        <div className="flex items-center gap-1.5 border-r border-white/15 pr-3.5 last:border-r-0 last:pr-0">
-                                            <span className="text-sm" aria-hidden="true">🔖</span>
-                                            <span className="leading-tight">Unlimited<br />Bookmarks</span>
-                                        </div>
-                                        <div className="flex items-center gap-1.5">
-                                            <span className="text-sm" aria-hidden="true">🖥</span>
-                                            <span className="leading-tight">Access on<br />All Devices</span>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setShowSubMgmt(false);
-                                        setCheckoutPlan(null);
-                                        setIsEditingProfile(false);
-                                        setMobileNavOpen(false);
-                                        setSelectedBookDetail(null);
-                                        setActiveSection('subscription');
-                                        window.scrollTo({ top: 0, behavior: 'auto' });
-                                    }}
-                                    className="shrink-0 inline-flex items-center gap-2 rounded-full bg-[#fbbf24] hover:bg-[#f59e0b] active:scale-[0.99] text-[#07192d] font-extrabold text-xs sm:text-sm px-5 py-2.5 transition cursor-pointer"
-                                >
-                                    <span>Upgrade Now</span>
-                                    <span aria-hidden="true">→</span>
-                                </button>
-                            </div>
-                        </section>
+                            </section>
+                        )}
 
                         {activeSection === 'book-details' && renderBookDetailsFullPage()}
 
