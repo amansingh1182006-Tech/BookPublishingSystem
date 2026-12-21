@@ -4086,7 +4086,6 @@ function App() {
                             >
                                 Plans &amp; Pricing
                             </button>
-                            <button type="button" onClick={() => scrollToHomeSection('services')} className="hover:text-emeraldPrimary transition cursor-pointer">Services</button>
                             <button type="button" onClick={() => scrollToHomeSection('contact')} className="hover:text-emeraldPrimary transition cursor-pointer">Contact Us</button>
 
                             {isVendor && (
@@ -5725,42 +5724,7 @@ function App() {
                             </div>
                         </section>
 
-                        {/* 6. SERVICES & PUBLISHER SECTION */}
-                        <section id="services" className="py-6 sm:py-7 bg-creamBg border-b border-slate-200">
-                            <div className="w-full px-4 sm:px-6 lg:px-10">
-                                <div className="text-center max-w-xl mx-auto mb-5 space-y-0.5">
-                                    <span className="text-[10px] font-bold uppercase tracking-wide text-emeraldPrimary">Our Core Services</span>
-                                    <h2 className="text-lg sm:text-xl font-bold text-navyDark leading-snug">Services for Readers & Authors</h2>
-                                    <p className="text-slate-600 text-[11px] sm:text-xs leading-snug">Whether you are a practicing physician, student, or book author, BJainRx provides end-to-end digital distribution and security.</p>
-                                </div>
-
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 sm:gap-4">
-                                    <div className="bg-white p-4 rounded-xl border border-slate-200/90 hover:border-emeraldPrimary/50 transition-all space-y-1.5">
-                                        <div className="w-9 h-9 bg-emeraldLight text-emeraldPrimary rounded-lg flex items-center justify-center text-sm">
-                                            <i className="fa-solid fa-laptop-medical"></i>
-                                        </div>
-                                        <h3 className="font-semibold text-navyDark text-xs sm:text-sm leading-tight">Digital Reader Ecosystem</h3>
-                                        <p className="text-[11px] text-slate-600 leading-snug">High-speed e-book rendering engine with zoom controls, continuous scroll, and automatic page progress tracking.</p>
-                                    </div>
-
-                                    <div className="bg-white p-4 rounded-xl border border-slate-200/90 hover:border-publisherPurple/40 transition-all space-y-1.5">
-                                        <div className="w-9 h-9 bg-purple-50 text-publisherPurple rounded-lg flex items-center justify-center text-sm">
-                                            <i className="fa-solid fa-feather-pointed"></i>
-                                        </div>
-                                        <h3 className="font-semibold text-navyDark text-xs sm:text-sm leading-tight">Publisher & Author Portal</h3>
-                                        <p className="text-[11px] text-slate-600 leading-snug">Publish your original homeopathic research, clinical case studies, or new translations to a worldwide audience of 60,000+ doctors.</p>
-                                    </div>
-
-                                    <div className="bg-white p-4 rounded-xl border border-slate-200/90 hover:border-amber-400/60 transition-all space-y-1.5">
-                                        <div className="w-9 h-9 bg-amber-50 text-amber-600 rounded-lg flex items-center justify-center text-sm">
-                                            <i className="fa-solid fa-shield-halved"></i>
-                                        </div>
-                                        <h3 className="font-semibold text-navyDark text-xs sm:text-sm leading-tight">Copyright & Anti-Piracy DRM</h3>
-                                        <p className="text-[11px] text-slate-600 leading-snug">Protected license signatures and dynamic visible watermarks prevent illegal copying, ensuring author copyrights remain protected.</p>
-                                    </div>
-                                </div>
-                            </div>
-                        </section>
+                        
 
                         {/* 7. CONTACT US SECTION */}
                         <section id="contact" className="py-6 sm:py-7 bg-white">
