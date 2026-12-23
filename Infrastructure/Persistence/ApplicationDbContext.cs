@@ -48,6 +48,7 @@ namespace Infrastructure.Persistence
         public DbSet<SubscriptionOrderIntent> SubscriptionOrderIntents { get; set; }
         public DbSet<SubscriptionPaymentTransaction> SubscriptionPaymentTransactions { get; set; }
         public DbSet<BookContentItem> BookContentItems => Set<BookContentItem>();
+        public DbSet<BookRemedyIndex> BookRemedyIndexes { get; set; }
 
         protected override void OnModelCreating(ModelBuilder builder)
         {

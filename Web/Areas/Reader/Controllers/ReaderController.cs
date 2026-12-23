@@ -1210,6 +1210,93 @@ namespace Web.Areas.Reader.Controllers
             outputDoc.Save(outMs, false);
             return File(outMs.ToArray(), "application/pdf", $"section-{safeStart}-{safeEnd}.pdf");
         }
+
+        [HttpGet("api/book-remedies/{identifier}")]
+        [AllowAnonymous]
+        public async Task<IActionResult> GetBookRemedies(string identifier)
+        {
+            string cleanId = Uri.UnescapeDataString(identifier).Trim();
+            Book? book = Guid.TryParse(cleanId, out Guid g)
+                ? await _dbContext.Books.AsNoTracking().FirstOrDefaultAsync(b => b.Id == g)
+                : await _dbContext.Books.AsNoTracking().FirstOrDefaultAsync(b => b.ItemNo.ToLower() == cleanId.ToLower());
+
+            if (book == null)
+                return Ok(new BookIndexResponseDto { Remedies = new List<BookRemedyEntryDto>() });
+
+            List<BookRemedyEntryDto> remedies = new();
+            try
+            {
+                remedies = await _dbContext.BookRemedyIndexes
+                    .AsNoTracking()
+                    .Where(x => x.BookId == book.Id)
+                    .OrderBy(x => x.PageNumber)
+                    .ThenBy(x => x.Title)
+                    .Select(x => new BookRemedyEntryDto
+                    {
+                        Id = x.Id,
+                        Title = x.Title,
+                        ShortCode = x.ShortCode,
+                        ItemType = x.ItemType,
+                        PageNumber = x.PageNumber,
+                        EndPage = x.EndPage,
+                        ChunkTable = x.ChunkTable
+                    })
+                    .ToListAsync();
+            }
+            catch { /* Table not created yet */ }
+
+            return Ok(new BookIndexResponseDto
+            {
+                BookId = book.Id,
+                ItemNo = book.ItemNo,
+                TotalPages = book.NoOfPages,
+                Remedies = remedies
+            });
+        }
+
+        [HttpGet("api/search-book/{identifier}")]
+        [AllowAnonymous]
+        public async Task<IActionResult> SearchBookIndex(string identifier, [FromQuery] string q)
+        {
+            if (string.IsNullOrWhiteSpace(q))
+                return Ok(new { matches = Array.Empty<BookSearchMatchDto>() });
+
+            string term = q.Trim().ToLowerInvariant();
+            string cleanId = Uri.UnescapeDataString(identifier).Trim();
+
+            Book? book = Guid.TryParse(cleanId, out Guid g)
+                ? await _dbContext.Books.AsNoTracking().FirstOrDefaultAsync(b => b.Id == g)
+                : await _dbContext.Books.AsNoTracking().FirstOrDefaultAsync(b => b.ItemNo.ToLower() == cleanId.ToLower());
+
+            if (book == null)
+                return Ok(new { matches = Array.Empty<BookSearchMatchDto>() });
+
+            var matches = new List<BookSearchMatchDto>();
+            try
+            {
+                var dbMatches = await _dbContext.BookRemedyIndexes
+                    .AsNoTracking()
+                    .Where(x => x.BookId == book.Id &&
+                                (x.Title.ToLower().Contains(term) ||
+                                 (x.ShortCode != null && x.ShortCode.ToLower().Contains(term)) ||
+                                 (x.SearchText != null && x.SearchText.ToLower().Contains(term))))
+                    .OrderBy(x => x.PageNumber)
+                    .Take(200)
+                    .ToListAsync();
+
+                matches.AddRange(dbMatches.Select(m => new BookSearchMatchDto
+                {
+                    PageNumber = m.PageNumber,
+                    Title = m.Title,
+                    Source = m.ItemType,
+                    Snippet = $"{(string.IsNullOrWhiteSpace(m.ShortCode) ? "" : m.ShortCode + " ")}{m.Title} — Page {m.PageNumber}",
+                    ChunkTable = m.ChunkTable
+                }));
+            }
+            catch { }
+
+            return Ok(new { matches });
+        }
     }
 
 }

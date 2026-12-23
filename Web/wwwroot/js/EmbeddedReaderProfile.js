@@ -522,6 +522,30 @@
             const num = Number(raw);
             return Number.isFinite(num) && num > 0 ? num : 50;
         };
+        const getBookPublishingYear = (bk) => {
+            if (!bk || typeof bk !== 'object') return '';
+            const rawObj = bk.raw && typeof bk.raw === 'object' ? bk.raw : bk;
+            const candidates = [
+                bk.publishingYear, bk.PublishingYear, bk.publicationYear, bk.PublicationYear,
+                bk.yearOfPublication, bk.YearOfPublication, bk.publishYear, bk.PublishYear,
+                bk.editionYear, bk.EditionYear, bk.year, bk.Year,
+                rawObj.publishingYear, rawObj.PublishingYear, rawObj.publicationYear, rawObj.PublicationYear,
+                rawObj.yearOfPublication, rawObj.YearOfPublication, rawObj.publishYear, rawObj.PublishYear,
+                rawObj.editionYear, rawObj.EditionYear, rawObj.year, rawObj.Year
+            ];
+            for (const val of candidates) {
+                if (val !== null && val !== undefined && String(val).trim() !== '') {
+                    const match = String(val).match(/\b(18|19|20)\d{2}\b/);
+                    return match ? match[0] : String(val).trim();
+                }
+            }
+            const dateVal = bk.publishedDate || bk.PublishedDate || rawObj.publishedDate || rawObj.PublishedDate || '';
+            if (dateVal) {
+                const d = new Date(dateVal);
+                if (!Number.isNaN(d.getTime())) return String(d.getFullYear());
+            }
+            return '';
+        };
 
         const catalogPriceMap = React.useMemo(() => {
             const byKey = new Map();
@@ -1040,6 +1064,7 @@
             return Array.isArray(freeBooks) ? freeBooks : [];
         }, [selectedPlanRow, myShelfBooks, planRowsWithBooks, freeBooks]);
         
+        
 
         const unlockedBookIdSet = React.useMemo(() => {
             const set = new Set();
@@ -1331,6 +1356,7 @@
                 image: getBookCover(bk),
                 coverImage: getBookCover(bk),
                 price: getBookPrice(bk),
+                publishingYear: getBookPublishingYear(bk),
                 isUnlocked: unlockedNow,
                 hasAccess: unlockedNow,
                 isDigitalShelfBook: Boolean(options.fromDigitalShelf && unlockedNow)
@@ -2067,6 +2093,10 @@
             if (!selectedCategoryFilter || selectedCategoryFilter === 'ALL') return true;
             return getBookCategory(bk) === String(selectedCategoryFilter).toUpperCase();
         }, [selectedCategoryFilter]);
+        const filteredFreeShelfBooks = React.useMemo(
+            () => (Array.isArray(displayedShelfBooks) ? displayedShelfBooks.filter(matchesCategory) : []),
+            [displayedShelfBooks, matchesCategory]
+        );
 
         const filteredCatalogBooks = React.useMemo(
             () => (Array.isArray(catalogBooks) ? catalogBooks.filter(matchesCategory) : []),
@@ -2395,6 +2425,9 @@
                                         <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">{cat}</span>
                                         <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600">{lang}</span>
                                         <span className="px-2 py-0.5 rounded bg-emerald-50 text-[#0b5d3b]">{pages} Pages</span>
+                                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                                            Year: {getBookPublishingYear(bk) || '—'}
+                                        </span>
                                         <span
                                             className={`px-2 py-0.5 rounded ${unlocked
                                                 ? 'bg-emerald-50 text-[#0b5d3b] border border-emerald-200'
@@ -3641,7 +3674,7 @@
                                         <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-3">
                                             <div className="flex flex-wrap items-center justify-between gap-2">
                                                 <div className="leading-tight">
-                                                    <div className="text-xs sm:text-sm font-bold text-slate-900">Your Free Books </div>
+                                                    <div className="text-xs sm:text-sm font-bold text-slate-900">Your Free Books</div>
                                                     {selectedPlanRow && (
                                                         <div className="text-[10px] font-semibold text-[#0b5d3b] mt-0.5">
                                                             Showing books from &ldquo;{selectedPlanRow.planName}&rdquo; ({selectedPlanRow.bookCount} Books)
@@ -3658,20 +3691,30 @@
                                                             Show All Shelf ({myShelfBooks.length})
                                                         </button>
                                                     )}
-                                                    {displayedShelfBooks.length > 0 && (
+                                                    {filteredFreeShelfBooks.length > 0 && (
                                                         <span className="text-[11px] font-semibold text-[#0b5d3b]">
-                                                            {displayedShelfBooks.length} Book{displayedShelfBooks.length > 1 ? 's' : ''} Unlocked
+                                                            {filteredFreeShelfBooks.length} Book{filteredFreeShelfBooks.length > 1 ? 's' : ''} Unlocked
                                                         </span>
                                                     )}
                                                 </div>
                                             </div>
 
-                                            {displayedShelfBooks.length > 0 ? (
-                                                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-2.5">
-                                                    {displayedShelfBooks.filter(matchesCategory).map((bk, idx) =>
-                                                        renderHomeStyleBookCard(bk, idx, { fromDigitalShelf: true })
-                                                    )}
-                                                </div>
+                                            {filteredFreeShelfBooks.length > 0 ? (
+                                                filteredFreeShelfBooks.length > 10 ? (
+                                                    <div className="max-h-[460px] overflow-y-auto overflow-x-hidden overscroll-contain pr-1">
+                                                        <div className="flex flex-wrap items-stretch gap-3">
+                                                            {filteredFreeShelfBooks.map((bk, idx) =>
+                                                                renderHomeStyleBookCard(bk, idx, { fromDigitalShelf: true })
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    <div className="flex flex-wrap items-stretch gap-3">
+                                                        {filteredFreeShelfBooks.map((bk, idx) =>
+                                                            renderHomeStyleBookCard(bk, idx, { fromDigitalShelf: true })
+                                                        )}
+                                                    </div>
+                                                )
                                             ) : (
                                                 <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-5 text-xs text-slate-500">
                                                     No books in your digital shelf yet. Click{' '}

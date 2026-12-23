@@ -8,6 +8,7 @@ using PdfSharpCore.Pdf.IO;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 
 namespace Infrastructure.Storage
@@ -174,6 +175,82 @@ namespace Infrastructure.Storage
             }
 
             return chunkList;
+        }
+        public sealed class BookRemedyIndexBuilder
+        {
+            private static readonly Regex ContentsLineRegex = new Regex(
+                @"^(?:([a-zA-Z]{2,12}\.)\s+)?(.+?)(?:\.{2,}|\s{2,}|…+)\s*(\d{1,4})\s*$",
+                RegexOptions.Compiled);
+
+            public static List<BookRemedyEntryDto> ExtractRemediesFromTextPages(
+                IEnumerable<(int PageNumber, string PageText)> pages,
+                int totalPages,
+                IEnumerable<InterleavedSegmentChunkInfo>? chunks = null)
+            {
+                var chunkList = chunks?.ToList() ?? new List<InterleavedSegmentChunkInfo>();
+                var results = new List<BookRemedyEntryDto>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var (pageNum, rawText) in pages)
+                {
+                    if (string.IsNullOrWhiteSpace(rawText)) continue;
+
+                    var lines = rawText.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+                    foreach (var rawLine in lines)
+                    {
+                        var line = Regex.Replace(rawLine.Trim(), @"\s+", " ");
+                        if (line.Length < 5 || line.StartsWith("Contents", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        var m = ContentsLineRegex.Match(line);
+                        if (!m.Success) continue;
+
+                        string shortCode = m.Groups[1].Success ? m.Groups[1].Value.Trim() : null;
+                        string title = m.Groups[2].Value.Trim().Trim('.', '-', ' ');
+                        if (!int.TryParse(m.Groups[3].Value, out int targetPage)) continue;
+                        if (targetPage <= 0 || (totalPages > 0 && targetPage > totalPages * 2)) continue;
+
+                        string dedupeKey = $"{title}|{targetPage}";
+                        if (!seen.Add(dedupeKey)) continue;
+
+                        var matchedChunk = FindChunkForZeroBasedPage(chunkList, targetPage - 1);
+
+                        results.Add(new BookRemedyEntryDto
+                        {
+                            Id = Guid.NewGuid(),
+                            Title = title,
+                            ShortCode = shortCode,
+                            ItemType = "Remedy",
+                            PageNumber = targetPage,
+                            EndPage = targetPage,
+                            ChunkTable = matchedChunk?.TableTarget
+                        });
+                    }
+                }
+
+                return results
+                    .OrderBy(r => r.PageNumber)
+                    .ThenBy(r => r.Title)
+                    .ToList();
+            }
+
+            public static InterleavedSegmentChunkInfo? FindChunkForZeroBasedPage(
+                IEnumerable<InterleavedSegmentChunkInfo> chunks,
+                int zeroBasedPage)
+            {
+                if (zeroBasedPage < 0) return null;
+                foreach (var ch in chunks)
+                {
+                    if (string.IsNullOrWhiteSpace(ch.PageIndices)) continue;
+                    var parts = ch.PageIndices.Split(',', StringSplitOptions.RemoveEmptyEntries);
+                    foreach (var p in parts)
+                    {
+                        if (int.TryParse(p.Trim(), out int idx) && idx == zeroBasedPage)
+                            return ch;
+                    }
+                }
+                return null;
+            }
         }
     }
 }

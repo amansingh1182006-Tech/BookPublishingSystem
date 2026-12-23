@@ -194,6 +194,15 @@ window.smoothScrollToY = function (targetY, duration = 750) {
 .homeo-banner-paused {
     animation-play-state: paused !important;
 }
+.no-scrollbar {
+    -ms-overflow-style: none;      /* IE & Edge */
+    scrollbar-width: none;         /* Firefox */
+}
+.no-scrollbar::-webkit-scrollbar {
+    display: none;                 /* Chrome, Safari, Edge */
+    width: 0;
+    height: 0;
+}
     `;
     document.head.appendChild(style);
 })();
@@ -466,7 +475,7 @@ async function fetchCompletePdfBytes(realId, book) {
     return new Uint8Array(ab);
 }
 
-const PDF_WORKER_SRC = '/js/pdf.worker.min.js'; // Agar local file nahi hai to exact 3.11.174 CDN URL rakhein
+const PDF_WORKER_SRC = '/js/pdf.worker.min.js';
 
 function ensurePdfWorker() {
     const lib = window.pdfjsLib || window['pdfjs-dist/build/pdf'];
@@ -488,12 +497,16 @@ function SecurePdfViewerModal({ book, onClose }) {
     const pdfDocRef = useRef(null);
     const pageNumberRef = useRef(1);
     const isProgrammaticScrollRef = useRef(false);
+    const jumpLockTimerRef = useRef(null);
     const pendingScrollPageRef = useRef(null);
     const scrollRafRef = useRef(null);
-    const zoomTimerRef = useRef(null);
+    const zoomCommitTimerRef = useRef(null);
+    const searchDebounceRef = useRef(null);
     const searchAbortRef = useRef({ cancelled: false });
     const textCacheRef = useRef(new Map());
-    const outlineItemsRef = useRef([]);
+    const zoomRef = useRef(1.0);
+    const baseViewportWidthRef = useRef(1000);
+    const containerWidthRef = useRef(920);
 
     const [loading, setLoading] = useState(true);
     const [errorMsg, setErrorMsg] = useState('');
@@ -503,9 +516,17 @@ function SecurePdfViewerModal({ book, onClose }) {
     const [anchorPage, setAnchorPage] = useState(1);
     const [jumpSeq, setJumpSeq] = useState(0);
     const [pageAspect, setPageAspect] = useState(1.38);
+    const [containerWidth, setContainerWidth] = useState(920);
     const [readyPages, setReadyPages] = useState({});
 
-    // Heading / Text Search state
+    // Sidebar State: ONLY remedies from the book's Contents (no extra/invented remedies)
+    const [remedies, setRemedies] = useState([]);
+    const [pageOffset, setPageOffset] = useState(0);
+    const [selectedLetter, setSelectedLetter] = useState('ALL');
+    const [sidebarTab, setSidebarTab] = useState('remedies');
+    const [mappingProgress, setMappingProgress] = useState(0);
+
+    // Top Header Search State (Blue highlights)
     const [searchQuery, setSearchQuery] = useState('');
     const [searching, setSearching] = useState(false);
     const [searchProgress, setSearchProgress] = useState(0);
@@ -514,14 +535,19 @@ function SecurePdfViewerModal({ book, onClose }) {
     const [showSearchDropdown, setShowSearchDropdown] = useState(false);
     const [searchStatus, setSearchStatus] = useState('');
 
-    // Zoom: 0.75x to 1.00x (100% par Zoom + band)
-    const MIN_ZOOM = 0.75;
+    // Industry-standard Zoom State (50% to 300%, smooth preview + crisp commit)
+    const MIN_ZOOM = 0.5;
     const MAX_ZOOM = 1.0;
+    const ZOOM_STEP = 0.05;
     const [zoomLevel, setZoomLevel] = useState(1.0);
     const [committedZoom, setCommittedZoom] = useState(1.0);
 
+    // Reading Mode & Panels
     const [readingMode, setReadingMode] = useState('normal');
-    const [showCoverBar, setShowCoverBar] = useState(true);
+    const [showCoverBar, setShowCoverBar] = useState(() =>
+        typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+    );
+    const [showMobileControls, setShowMobileControls] = useState(false);
 
     const realId = typeof book === 'object' && book !== null
         ? (book.id || book.Id || book.itemNo || book.ItemNo || book.bookId)
@@ -531,19 +557,43 @@ function SecurePdfViewerModal({ book, onClose }) {
     const bookAuthor = book?.authorName || book?.AuthorName || book?.author || 'Publisher';
     const coverUrl = book?.coverUrl || book?.coverImage || book?.thumbnail || book?.imageUrl || book?.image || '';
 
-    useEffect(() => { pageNumberRef.current = pageNumber; }, [pageNumber]);
+    const alphabet = useMemo(() => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''), []);
 
-    useEffect(() => {
-        try {
-            ensurePdfWorker();
-        } catch (_) { }
-    }, []);
+    useEffect(() => { pageNumberRef.current = pageNumber; }, [pageNumber]);
+    useEffect(() => { zoomRef.current = zoomLevel; }, [zoomLevel]);
+    useEffect(() => { try { ensurePdfWorker(); } catch (_) { } }, []);
 
     useEffect(() => {
         return () => {
             searchAbortRef.current.cancelled = true;
-            if (zoomTimerRef.current) clearTimeout(zoomTimerRef.current);
+            if (zoomCommitTimerRef.current) clearTimeout(zoomCommitTimerRef.current);
+            if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
             if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
+            if (jumpLockTimerRef.current) clearTimeout(jumpLockTimerRef.current);
+        };
+    }, []);
+
+    // Track main reading container width smoothly (ResizeObserver) so zoom stays locked & never clips
+    useEffect(() => {
+        const el = containerRef.current;
+        if (!el) return;
+        const updateW = () => {
+            const w = Math.max(280, el.clientWidth - 24);
+            containerWidthRef.current = w;
+            setContainerWidth(w);
+        };
+        updateW();
+
+        let ro = null;
+        if (typeof ResizeObserver !== 'undefined') {
+            ro = new ResizeObserver(() => updateW());
+            ro.observe(el);
+        } else {
+            window.addEventListener('resize', updateW);
+        }
+        return () => {
+            if (ro) ro.disconnect();
+            else window.removeEventListener('resize', updateW);
         };
     }, []);
 
@@ -572,22 +622,119 @@ function SecurePdfViewerModal({ book, onClose }) {
         };
     }, [readingMode]);
 
+    // Glitch-free Zoom: instant GPU transform preview + debounced crisp PDF re-render
     const applyZoom = useCallback((nextZoom) => {
         const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(Number(nextZoom).toFixed(2))));
+        const currentPage = pageNumberRef.current || 1;
+        pendingScrollPageRef.current = currentPage;
+        zoomRef.current = clamped;
         setZoomLevel(clamped);
-        if (zoomTimerRef.current) clearTimeout(zoomTimerRef.current);
-        zoomTimerRef.current = setTimeout(() => setCommittedZoom(clamped), 120);
+
+        if (zoomCommitTimerRef.current) clearTimeout(zoomCommitTimerRef.current);
+        zoomCommitTimerRef.current = setTimeout(() => {
+            setCommittedZoom(clamped);
+        }, 220);
     }, []);
+
+    const getPageNormalizedText = useCallback(async (pg) => {
+        if (textCacheRef.current.has(pg)) return textCacheRef.current.get(pg);
+        const pdf = pdfDocRef.current;
+        if (!pdf) return '';
+        try {
+            const page = await pdf.getPage(pg);
+            const tc = await page.getTextContent();
+            const raw = (tc.items || []).map(it => it.str || '').join(' ');
+            const normalized = raw.replace(/\s+/g, ' ').trim();
+            textCacheRef.current.set(pg, normalized);
+            try { page.cleanup(); } catch (_) { }
+            return normalized;
+        } catch (_) {
+            return '';
+        }
+    }, []);
+
+    const parseRemediesFromItems = useCallback((pagesItems) => {
+        const list = [];
+        const seen = new Set();
+        const dotLineRe = /^(.*?)\s*\.{2,}\s*(\d{1,4})\s*$/;
+
+        for (const { page, items } of pagesItems) {
+            if (!Array.isArray(items) || !items.length) continue;
+
+            const rows = [];
+            for (const it of items) {
+                const str = (it.str || '').trim();
+                if (!str) continue;
+                const y = Array.isArray(it.transform) ? Math.round(it.transform[5] / 4) * 4 : 0;
+                let row = rows.find(r => Math.abs(r.y - y) <= 4);
+                if (!row) {
+                    row = { y, parts: [] };
+                    rows.push(row);
+                }
+                row.parts.push(str);
+            }
+
+            rows.sort((a, b) => b.y - a.y);
+
+            for (const row of rows) {
+                const line = row.parts.join(' ').replace(/\s+/g, ' ').trim();
+                if (!line || /^contents$/i.test(line) || /^[ivxlcdm]+$/i.test(line)) continue;
+                const m = line.match(dotLineRe);
+                if (!m) continue;
+
+                const title = m[1].replace(/\s+/g, ' ').trim();
+                const printedPage = parseInt(m[2], 10);
+                if (!title || !Number.isFinite(printedPage) || printedPage < 1) continue;
+
+                const key = `${title.toLowerCase()}_${printedPage}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+
+                list.push({ title, printedPage, sourcePage: page });
+            }
+        }
+        return list;
+    }, []);
+
+    const detectBookPageOffset = useCallback(async (pdf, rawList, scanStartPage, isCancelled) => {
+        if (!pdf || !rawList.length) return 0;
+        const total = pdf.numPages;
+        const startPg = Math.max(1, Math.min(total, scanStartPage));
+
+        for (const item of rawList.slice(0, 6)) {
+            if (isCancelled()) return 0;
+            const tokens = item.title
+                .toLowerCase()
+                .replace(/\[[^\]]*\]/g, ' ')
+                .split(/\s+/)
+                .filter(t => t.length >= 4);
+            const targetToken = tokens[tokens.length - 1] || tokens[0] || '';
+            if (!targetToken) continue;
+
+            const scanEnd = Math.min(total, startPg + 180);
+            for (let pg = startPg; pg <= scanEnd; pg++) {
+                const txt = (await getPageNormalizedText(pg)).toLowerCase();
+                if (txt && txt.includes(targetToken)) {
+                    const offset = pg - item.printedPage;
+                    if (offset >= 0 && offset < 300) return offset;
+                }
+            }
+        }
+        return 0;
+    }, [getPageNormalizedText]);
 
     useEffect(() => {
         let active = true;
         searchAbortRef.current.cancelled = true;
         textCacheRef.current.clear();
-        outlineItemsRef.current = [];
 
         setLoading(true);
         setErrorMsg('');
         setReadyPages({});
+        setRemedies([]);
+        setPageOffset(0);
+        setSelectedLetter('ALL');
+        setMappingProgress(0);
         setSearchResults([]);
         setActiveResultIdx(-1);
         setSearchStatus('');
@@ -610,37 +757,50 @@ function SecurePdfViewerModal({ book, onClose }) {
 
                 pdfDocRef.current = pdf;
 
-                // Optional: PDF outlines / bookmarks se heading index
-                try {
-                    const outline = await pdf.getOutline?.();
-                    if (Array.isArray(outline) && outline.length > 0) {
-                        const flat = [];
-                        const walk = async (nodes) => {
-                            for (const node of nodes) {
-                                if (!active) return;
-                                let pageNum = null;
-                                try {
-                                    let dest = node.dest;
-                                    if (typeof dest === 'string') {
-                                        dest = await pdf.getDestination(dest);
-                                    }
-                                    if (Array.isArray(dest) && dest[0]) {
-                                        const idx = await pdf.getPageIndex(dest[0]);
-                                        pageNum = idx + 1;
-                                    }
-                                } catch (_) { }
-                                if (node.title && pageNum) {
-                                    flat.push({ title: String(node.title).trim(), page: pageNum });
-                                }
-                                if (Array.isArray(node.items) && node.items.length > 0) {
-                                    await walk(node.items);
-                                }
-                            }
-                        };
-                        await walk(outline);
-                        outlineItemsRef.current = flat;
+                const contentsPagesItems = [];
+                const scanLimit = Math.min(pdf.numPages, 40);
+                let foundContents = false;
+
+                for (let p = 1; p <= scanLimit; p++) {
+                    const page = await pdf.getPage(p);
+                    const tc = await page.getTextContent();
+                    const items = tc.items || [];
+                    const pageText = items.map(it => it.str || '').join(' ');
+                    const hasDotLeaders = /\.{3,}\s*\d+/.test(pageText);
+
+                    if (/\bcontents\b/i.test(pageText) || (foundContents && hasDotLeaders)) {
+                        foundContents = true;
+                        contentsPagesItems.push({ page: p, items });
+                    } else if (foundContents && contentsPagesItems.length > 0) {
+                        try { page.cleanup(); } catch (_) { }
+                        break;
                     }
-                } catch (_) { }
+                    try { page.cleanup(); } catch (_) { }
+                }
+
+                const rawRemedies = parseRemediesFromItems(contentsPagesItems);
+                const maxContentsPage = contentsPagesItems.length
+                    ? contentsPagesItems[contentsPagesItems.length - 1].page
+                    : 1;
+
+                setMappingProgress(35);
+                const detectedOffset = await detectBookPageOffset(
+                    pdf,
+                    rawRemedies,
+                    maxContentsPage + 1,
+                    () => !active
+                );
+                if (!active) return;
+
+                const mapped = rawRemedies.map(r => {
+                    const systemPage = Math.max(1, Math.min(pdf.numPages, r.printedPage + detectedOffset));
+                    const initial = (r.title || '').trim().charAt(0).toUpperCase();
+                    return { title: r.title, printedPage: r.printedPage, systemPage, initial };
+                });
+
+                setPageOffset(detectedOffset);
+                setRemedies(mapped);
+                setMappingProgress(100);
 
                 setNumPages(pdf.numPages);
                 setPageNumber(1);
@@ -662,7 +822,24 @@ function SecurePdfViewerModal({ book, onClose }) {
             renderTasksRef.current = {};
             try { pdfDocRef.current?.destroy?.(); } catch (_) { }
         };
-    }, [realId, book]);
+    }, [realId, book, parseRemediesFromItems, detectBookPageOffset]);
+
+    const availableLetters = useMemo(() => {
+        const set = new Set();
+        for (const r of remedies) {
+            if (r.initial && /^[A-Z]$/.test(r.initial)) set.add(r.initial);
+        }
+        return set;
+    }, [remedies]);
+
+    const filteredRemedies = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        return remedies.filter(r => {
+            const letterOk = selectedLetter === 'ALL' || r.initial === selectedLetter;
+            const queryOk = !q || r.title.toLowerCase().includes(q) || String(r.printedPage).includes(q) || String(r.systemPage).includes(q);
+            return letterOk && queryOk;
+        });
+    }, [remedies, selectedLetter, searchQuery]);
 
     const visiblePages = useMemo(() => {
         if (!numPages) return [];
@@ -705,19 +882,20 @@ function SecurePdfViewerModal({ book, onClose }) {
         const rotation = Number(page.rotate || 0);
         const baseVp = page.getViewport({ scale: 1, rotation });
         if (baseVp.width > 0 && baseVp.height > 0) {
+            baseViewportWidthRef.current = baseVp.width;
             const ratio = baseVp.height / baseVp.width;
             setPageAspect(prev => (Math.abs(prev - ratio) > 0.02 ? ratio : prev));
         }
 
-        const availW = containerRef.current ? Math.max(320, containerRef.current.clientWidth - 20) : 1080;
-        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        const availW = Math.max(240, (containerWidthRef.current || 920) - 16);
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
         const fitScale = Math.max(0.45, availW / Math.max(1, baseVp.width));
         const renderScale = fitScale * dpr * committedZoom;
         const viewport = page.getViewport({ scale: renderScale, rotation });
 
         const ctx = canvas.getContext('2d', { alpha: false });
-        canvas.width = Math.floor(viewport.width);
-        canvas.height = Math.floor(viewport.height);
+        canvas.width = Math.max(1, Math.floor(viewport.width));
+        canvas.height = Math.max(1, Math.floor(viewport.height));
 
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -735,9 +913,7 @@ function SecurePdfViewerModal({ book, onClose }) {
             renderedKeyRef.current[pg] = key;
             setReadyPages(prev => (prev[pg] ? prev : { ...prev, [pg]: true }));
         } catch (err) {
-            if (err?.name !== 'RenderingCancelledException') {
-                console.error(`Page ${pg} render error:`, err);
-            }
+            if (err?.name !== 'RenderingCancelledException') console.error(`Page ${pg} render error:`, err);
         } finally {
             try { page.cleanup(); } catch (_) { }
             if (renderTasksRef.current[pg] === task) delete renderTasksRef.current[pg];
@@ -765,8 +941,9 @@ function SecurePdfViewerModal({ book, onClose }) {
         const card = cardRefs.current[pg];
         if (!root || !card) return false;
         isProgrammaticScrollRef.current = true;
+        if (jumpLockTimerRef.current) clearTimeout(jumpLockTimerRef.current);
         root.scrollTop = Math.max(0, root.scrollTop + (card.getBoundingClientRect().top - root.getBoundingClientRect().top) - 10);
-        setTimeout(() => { isProgrammaticScrollRef.current = false; }, 180);
+        jumpLockTimerRef.current = setTimeout(() => { isProgrammaticScrollRef.current = false; }, 350);
         return true;
     }, []);
 
@@ -783,9 +960,11 @@ function SecurePdfViewerModal({ book, onClose }) {
         const parsed = parseInt(String(targetPg).replace(/[^\d]/g, ''), 10);
         const clamped = Math.max(1, Math.min(numPages, Number.isFinite(parsed) ? parsed : 1));
 
-        Object.values(renderTasksRef.current).forEach(t => {
-            try { t.cancel(); } catch (_) { }
-        });
+        isProgrammaticScrollRef.current = true;
+        if (jumpLockTimerRef.current) clearTimeout(jumpLockTimerRef.current);
+        jumpLockTimerRef.current = setTimeout(() => { isProgrammaticScrollRef.current = false; }, 450);
+
+        Object.values(renderTasksRef.current).forEach(t => { try { t.cancel(); } catch (_) { } });
         renderTasksRef.current = {};
 
         if (force) {
@@ -802,23 +981,6 @@ function SecurePdfViewerModal({ book, onClose }) {
         setJumpSeq(s => s + 1);
     }, [numPages]);
 
-    const getPageNormalizedText = useCallback(async (pg) => {
-        if (textCacheRef.current.has(pg)) return textCacheRef.current.get(pg);
-        const pdf = pdfDocRef.current;
-        if (!pdf) return '';
-        try {
-            const page = await pdf.getPage(pg);
-            const tc = await page.getTextContent();
-            const raw = (tc.items || []).map(it => it.str || '').join(' ');
-            const normalized = raw.replace(/\s+/g, ' ').trim();
-            textCacheRef.current.set(pg, normalized);
-            try { page.cleanup(); } catch (_) { }
-            return normalized;
-        } catch (_) {
-            return '';
-        }
-    }, []);
-
     const runHeadingSearch = useCallback(async (rawQuery, jumpToFirst = true) => {
         const q = String(rawQuery || '').trim();
         if (!q || !pdfDocRef.current || !numPages) return;
@@ -832,18 +994,21 @@ function SecurePdfViewerModal({ book, onClose }) {
         setSearchProgress(0);
         setSearchResults([]);
         setActiveResultIdx(-1);
-        setSearchStatus('Searching headings...');
+        setSearchStatus('Searching remedies & pages...');
         setShowSearchDropdown(true);
+        setShowCoverBar(true);
+        setSidebarTab('remedies');
 
         const matches = [];
 
-        for (const item of outlineItemsRef.current) {
-            if (item.title.toLowerCase().includes(qLower)) {
+        for (const r of remedies) {
+            if (r.title.toLowerCase().includes(qLower)) {
                 matches.push({
-                    page: item.page,
+                    page: r.systemPage,
+                    printedPage: r.printedPage,
                     query: q,
-                    snippet: `Heading: ${item.title}`,
-                    source: 'Heading'
+                    snippet: `${r.title} (PDF p. ${r.systemPage} / Book p. ${r.printedPage})`,
+                    source: 'Remedy'
                 });
             }
         }
@@ -862,32 +1027,20 @@ function SecurePdfViewerModal({ book, onClose }) {
 
                 const idx = text.toLowerCase().indexOf(qLower);
                 if (idx !== -1) {
-                    const alreadyHasPage = matches.some(m => m.page === pg && m.source === 'Heading');
-                    if (!alreadyHasPage) {
-                        const snippetStart = Math.max(0, idx - 35);
-                        const snippetEnd = Math.min(text.length, idx + q.length + 65);
-                        const snippet =
-                            (snippetStart > 0 ? '...' : '') +
-                            text.slice(snippetStart, snippetEnd) +
-                            (snippetEnd < text.length ? '...' : '');
+                    const snippetStart = Math.max(0, idx - 35);
+                    const snippetEnd = Math.min(text.length, idx + q.length + 65);
+                    const snippet = (snippetStart > 0 ? '...' : '') + text.slice(snippetStart, snippetEnd) + (snippetEnd < text.length ? '...' : '');
+                    matches.push({ page: pg, printedPage: Math.max(1, pg - pageOffset), query: q, snippet, source: 'Text' });
 
-                        matches.push({
-                            page: pg,
-                            query: q,
-                            snippet,
-                            source: 'Text'
-                        });
-
-                        if (jumpToFirst && !jumped) {
-                            jumped = true;
-                            goToPage(pg, true);
-                        }
+                    if (jumpToFirst && !jumped) {
+                        jumped = true;
+                        setActiveResultIdx(matches.length - 1);
+                        goToPage(pg, true);
                     }
                 }
             }
 
-            const pct = Math.min(100, Math.round((end / numPages) * 100));
-            setSearchProgress(pct);
+            setSearchProgress(Math.min(100, Math.round((end / numPages) * 100)));
             setSearchResults([...matches]);
             await new Promise(r => setTimeout(r, 0));
         }
@@ -895,29 +1048,72 @@ function SecurePdfViewerModal({ book, onClose }) {
         if (token.cancelled) return;
 
         const seen = new Set();
-        const deduped = [];
-        for (const m of matches) {
-            const key = `${m.source}_${m.page}`;
-            if (!seen.has(key)) {
-                seen.add(key);
-                deduped.push(m);
-            }
-        }
+        const deduped = matches.filter(m => {
+            const k = `${m.source}_${m.page}_${m.snippet.slice(0, 24)}`;
+            if (seen.has(k)) return false;
+            seen.add(k);
+            return true;
+        });
 
         setSearchResults(deduped);
         setSearching(false);
         setSearchProgress(100);
 
-        if (deduped.length === 0) {
-            setSearchStatus('No heading/match found');
+        if (!deduped.length) {
+            setSearchStatus('No heading/remedy match found');
         } else {
-            setSearchStatus(`${deduped.length} match${deduped.length > 1 ? 'es' : ''}`);
+            setSearchStatus(`${deduped.length} blue match${deduped.length > 1 ? 'es' : ''}`);
             setActiveResultIdx(0);
-            if (jumpToFirst && !jumped) {
-                goToPage(deduped[0].page, true);
-            }
+            if (jumpToFirst && !jumped) goToPage(deduped[0].page, true);
         }
-    }, [numPages, getPageNormalizedText, goToPage]);
+    }, [numPages, remedies, pageOffset, getPageNormalizedText, goToPage]);
+
+    const handleSearchInputChange = useCallback((val) => {
+        setSearchQuery(val);
+        if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+
+        if (!val.trim()) {
+            searchAbortRef.current.cancelled = true;
+            setSearching(false);
+            setSearchResults([]);
+            setActiveResultIdx(-1);
+            setSearchStatus('');
+            setShowSearchDropdown(false);
+            return;
+        }
+
+        // Instant remedy list match + debounced PDF search
+        const qLower = val.trim().toLowerCase();
+        const quickMatches = remedies
+            .filter(r => r.title.toLowerCase().includes(qLower))
+            .slice(0, 15)
+            .map(r => ({
+                page: r.systemPage,
+                printedPage: r.printedPage,
+                query: val.trim(),
+                snippet: `${r.title} (PDF p. ${r.systemPage} / Book p. ${r.printedPage})`,
+                source: 'Remedy'
+            }));
+
+        if (quickMatches.length > 0) {
+            setSearchResults(quickMatches);
+            setActiveResultIdx(0);
+            setSearchStatus(`${quickMatches.length} remedy match${quickMatches.length > 1 ? 'es' : ''}`);
+            setShowSearchDropdown(true);
+        }
+
+        searchDebounceRef.current = setTimeout(() => {
+            if (val.trim().length >= 2) {
+                runHeadingSearch(val.trim(), false);
+            }
+        }, 450);
+    }, [remedies, runHeadingSearch]);
+
+    const matchedPageSet = useMemo(() => {
+        const s = new Set();
+        for (const r of searchResults) s.add(Number(r.page));
+        return s;
+    }, [searchResults]);
 
     const handleNextSearchMatch = useCallback(() => {
         if (!searchResults.length) return;
@@ -948,10 +1144,7 @@ function SecurePdfViewerModal({ book, onClose }) {
                 if (!el) continue;
                 const r = el.getBoundingClientRect();
                 const dist = Math.abs((r.top + r.height / 2) - focusY);
-                if (dist < bestDist) {
-                    bestDist = dist;
-                    bestPg = pg;
-                }
+                if (dist < bestDist) { bestDist = dist; bestPg = pg; }
             }
 
             if (bestPg !== pageNumberRef.current) {
@@ -959,201 +1152,311 @@ function SecurePdfViewerModal({ book, onClose }) {
                 setPageNumber(bestPg);
                 setPageInput(String(bestPg));
                 const idx = visiblePages.indexOf(bestPg);
-                if (idx !== -1 && (idx <= 1 || idx >= visiblePages.length - 2)) {
-                    setAnchorPage(bestPg);
-                }
+                if (idx !== -1 && (idx <= 1 || idx >= visiblePages.length - 2)) setAnchorPage(bestPg);
             }
         });
     }, [visiblePages]);
 
-    const estimatedCardHeight = Math.max(360, Math.round(((containerRef.current?.clientWidth || 1080) - 20) * pageAspect));
-    const zoomWidthPercent = Math.max(75, Math.min(100, Math.round(zoomLevel * 100)));
-    const isAtMaxZoom = zoomLevel >= MAX_ZOOM;
-    const isAtMinZoom = zoomLevel <= MIN_ZOOM;
+    // Ctrl/Cmd + Wheel smooth zoom
+    const handleWheel = useCallback((e) => {
+        if (!(e.ctrlKey || e.metaKey)) return;
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.05 : -0.05;
+        applyZoom(zoomRef.current + delta);
+    }, [applyZoom]);
+
+    const currentBookPage = Math.max(1, pageNumber - pageOffset);
+    // Page stays locked within viewport width at 100%, and zooms smoothly without clipping
+    const baseCardWidth = Math.max(260, containerWidth);
+    const previewRatio = committedZoom > 0 ? zoomLevel / committedZoom : 1;
+    const cardHeight = Math.max(280, Math.round(baseCardWidth * pageAspect * zoomLevel));
 
     return (
         <div className={`fixed inset-0 z-[100] flex flex-col select-none ${modeStyles.stageBg}`}>
-            <header className="h-12 bg-[#7a1c3b] text-white px-4 flex items-center justify-between shrink-0 gap-2 relative">
-                <div className="flex items-center gap-3 min-w-0">
-                    {coverUrl ? (
-                        <img src={coverUrl} alt={bookTitle} className="w-7 h-9 object-cover rounded border border-white/30 shrink-0" />
-                    ) : null}
-                    <div className="min-w-0">
-                        <span className="text-sm font-semibold truncate block">{bookTitle}</span>
-                        <span className="text-[10px] text-white/80 truncate block">{bookAuthor}</span>
+            {/* Sticky/Locked Top Header */}
+            <header className="bg-[#7a1c3b] text-white px-2.5 sm:px-4 py-2 shrink-0 relative border-b border-black/15 z-30">
+                <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                        {coverUrl && <img src={coverUrl} alt={bookTitle} className="w-7 h-9 object-cover rounded border border-white/30 shrink-0" />}
+                        <div className="min-w-0">
+                            <span className="text-xs sm:text-sm font-semibold truncate block">{bookTitle}</span>
+                            <span className="text-[10px] text-white/80 truncate block">{bookAuthor}</span>
+                        </div>
                     </div>
-                </div>
 
-                <div className="flex items-center gap-2 text-xs">
-                    {/* Search Box */}
-                    <div className="relative flex items-center gap-1">
-                        <form
-                            onSubmit={(e) => {
-                                e.preventDefault();
-                                if (searchResults.length > 0 && searchQuery.trim().toLowerCase() === (searchResults[0]?.query || '').toLowerCase()) {
-                                    handleNextSearchMatch();
-                                } else {
-                                    runHeadingSearch(searchQuery, true);
-                                }
-                            }}
-                            className="flex items-center gap-1"
-                        >
-                            <input
-                                type="text"
-                                value={searchQuery}
-                                onFocus={() => { if (searchResults.length > 0 || searchStatus) setShowSearchDropdown(true); }}
-                                onChange={(e) => {
-                                    setSearchQuery(e.target.value);
-                                    if (!e.target.value.trim()) {
-                                        searchAbortRef.current.cancelled = true;
-                                        setSearching(false);
-                                        setSearchResults([]);
-                                        setActiveResultIdx(-1);
-                                        setSearchStatus('');
-                                        setShowSearchDropdown(false);
+                    <div className="hidden lg:flex items-center gap-1.5 text-xs shrink-0">
+                        <button type="button" disabled={zoomLevel <= MIN_ZOOM} onClick={() => applyZoom(zoomLevel - ZOOM_STEP)} className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-bold disabled:opacity-40 cursor-pointer" title="Zoom Out">-</button>
+                        <span className="px-1.5 font-bold min-w-[48px] text-center">{Math.round(zoomLevel * 100)}%</span>
+                        <button type="button" disabled={zoomLevel >= MAX_ZOOM} onClick={() => applyZoom(zoomLevel + ZOOM_STEP)} className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-bold disabled:opacity-40 cursor-pointer" title="Zoom In">+</button>
+                        <button type="button" onClick={() => applyZoom(1.0)} className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-bold cursor-pointer" title="Fit Width (100%)">Fit</button>
+
+                        {/* Search box right beside Zoom */}
+                        <div className="relative flex items-center gap-1 ml-1">
+                            <form
+                                onSubmit={(e) => {
+                                    e.preventDefault();
+                                    if (searchResults.length > 0 && searchQuery.trim().toLowerCase() === (searchResults[0]?.query || '').toLowerCase() && !searching) {
+                                        handleNextSearchMatch();
+                                    } else {
+                                        runHeadingSearch(searchQuery, true);
                                     }
                                 }}
-                                placeholder="Search heading..."
-                                className="w-36 px-2 py-1 rounded bg-white text-slate-900 font-medium outline-none"
-                            />
-                            <button
-                                type="submit"
-                                disabled={loading || !searchQuery.trim()}
-                                className="px-2 py-1 rounded bg-black/30 hover:bg-black/45 font-bold disabled:opacity-40 cursor-pointer"
+                                className="flex items-center gap-1"
                             >
-                                {searching ? `${searchProgress}%` : 'Find'}
-                            </button>
+                                <input
+                                    type="text"
+                                    value={searchQuery}
+                                    onFocus={() => { if (searchResults.length > 0 || searchStatus) setShowSearchDropdown(true); }}
+                                    onChange={(e) => handleSearchInputChange(e.target.value)}
+                                    placeholder="Search remedy / page..."
+                                    className="w-44 px-2 py-1 rounded bg-white text-slate-900 font-medium outline-none"
+                                />
+                                {searchQuery && (
+                                    <button
+                                        type="button"
+                                        onClick={() => handleSearchInputChange('')}
+                                        className="px-1.5 py-1 rounded bg-white/20 hover:bg-white/30 text-white font-bold cursor-pointer"
+                                        title="Clear search"
+                                    >
+                                        ✕
+                                    </button>
+                                )}
+                                <button type="submit" disabled={loading || !searchQuery.trim()} className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-40 cursor-pointer">
+                                    {searching ? `${searchProgress}%` : 'Find'}
+                                </button>
+                            </form>
+
+                            {searchResults.length > 0 && (
+                                <>
+                                    <button type="button" onClick={handlePrevSearchMatch} className="px-1.5 py-1 rounded bg-blue-600/80 hover:bg-blue-600 font-bold cursor-pointer">↑</button>
+                                    <button type="button" onClick={handleNextSearchMatch} className="px-1.5 py-1 rounded bg-blue-600/80 hover:bg-blue-600 font-bold cursor-pointer">↓</button>
+                                    <button type="button" onClick={() => setShowSearchDropdown(s => !s)} className="px-1.5 py-1 rounded bg-blue-600 font-bold cursor-pointer">
+                                        {Math.max(1, activeResultIdx + 1)}/{searchResults.length}
+                                    </button>
+                                </>
+                            )}
+
+                            {showSearchDropdown && (searchResults.length > 0 || searchStatus) && (
+                                <div className="absolute right-0 top-10 w-80 max-w-[92vw] max-h-72 overflow-y-auto bg-white text-slate-900 border-2 border-blue-500 rounded-lg shadow-xl z-[120] p-1.5">
+                                    <div className="flex items-center justify-between px-2 py-1 text-[11px] font-bold text-blue-700 border-b border-blue-100">
+                                        <span>{searching ? `Scanning PDF... ${searchProgress}%` : searchStatus}</span>
+                                        <button type="button" onClick={() => setShowSearchDropdown(false)} className="text-slate-600 hover:text-red-600 font-bold cursor-pointer">✕</button>
+                                    </div>
+                                    {searchResults.map((res, idx) => (
+                                        <button
+                                            key={`${res.source}_${res.page}_${idx}`}
+                                            type="button"
+                                            onClick={() => {
+                                                setActiveResultIdx(idx);
+                                                setShowSearchDropdown(false);
+                                                goToPage(res.page, true);
+                                            }}
+                                            className={`w-full text-left px-2.5 py-1.5 rounded text-xs transition cursor-pointer mb-0.5 ${idx === activeResultIdx
+                                                ? 'bg-blue-600 text-white font-semibold'
+                                                : 'bg-blue-50/70 text-blue-950 hover:bg-blue-100'}`}
+                                        >
+                                            <div className="flex items-center justify-between text-[11px] font-bold">
+                                                <span>PDF {res.page} • Book {res.printedPage}</span>
+                                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-200 text-blue-900">{res.source}</span>
+                                            </div>
+                                            <div className="text-[11px] line-clamp-2 mt-0.5">{res.snippet}</div>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+
+                        <form onSubmit={(e) => { e.preventDefault(); goToPage(pageInput, true); }} className="flex items-center gap-1 ml-1">
+                            <input type="text" inputMode="numeric" value={pageInput} onChange={(e) => setPageInput(e.target.value)} className="w-14 px-2 py-1 rounded bg-white text-slate-900 text-center font-bold outline-none" />
+                            <span>/ {numPages || '—'}</span>
+                            <button type="submit" className="px-2.5 py-1 rounded bg-black/30 font-bold cursor-pointer">GO</button>
                         </form>
 
-                        {searchResults.length > 0 && (
-                            <>
-                                <button type="button" onClick={handlePrevSearchMatch} className="px-1.5 py-1 rounded bg-white/15 hover:bg-white/25 font-bold cursor-pointer">↑</button>
-                                <button type="button" onClick={handleNextSearchMatch} className="px-1.5 py-1 rounded bg-white/15 hover:bg-white/25 font-bold cursor-pointer">↓</button>
-                                <button type="button" onClick={() => setShowSearchDropdown(s => !s)} className="px-1.5 py-1 rounded bg-white/15 hover:bg-white/25 font-bold cursor-pointer">
-                                    {Math.max(1, activeResultIdx + 1)}/{searchResults.length}
-                                </button>
-                            </>
-                        )}
-
-                        {showSearchDropdown && (searchResults.length > 0 || searchStatus) && (
-                            <div className="absolute right-0 top-10 w-80 max-h-72 overflow-y-auto bg-white text-slate-900 border border-slate-300 rounded-lg shadow-xl z-[120] p-1.5">
-                                <div className="flex items-center justify-between px-2 py-1 text-[11px] font-semibold text-slate-500 border-b border-slate-100">
-                                    <span>{searching ? `Scanning PDF... ${searchProgress}%` : searchStatus}</span>
-                                    <button type="button" onClick={() => setShowSearchDropdown(false)} className="text-slate-600 hover:text-red-600 font-bold cursor-pointer">✕</button>
-                                </div>
-                                {searchResults.map((res, idx) => (
-                                    <button
-                                        key={`${res.source}_${res.page}_${idx}`}
-                                        type="button"
-                                        onClick={() => {
-                                            setActiveResultIdx(idx);
-                                            setShowSearchDropdown(false);
-                                            goToPage(res.page, true);
-                                        }}
-                                        className={`w-full text-left px-2.5 py-1.5 rounded text-xs transition cursor-pointer ${idx === activeResultIdx
-                                            ? 'bg-rose-100 text-rose-950 font-semibold'
-                                            : 'hover:bg-slate-100'}`}
-                                    >
-                                        <div className="flex items-center justify-between text-[11px] font-bold text-[#7a1c3b]">
-                                            <span>Page {res.page}</span>
-                                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">{res.source}</span>
-                                        </div>
-                                        <div className="text-[11px] text-slate-700 line-clamp-2 mt-0.5">{res.snippet}</div>
-                                    </button>
-                                ))}
-                            </div>
-                        )}
+                        <button type="button" onClick={() => setShowCoverBar(s => !s)} className="px-2.5 py-1 rounded bg-white/15 hover:bg-white/25 font-bold cursor-pointer">
+                            Remedies ({remedies.length})
+                        </button>
                     </div>
 
-                    <form onSubmit={(e) => { e.preventDefault(); goToPage(pageInput, true); }} className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 shrink-0">
+                        <button type="button" onClick={() => setShowMobileControls(s => !s)} className="lg:hidden px-2.5 py-1 rounded bg-white/15 text-xs font-bold cursor-pointer">Tools</button>
+                        <button type="button" onClick={onClose} className="px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-xs font-bold cursor-pointer">Close</button>
+                    </div>
+                </div>
+
+                {showMobileControls && (
+                    <div className="lg:hidden mt-2 pt-2 border-t border-white/20 flex flex-wrap items-center gap-1.5 text-xs">
+                        <button type="button" onClick={() => applyZoom(zoomLevel - ZOOM_STEP)} className="px-2 py-1 rounded bg-white/15 font-bold">Zoom -</button>
+                        <span className="font-bold">{Math.round(zoomLevel * 100)}%</span>
+                        <button type="button" onClick={() => applyZoom(zoomLevel + ZOOM_STEP)} className="px-2 py-1 rounded bg-white/15 font-bold">Zoom +</button>
+                        <button type="button" onClick={() => applyZoom(1.0)} className="px-2 py-1 rounded bg-white/15 font-bold">Fit</button>
                         <input
                             type="text"
-                            value={pageInput}
-                            onChange={(e) => setPageInput(e.target.value)}
-                            className="w-16 px-2 py-1 rounded bg-white text-slate-900 text-center font-bold outline-none"
+                            value={searchQuery}
+                            onChange={(e) => handleSearchInputChange(e.target.value)}
+                            placeholder="Search remedy..."
+                            className="flex-1 min-w-[130px] px-2 py-1 rounded bg-white text-slate-900 outline-none"
                         />
-                        <span>/ {numPages || '—'}</span>
-                        <button type="submit" className="px-2.5 py-1 rounded bg-black/30 font-bold cursor-pointer">GO</button>
-                    </form>
-
-                    <div className="flex items-center bg-black/25 rounded p-0.5 gap-1">
-                        <button type="button" onClick={() => setReadingMode('normal')} className={`px-2 py-0.5 rounded font-bold cursor-pointer ${readingMode === 'normal' ? 'bg-white text-slate-900' : 'text-white/80'}`}>Normal</button>
-                        <button type="button" onClick={() => setReadingMode('brown')} className={`px-2 py-0.5 rounded font-bold cursor-pointer ${readingMode === 'brown' ? 'bg-[#6b442a] text-[#f5eadc]' : 'text-white/80'}`}>Dark Brown</button>
-                        <button type="button" onClick={() => setReadingMode('dark')} className={`px-2 py-0.5 rounded font-bold cursor-pointer ${readingMode === 'dark' ? 'bg-slate-900 text-white' : 'text-white/80'}`}>Dark</button>
+                        <button type="button" onClick={() => runHeadingSearch(searchQuery, true)} className="px-2.5 py-1 rounded bg-blue-600 text-white font-bold">Find</button>
+                        <button type="button" onClick={() => setShowCoverBar(s => !s)} className="px-2 py-1 rounded bg-white/15 font-bold">Remedies ({remedies.length})</button>
                     </div>
-
-                    <button
-                        type="button"
-                        disabled={isAtMaxZoom}
-                        onClick={() => applyZoom(zoomLevel + 0.05)}
-                        className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                        Zoom +
-                    </button>
-                    <button
-                        type="button"
-                        disabled={isAtMinZoom}
-                        onClick={() => applyZoom(zoomLevel - 0.05)}
-                        className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-bold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                        Zoom -
-                    </button>
-                    <button type="button" onClick={() => applyZoom(1.0)} className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-bold cursor-pointer">100%</button>
-                    <button type="button" onClick={() => setShowCoverBar(s => !s)} className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-bold cursor-pointer">Cover</button>
-                    <button type="button" onClick={onClose} className="px-2.5 py-1 rounded bg-red-600 font-bold cursor-pointer">Close</button>
-                </div>
+                )}
             </header>
 
-            <div className="flex-1 flex overflow-hidden">
+            <div className="flex-1 flex overflow-hidden relative">
                 {showCoverBar && (
-                    <aside className={`w-52 border-r p-3 flex flex-col items-center text-center shrink-0 ${modeStyles.barBg}`}>
-                        {coverUrl ? (
-                            <img src={coverUrl} alt={bookTitle} className="w-36 h-52 object-cover rounded border border-current/20" />
+                    <aside className={`w-64 sm:w-72 border-r flex flex-col shrink-0 z-20 ${modeStyles.barBg}`}>
+                        <div className="grid grid-cols-2 border-b border-current/15 text-xs font-bold">
+                            <button
+                                type="button"
+                                onClick={() => setSidebarTab('remedies')}
+                                className={`py-2 cursor-pointer ${sidebarTab === 'remedies' ? 'bg-blue-600 text-white' : 'opacity-75'}`}
+                            >
+                                Remedies ({filteredRemedies.length})
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setSidebarTab('cover')}
+                                className={`py-2 cursor-pointer ${sidebarTab === 'cover' ? 'bg-blue-600 text-white' : 'opacity-75'}`}
+                            >
+                                Cover
+                            </button>
+                        </div>
+
+                        {sidebarTab === 'remedies' ? (
+                            <div className="flex-1 flex flex-col overflow-hidden">
+                                <div className="p-2 border-b border-current/15 space-y-1.5">
+                                    <div className="flex flex-wrap gap-1">
+                                        <button
+                                            type="button"
+                                            onClick={() => setSelectedLetter('ALL')}
+                                            className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${selectedLetter === 'ALL' ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-800 hover:bg-blue-100'}`}
+                                        >
+                                            ALL
+                                        </button>
+                                        {alphabet.map(letter => {
+                                            const hasItems = availableLetters.has(letter);
+                                            const active = selectedLetter === letter;
+                                            return (
+                                                <button
+                                                    key={letter}
+                                                    type="button"
+                                                    disabled={!hasItems}
+                                                    onClick={() => setSelectedLetter(letter)}
+                                                    className={`w-5 h-5 rounded text-[10px] font-bold flex items-center justify-center ${active
+                                                        ? 'bg-blue-600 text-white cursor-pointer'
+                                                        : hasItems
+                                                            ? 'bg-slate-200 text-slate-800 hover:bg-blue-100 cursor-pointer'
+                                                            : 'bg-slate-100 text-slate-300 cursor-not-allowed'}`}
+                                                >
+                                                    {letter}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                    {mappingProgress > 0 && mappingProgress < 100 && (
+                                        <div className="text-[10px] text-blue-700 font-semibold">
+                                            Mapping pages... {mappingProgress}%
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
+                                    {filteredRemedies.length === 0 ? (
+                                        <div className="p-3 text-xs opacity-70 text-center">No remedies for "{selectedLetter}".</div>
+                                    ) : (
+                                        filteredRemedies.map((rem, idx) => {
+                                            const isBlueMatch = matchedPageSet.has(Number(rem.systemPage));
+                                            const isCurrentPage = Number(pageNumber) === Number(rem.systemPage);
+
+                                            return (
+                                                <div
+                                                    key={`${rem.title}_${rem.systemPage}_${idx}`}
+                                                    role="button"
+                                                    tabIndex={0}
+                                                    onClick={() => goToPage(rem.systemPage, true)}
+                                                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goToPage(rem.systemPage, true); } }}
+                                                    className={`w-full px-2.5 py-2 rounded-lg text-xs transition cursor-pointer flex items-center justify-between gap-2 border ${isBlueMatch
+                                                        ? 'bg-blue-50 border-blue-500 text-blue-900 font-semibold'
+                                                        : isCurrentPage
+                                                            ? 'bg-rose-50 border-[#7a1c3b] text-[#7a1c3b] font-semibold'
+                                                            : 'border-transparent hover:bg-black/5'}`}
+                                                >
+                                                    <span className="truncate">{rem.title}</span>
+                                                    <span className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-bold ${isBlueMatch ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-800'}`}>
+                                                        PDF {rem.systemPage} / Bk {rem.printedPage}
+                                                    </span>
+                                                </div>
+                                            );
+                                        })
+                                    )}
+                                </div>
+                            </div>
                         ) : (
-                            <div className="w-36 h-52 rounded border border-current/20 flex items-center justify-center text-xs font-bold opacity-60">
-                                NO COVER
+                            <div className="p-3 flex flex-col items-center text-center">
+                                {coverUrl ? (
+                                    <img src={coverUrl} alt={bookTitle} className="w-36 h-52 object-cover rounded border border-current/20" />
+                                ) : (
+                                    <div className="w-36 h-52 rounded border border-current/20 flex items-center justify-center text-xs font-bold opacity-60">NO COVER</div>
+                                )}
+                                <h3 className="text-xs font-bold mt-3">{bookTitle}</h3>
+                                <p className="text-[11px] opacity-75 mt-1">{bookAuthor}</p>
                             </div>
                         )}
-                        <h3 className="text-xs font-bold mt-3 line-clamp-3">{bookTitle}</h3>
-                        <p className="text-[11px] opacity-75 mt-1 line-clamp-2">{bookAuthor}</p>
                     </aside>
                 )}
 
-                <main ref={containerRef} onScroll={handleScroll} className="flex-1 overflow-y-auto overflow-x-hidden p-2">
+                {/* Locked-width reading viewport with safe horizontal & vertical scroll so zoomed text never clips */}
+                <main ref={containerRef} onScroll={handleScroll} onWheel={handleWheel} className="flex-1 overflow-y-auto overflow-x-hidden p-2 sm:p-3">
                     {loading && <div className="h-full flex items-center justify-center text-sm font-semibold">Loading book...</div>}
-                    {errorMsg && <div className="h-full flex items-center justify-center text-sm font-semibold text-red-600">{errorMsg}</div>}
+                    {errorMsg && <div className="h-full flex items-center justify-center text-sm font-semibold text-red-600 px-4 text-center">{errorMsg}</div>}
 
                     {!loading && !errorMsg && (
-                        <div className="flex flex-col items-center gap-3 w-full">
+                        <div className="flex flex-col items-center gap-3 min-w-full">
                             {visiblePages.map(pg => {
                                 const isReady = Boolean(readyPages[pg]);
+                                const isBlueMatchPage = matchedPageSet.has(pg);
+                                const bookPg = Math.max(1, pg - pageOffset);
+
                                 return (
                                     <div
                                         key={`pg-${pg}`}
                                         ref={el => { cardRefs.current[pg] = el; }}
-                                        className={`w-full max-w-none rounded-lg border p-2 shadow-none overflow-hidden ${modeStyles.sheetBg}`}
+                                        style={{ width: `${baseCardWidth}px`, maxWidth: '100%' }}
+                                        className={`rounded-lg border-2 shadow-none shrink-0 overflow-hidden ${isBlueMatchPage
+                                            ? 'border-blue-600 ring-2 ring-blue-300/60 ' + modeStyles.sheetBg
+                                            : modeStyles.sheetBg}`}
                                     >
-                                        <div className="flex items-center justify-between text-[11px] font-semibold opacity-75 pb-1.5 mb-2 border-b border-current/15">
+                                        {/* Locked card header (does not distort or clip zoomed text) */}
+                                        <div className="flex items-center justify-between text-[11px] font-semibold opacity-85 px-2.5 py-1.5 border-b border-current/15 gap-2">
                                             <span className="truncate">{bookTitle}</span>
-                                            <span>Page {pg}</span>
+                                            <span className={`shrink-0 px-2 py-0.5 rounded ${isBlueMatchPage ? 'bg-blue-600 text-white font-bold' : ''}`}>
+                                                PDF {pg} • Book {bookPg}
+                                            </span>
                                         </div>
-                                        <div style={{ minHeight: `${estimatedCardHeight}px` }} className="w-full flex justify-center items-start overflow-hidden relative">
-                                            {!isReady && (
-                                                <div className="absolute inset-0 flex items-center justify-center text-xs font-semibold opacity-60">
-                                                    Loading Page {pg}...
-                                                </div>
-                                            )}
-                                            <div style={{ width: `${zoomWidthPercent}%`, maxWidth: '100%' }} className="mx-auto overflow-hidden">
+
+                                        {/* Locked viewport inside card: no bottom horizontal scrollbar, no text clipping */}
+                                        <div className="w-full overflow-hidden p-2 flex justify-center">
+                                            <div
+                                                style={{
+                                                    width: `${Math.round((baseCardWidth - 16) * Math.min(zoomLevel, MAX_ZOOM))}px`,
+                                                    maxWidth: '100%',
+                                                    position: 'relative'
+                                                }}
+                                                className="shrink-0"
+                                            >
+                                                {!isReady && (
+                                                    <div style={{ height: `${cardHeight}px` }} className="flex items-center justify-center text-xs font-semibold opacity-60">
+                                                        Loading PDF Page {pg}...
+                                                    </div>
+                                                )}
                                                 <canvas
                                                     ref={el => { canvasRefs.current[pg] = el; }}
                                                     style={{
                                                         filter: modeStyles.canvasFilter,
-                                                        boxShadow: 'none',
-                                                        textShadow: 'none',
                                                         width: '100%',
                                                         height: 'auto'
                                                     }}
-                                                    className="block bg-white"
+                                                    className="block bg-white rounded"
                                                 />
                                             </div>
                                         </div>
@@ -1165,19 +1468,22 @@ function SecurePdfViewerModal({ book, onClose }) {
                 </main>
             </div>
 
-            <footer className={`h-11 border-t px-4 flex items-center justify-between shrink-0 ${modeStyles.barBg}`}>
-                <span className="text-xs font-semibold">
-                    Page {pageNumber} of {numPages || '—'} • Zoom {Math.round(zoomLevel * 100)}% • {readingMode.toUpperCase()}
+            <footer className={`min-h-11 py-1.5 border-t px-2.5 sm:px-4 flex items-center justify-between gap-2 shrink-0 z-30 ${modeStyles.barBg}`}>
+                <span className="text-[11px] sm:text-xs font-semibold truncate">
+                    PDF {pageNumber}/{numPages || '—'} • Book {currentBookPage} • {Math.round(zoomLevel * 100)}% • {readingMode.toUpperCase()}
                 </span>
-                <div className="flex items-center gap-2">
-                    <button type="button" disabled={loading || pageNumber <= 1} onClick={() => goToPage(pageNumber - 1, true)} className="px-3 py-1 rounded bg-current/10 text-xs font-bold disabled:opacity-40 cursor-pointer">Prev</button>
-                    <button type="button" disabled={loading || pageNumber >= numPages} onClick={() => goToPage(pageNumber + 1, true)} className="px-3 py-1 rounded bg-[#7a1c3b] text-white text-xs font-bold disabled:opacity-40 cursor-pointer">Next</button>
+                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                    <button type="button" onClick={() => setReadingMode(m => m === 'normal' ? 'dark' : m === 'dark' ? 'brown' : 'normal')} className="px-2.5 py-1.5 rounded bg-current/10 text-xs font-bold cursor-pointer">Mode</button>
+                    <button type="button" disabled={loading || pageNumber <= 1} onClick={() => goToPage(pageNumber - 1, true)} className="px-2.5 sm:px-3 py-1.5 rounded bg-current/10 text-xs font-bold disabled:opacity-40 cursor-pointer">Prev</button>
+                    <button type="button" disabled={loading || pageNumber >= numPages} onClick={() => goToPage(pageNumber + 1, true)} className="px-2.5 sm:px-3 py-1.5 rounded bg-[#7a1c3b] text-white text-xs font-bold disabled:opacity-40 cursor-pointer">Next</button>
                 </div>
             </footer>
         </div>
     );
 }
 window.SecurePdfViewerModal = SecurePdfViewerModal;
+
+
 const FALLBACK_BOOK_COVER = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='400' viewBox='0 0 300 400'><rect width='300' height='400' fill='%230B1325'/><rect x='18' y='18' width='264' height='364' rx='10' fill='none' stroke='%2300A884' stroke-opacity='0.45' stroke-width='2'/><text x='150' y='185' fill='%23ffffff' font-family='Arial,sans-serif' font-size='22' font-weight='bold' text-anchor='middle'>B.JainRx</text><text x='150' y='215' fill='%2334d399' font-family='Arial,sans-serif' font-size='13' text-anchor='middle'>Digital Homeopathy Library</text></svg>";
 
 const HERO_BANNERS_STORAGE_KEY = 'bjainrx_hero_banners_v1';
@@ -1454,7 +1760,7 @@ function SingleRowAutoCarousel({
         <div
             onMouseEnter={() => setIsPaused(true)}
             onMouseLeave={() => setIsPaused(false)}
-            className="relative w-full space-y-2.5">
+            className="relative w-full space-y-2.5 overflow-hidden">
             {(headerLeft || headerRight || navButtons) && (
                 <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">{headerLeft}</div>
@@ -1468,7 +1774,8 @@ function SingleRowAutoCarousel({
             <div
                 ref={trackRef}
                 onPointerDown={() => setIsPaused(true)}
-                className="flex flex-nowrap items-stretch gap-4 overflow-x-auto no-scrollbar scroll-smooth">
+                style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+                className="flex flex-nowrap items-stretch gap-4 overflow-x-auto overflow-y-hidden no-scrollbar scroll-smooth pb-1">
                 {items.map((item, index) => renderItem(item, index))}
             </div>
         </div>
@@ -1895,7 +2202,10 @@ function App() {
             return;
         }
         if (!bookItem) return;
-        setSelectedDetailBook(bookItem);
+        setSelectedDetailBook({
+            ...bookItem,
+            publishingYear: getBookPublishingYear(bookItem) || bookItem.publishingYear || ''
+        });
         setActiveTab('book-detail');
         if (typeof changeNavState === 'function') {
             changeNavState({ activeTab: 'book-detail' });
@@ -2589,12 +2899,63 @@ function App() {
         window.scrollTo({ top: 0, behavior: 'instant' });
     }, []);
 
-    const triggerToast = (message, type = 'success') => {
-        setToast({ show: true, message, type });
-        setTimeout(() => {
+    const normalizeToastMessage = (message, type = 'success') => {
+        const raw = String(message || '').trim();
+        if (!raw) {
+            return type === 'error'
+                ? 'Unable to complete the request. Please try again.'
+                : 'Action completed successfully.';
+        }
+
+        const replacements = [
+            [/image size 8mb se kam rakhein\.?/i, 'Please upload an image smaller than 8 MB.'],
+            [/pehle computer se banner image upload karein\.?/i, 'Please upload a banner image before saving.'],
+            [/image process karne mein problem aayi\.?\s*dusri image try karein\.?/i, 'Unable to process the selected image. Please try another file.'],
+            [/kam se kam 1 banner active rehna zaroori hai\.?/i, 'At least one active banner is required.'],
+            [/record missing!?/i, 'The requested record could not be found.'],
+            [/customer id nahi mili\.?/i, 'Customer identifier is missing.'],
+            [/customer ki full profile load nahi ho payi\.?/i, 'Unable to load the complete customer profile.'],
+            [/purchase failed\.?/i, 'Unable to complete the purchase. Please try again.'],
+            [/bundle purchase failed\.?/i, 'Unable to complete the bundle purchase. Please try again.'],
+            [/approval failed\.?\s*check server logs\.?/i, 'Unable to approve the book. Please review the server logs.'],
+            [/failed to delete selected record\(s\)\.\s*check api route constraints\.?/i, 'Unable to delete the selected record(s). Please verify permissions and try again.'],
+            [/is customer ke paas abhi koi subscription plan active nahi hai\.?/i, 'This customer does not have an active subscription plan.']
+        ];
+
+        let normalized = raw;
+        for (const [pattern, replacement] of replacements) {
+            if (pattern.test(normalized)) {
+                normalized = replacement;
+                break;
+            }
+        }
+
+        normalized = normalized.replace(/\s+/g, ' ').trim();
+        if (!/[.!?]$/.test(normalized)) {
+            normalized = `${normalized}.`;
+        }
+        return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+    };
+
+    const toastTimeoutRef = useRef(null);
+
+    const triggerToast = useCallback((message, type = 'success') => {
+        const cleanMessage = normalizeToastMessage(message, type);
+        if (toastTimeoutRef.current) {
+            clearTimeout(toastTimeoutRef.current);
+        }
+        setToast({ show: true, message: cleanMessage, type });
+        toastTimeoutRef.current = setTimeout(() => {
             setToast({ show: false, message: '', type: 'success' });
         }, 3500);
-    };
+    }, []);
+
+    useEffect(() => {
+        window.__bjainrxTriggerToast = triggerToast;
+        return () => {
+            if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
+        };
+    }, [triggerToast]);
 
     const isAdmin = user.isLoggedIn && (
         (user.role && user.role.toString().toLowerCase() === 'admin') ||
@@ -2923,6 +3284,30 @@ function App() {
     const getBookPublisherName = (b) => {
         if (!b) return 'System Administrator';
         return b.publishedBy || b.PublishedBy || b.createdBy || b.CreatedBy || b.publisherName || b.PublisherName || b.createdByName || 'System Administrator';
+    };
+    const getBookPublishingYear = (b) => {
+        if (!b || typeof b !== 'object') return '';
+        const src = b.raw && typeof b.raw === 'object' ? b.raw : b;
+        const candidates = [
+            b.publishingYear, b.PublishingYear, b.publicationYear, b.PublicationYear,
+            b.yearOfPublication, b.YearOfPublication, b.publishYear, b.PublishYear,
+            b.editionYear, b.EditionYear, b.year, b.Year,
+            src.publishingYear, src.PublishingYear, src.publicationYear, src.PublicationYear,
+            src.yearOfPublication, src.YearOfPublication, src.publishYear, src.PublishYear,
+            src.editionYear, src.EditionYear, src.year, src.Year
+        ];
+        for (const val of candidates) {
+            if (val !== null && val !== undefined && String(val).trim() !== '') {
+                const match = String(val).match(/\b(18|19|20)\d{2}\b/);
+                return match ? match[0] : String(val).trim();
+            }
+        }
+        const dateVal = b.publishedDate || b.PublishedDate || src.publishedDate || src.PublishedDate || '';
+        if (dateVal) {
+            const d = new Date(dateVal);
+            if (!Number.isNaN(d.getTime())) return String(d.getFullYear());
+        }
+        return '';
     };
 
     const fetchAuthorBooks = async () => {
@@ -3980,17 +4365,36 @@ function App() {
     const JournalMasterComp = typeof window.JournalMaster !== 'undefined' ? window.JournalMaster : (typeof JournalMaster !== 'undefined' ? JournalMaster : null);
 
 
-
+    
     return (
         <div
             style={{ paddingTop: 'var(--bjain-header-offset, 116px)' }}
             className="min-h-screen flex flex-col bg-gray-100 text-slate-800 w-full relative">
 
             {toast.show && (
-                <div className={`fixed top-5 right-5 z-[100] px-5 py-3 rounded-lg shadow-2xl font-bold text-xs flex items-center gap-3 transition-all transform animate-bounce ${toast.type === 'error' ? 'bg-red-600 text-white' : 'bg-emerald-600 text-white'
-                    }`}>
-                    <i className={`fa-solid ${toast.type === 'error' ? 'fa-circle-exclamation' : 'fa-circle-check'} text-base`}></i>
-                    <span>{toast.message}</span>
+                <div
+                    role="status"
+                    aria-live="polite"
+                    className="fixed inset-0 z-[130] pointer-events-none flex items-center justify-center px-4">
+                    <div
+                        className={`pointer-events-auto max-w-md w-full sm:w-auto px-5 py-3.5 rounded-xl shadow-2xl border text-xs sm:text-sm font-semibold flex items-center gap-3 backdrop-blur-sm transition-all ${toast.type === 'error'
+                                ? 'bg-red-600/95 text-white border-red-400/50'
+                                : 'bg-slate-900/95 text-white border-emerald-400/40'
+                            }`}>
+                        <i
+                            className={`fa-solid ${toast.type === 'error'
+                                    ? 'fa-circle-exclamation text-red-200'
+                                    : 'fa-circle-check text-emerald-400'
+                                } text-base shrink-0`}></i>
+                        <span className="leading-snug">{toast.message}</span>
+                        <button
+                            type="button"
+                            onClick={() => setToast({ show: false, message: '', type: 'success' })}
+                            aria-label="Dismiss notification"
+                            className="ml-auto text-white/75 hover:text-white cursor-pointer">
+                            <i className="fa-solid fa-xmark text-xs"></i>
+                        </button>
+                    </div>
                 </div>
             )}
             <div id="bjain-static-navbar" className="fixed top-0 inset-x-0 z-50 w-full">
@@ -5209,11 +5613,10 @@ function App() {
                             </div>
                         </section>
 
-                        {/* 1. NEW RELEASES (SINGLE LINE AUTO-SCROLL, NO PRICE, 5 STARS + TITLE + AUTHOR ONLY) */}
+                        {/* 1. NEW RELEASES (NO SCROLLBAR, AUTO-SCROLL + ARROWS) */}
                         <section id="new-releases-section" className="py-5 bg-white border-b border-slate-200">
                             <div className="w-full px-4 sm:px-6 lg:px-10">
                                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-
                                     {/* LEFT SIDEBAR: CATEGORIES */}
                                     <aside className="lg:col-span-3 bg-white rounded-xl border border-slate-200 overflow-hidden lg:sticky lg:top-24">
                                         <div className="bg-navyDark text-white px-3.5 py-2.5 text-xs font-bold uppercase tracking-wide flex items-center justify-between">
@@ -5305,21 +5708,12 @@ function App() {
                                                                     className="max-h-full max-w-full w-auto h-auto object-contain group-hover:scale-105 transition-transform duration-300"
                                                                 />
                                                             </div>
-
-                                                            <div className="flex items-center justify-center gap-0.5 text-amber-400 text-xs mb-1" aria-label="5 out of 5 stars">
-                                                                <i className="fa-solid fa-star"></i>
-                                                                <i className="fa-solid fa-star"></i>
-                                                                <i className="fa-solid fa-star"></i>
-                                                                <i className="fa-solid fa-star"></i>
-                                                                <i className="fa-solid fa-star"></i>
+                                                            <div className="flex items-center justify-center gap-0.5 text-amber-400 text-xs mb-1">
+                                                                <i className="fa-solid fa-star"></i><i className="fa-solid fa-star"></i><i className="fa-solid fa-star"></i><i className="fa-solid fa-star"></i><i className="fa-solid fa-star"></i>
                                                             </div>
-
-                                                            <h3
-                                                                className="font-semibold text-navyDark text-xs sm:text-sm leading-snug line-clamp-2 group-hover:text-emeraldPrimary transition-colors"
-                                                                title={bookTitle}>
+                                                            <h3 className="font-semibold text-navyDark text-xs sm:text-sm leading-snug line-clamp-2 group-hover:text-emeraldPrimary transition-colors" title={bookTitle}>
                                                                 {bookTitle}
                                                             </h3>
-
                                                             <p className="text-xs text-slate-500 leading-snug mt-0.5 line-clamp-1" title={authorName}>
                                                                 {authorName}
                                                             </p>
@@ -5329,12 +5723,11 @@ function App() {
                                             />
                                         )}
                                     </div>
-
                                 </div>
                             </div>
                         </section>
-                        
-                        {/* 2. MOST READ SECTION (SINGLE LINE AUTO-SCROLL, NO PRICE, 5 STARS + TITLE + AUTHOR ONLY) */}
+
+                        {/* 2. MOST READ SECTION (NO SCROLLBAR, AUTO-SCROLL + ARROWS) */}
                         <section id="most-read-section" className="py-5 bg-creamBg border-b border-slate-200">
                             <div className="w-full px-4 sm:px-6 lg:px-10">
                                 {loadingBooks ? (
@@ -5379,21 +5772,12 @@ function App() {
                                                             className="max-h-full max-w-full w-auto h-auto object-contain group-hover:scale-105 transition-transform duration-300"
                                                         />
                                                     </div>
-
-                                                    <div className="flex items-center justify-center gap-0.5 text-amber-400 text-xs mb-1" aria-label="5 out of 5 stars">
-                                                        <i className="fa-solid fa-star"></i>
-                                                        <i className="fa-solid fa-star"></i>
-                                                        <i className="fa-solid fa-star"></i>
-                                                        <i className="fa-solid fa-star"></i>
-                                                        <i className="fa-solid fa-star"></i>
+                                                    <div className="flex items-center justify-center gap-0.5 text-amber-400 text-xs mb-1">
+                                                        <i className="fa-solid fa-star"></i><i className="fa-solid fa-star"></i><i className="fa-solid fa-star"></i><i className="fa-solid fa-star"></i><i className="fa-solid fa-star"></i>
                                                     </div>
-
-                                                    <h3
-                                                        className="font-semibold text-navyDark text-xs sm:text-sm leading-snug line-clamp-2 group-hover:text-emeraldPrimary transition-colors"
-                                                        title={bookTitle}>
+                                                    <h3 className="font-semibold text-navyDark text-xs sm:text-sm leading-snug line-clamp-2 group-hover:text-emeraldPrimary transition-colors" title={bookTitle}>
                                                         {bookTitle}
                                                     </h3>
-
                                                     <p className="text-xs text-slate-500 leading-snug mt-0.5 line-clamp-1" title={authorName}>
                                                         {authorName}
                                                     </p>
@@ -5405,14 +5789,14 @@ function App() {
                             </div>
                         </section>
 
-                        {/* 3. ACADEMIC & CLINICAL JOURNALS SECTION */}
+                        {/* 3. ACADEMIC & CLINICAL JOURNALS SECTION (UPDATED) */}
                         {filteredStoreJournals.length > 0 && (
                             <section id="journals-section" className="py-5 bg-white border-b border-slate-200">
                                 <div className="w-full px-4 sm:px-6 lg:px-10">
                                     <SingleRowAutoCarousel
                                         items={filteredStoreJournals}
                                         stepPx={280}
-                                        intervalMs={2800}
+                                        intervalMs={3000}
                                         headerLeft={
                                             <div className="flex items-center gap-2.5 min-w-0">
                                                 <h2 className="text-lg sm:text-xl font-bold text-navyDark flex items-center gap-2 truncate">
@@ -5453,19 +5837,12 @@ function App() {
                                                             className="max-h-full max-w-full w-auto h-auto object-contain group-hover:scale-105 transition-transform duration-300"
                                                         />
                                                     </div>
-
-                                                    <div className="flex items-center justify-center gap-0.5 text-amber-400 text-xs mb-1" aria-label="5 out of 5 stars">
-                                                        <i className="fa-solid fa-star"></i>
-                                                        <i className="fa-solid fa-star"></i>
-                                                        <i className="fa-solid fa-star"></i>
-                                                        <i className="fa-solid fa-star"></i>
-                                                        <i className="fa-solid fa-star"></i>
-                                                    </div>
-
+                                                    <span className="text-[10px] font-bold uppercase bg-purple-50 text-publisherPurple px-2 py-0.5 rounded-full mb-1">
+                                                        {j.categoryName || 'Journal'}
+                                                    </span>
                                                     <h3 className="font-semibold text-navyDark text-xs sm:text-sm leading-snug line-clamp-2 group-hover:text-publisherPurple transition-colors" title={j.name}>
                                                         {j.name}
                                                     </h3>
-
                                                     <p className="text-xs text-slate-500 leading-snug mt-0.5 line-clamp-1" title={j.publisherName}>
                                                         {j.publisherName}
                                                     </p>
