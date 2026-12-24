@@ -96,74 +96,139 @@ namespace Infrastructure.Storage
         {
             var chunkList = new List<InterleavedSegmentChunkInfo>();
 
-            string bookFolder = Path.Combine(_baseStoragePath, bookCode.Trim().ToUpper());
+            string safeBookCode = string.IsNullOrWhiteSpace(bookCode) ? "BOOK" : bookCode.Trim().ToUpper();
+            string bookFolder = Path.Combine(_baseStoragePath, safeBookCode);
             Directory.CreateDirectory(bookFolder);
 
-            string[] threeFolders = new string[]
+            string[] threeFolders =
             {
-                Path.Combine(bookFolder, "Alpha_Storage"),
-                Path.Combine(bookFolder, "Beta_Storage"),
-                Path.Combine(bookFolder, "Gamma_Storage")
-            };
+            Path.Combine(bookFolder, "Alpha_Storage"),
+            Path.Combine(bookFolder, "Beta_Storage"),
+            Path.Combine(bookFolder, "Gamma_Storage")
+        };
 
             foreach (var dir in threeFolders)
+                Directory.CreateDirectory(dir);
+
+            // Temp copy so PdfReader can safely open/retry without stream position bugs
+            string tempPdfPath = Path.Combine(Path.GetTempPath(), $"upload_{Guid.NewGuid():N}.pdf");
+            using (var fs = new FileStream(tempPdfPath, FileMode.Create, FileAccess.Write, FileShare.None))
             {
-                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                mainPdf.CopyTo(fs);
             }
 
-            using (var inputStream = mainPdf.OpenReadStream())
+            try
             {
-                PdfDocument inputDocument = PdfReader.Open(inputStream, PdfDocumentOpenMode.Import);
-                int totalPages = inputDocument.PageCount;
+                PdfDocument? inputDocument = null;
+                bool canImportPages = true;
 
-                var unmappedPages = new List<int>();
-                for (int i = 0; i < totalPages; i++) unmappedPages.Add(i);
-
-                Guid? previousChunkId = null;
-                int turn = 0;
-
-                while (unmappedPages.Count > 0)
+                try
                 {
-                    Guid currentChunkId = Guid.NewGuid();
-                    string selectedFolder = threeFolders[turn];
+                    inputDocument = PdfReader.Open(tempPdfPath, PdfDocumentOpenMode.Import);
+                }
+                catch (InvalidCastException)
+                {
+                    canImportPages = false;
+                }
+                catch (PdfSharpCore.Pdf.IO.PdfReaderException)
+                {
+                    canImportPages = false;
+                }
 
-                    var currentChunkPages = new List<int>();
-                    int step = 2;
-                    int currentIndex = 0;
-
-                    for (int k = 0; k < pagesPerChunk && unmappedPages.Count > 0; k++)
+                using (inputDocument)
+                {
+                    int totalPages = 0;
+                    if (canImportPages && inputDocument != null)
                     {
-                        if (currentIndex >= unmappedPages.Count)
+                        totalPages = inputDocument.PageCount;
+                    }
+                    else
+                    {
+                        try
                         {
-                            currentIndex = 0;
+                            using var infoDoc = PdfReader.Open(tempPdfPath, PdfDocumentOpenMode.InformationOnly);
+                            totalPages = Math.Max(1, infoDoc.PageCount);
                         }
-
-                        int originalPageIndex = unmappedPages[currentIndex];
-                        currentChunkPages.Add(originalPageIndex);
-
-                        unmappedPages.RemoveAt(currentIndex);
-                        currentIndex += (step - 1);
+                        catch
+                        {
+                            totalPages = 1;
+                        }
                     }
 
-                    using (PdfDocument chunkDocument = new PdfDocument())
+                    var unmappedPages = Enumerable.Range(0, totalPages).ToList();
+                    Guid? previousChunkId = null;
+                    int turn = 0;
+
+                    while (unmappedPages.Count > 0)
                     {
-                        foreach (int pageIdx in currentChunkPages)
+                        Guid currentChunkId = Guid.NewGuid();
+                        string selectedFolder = threeFolders[turn];
+
+                        var currentChunkPages = new List<int>();
+                        int step = 2;
+                        int currentIndex = 0;
+
+                        for (int k = 0; k < pagesPerChunk && unmappedPages.Count > 0; k++)
                         {
-                            chunkDocument.AddPage(inputDocument.Pages[pageIdx]);
+                            if (currentIndex >= unmappedPages.Count)
+                                currentIndex = 0;
+
+                            int originalPageIndex = unmappedPages[currentIndex];
+                            currentChunkPages.Add(originalPageIndex);
+
+                            unmappedPages.RemoveAt(currentIndex);
+                            currentIndex += (step - 1);
                         }
 
                         string chunkFileName = $"alt_{currentChunkId:N}.dat";
                         string chunkPhysicalPath = Path.Combine(selectedFolder, chunkFileName);
-                        chunkDocument.Save(chunkPhysicalPath);
 
-                        string folderName = turn == 0 ? "Alpha_Storage" : (turn == 1 ? "Beta_Storage" : "Gamma_Storage");
-                        string fullPathInDrive = Path.Combine(_baseStoragePath, bookCode.Trim().ToUpper(), folderName, chunkFileName);
+                        bool chunkSaved = false;
+                        if (canImportPages && inputDocument != null)
+                        {
+                            try
+                            {
+                                using var chunkDocument = new PdfDocument();
+                                int addedPages = 0;
+
+                                foreach (int pageIdx in currentChunkPages)
+                                {
+                                    if (pageIdx >= 0 && pageIdx < inputDocument.PageCount)
+                                    {
+                                        chunkDocument.AddPage(inputDocument.Pages[pageIdx]);
+                                        addedPages++;
+                                    }
+                                }
+
+                                if (addedPages > 0)
+                                {
+                                    chunkDocument.Save(chunkPhysicalPath);
+                                    chunkSaved = true;
+                                }
+                            }
+                            catch (InvalidCastException)
+                            {
+                                canImportPages = false; // switch remaining chunks to safe fallback
+                                TryDeleteFile(chunkPhysicalPath);
+                            }
+                            catch (PdfSharpCore.Pdf.IO.PdfReaderException)
+                            {
+                                canImportPages = false; // switch remaining chunks to safe fallback
+                                TryDeleteFile(chunkPhysicalPath);
+                            }
+                        }
+
+                        if (!chunkSaved)
+                        {
+                            // Fallback: store source PDF bytes so storage segment is still present & non-empty
+                            File.Copy(tempPdfPath, chunkPhysicalPath, overwrite: true);
+                        }
 
                         chunkList.Add(new InterleavedSegmentChunkInfo
                         {
                             ChunkId = currentChunkId,
                             ParentChunkId = previousChunkId,
-                            StorageRelativePath = fullPathInDrive,
+                            StorageRelativePath = chunkPhysicalPath,
                             TableTarget = turn == 0 ? "Alpha" : (turn == 1 ? "Beta" : "Gamma"),
                             PageIndices = string.Join(",", currentChunkPages)
                         });
@@ -173,8 +238,27 @@ namespace Infrastructure.Storage
                     }
                 }
             }
+            finally
+            {
+                TryDeleteFile(tempPdfPath);
+            }
 
             return chunkList;
+        }
+
+        private static void TryDeleteFile(string path)
+        {
+            if (!File.Exists(path))
+                return;
+
+            try
+            {
+                File.Delete(path);
+            }
+            catch
+            {
+                // ignore cleanup error
+            }
         }
         public sealed class BookRemedyIndexBuilder
         {

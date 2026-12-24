@@ -116,10 +116,11 @@ namespace Web.Areas.Author.Controllers
                 };
 
                 _dbContext.Books.Add(book);
+                List<InterleavedSegmentChunkInfo>? chunkInfos = null;
 
                 if (dto.MainPdf != null && dto.MainPdf.Length > 0)
                 {
-                    var chunkInfos = _storageService.ProcessAndSplitPdfInterleaved(dto.MainPdf, dto.ItemNo, 4);
+                    chunkInfos = _storageService.ProcessAndSplitPdfInterleaved(dto.MainPdf, dto.ItemNo, 4);
 
                     foreach (var info in chunkInfos)
                     {
@@ -160,10 +161,24 @@ namespace Web.Areas.Author.Controllers
                 }
 
                 await _dbContext.SaveChangesAsync();
-                await SyncBookContentItemsAsync(book, dto.MainPdf);
+
+                bool extractionWarning = false;
+                try
+                {
+                    await SyncBookContentItemsAsync(book, dto.MainPdf);
+                }
+                catch (Exception ex)
+                {
+                    extractionWarning = true;
+                    // TODO: log ex via ILogger instead of swallowing silently in production
+                }
+
+                await SeedInitialRemedyIndexAsync(book, chunkInfos);
 
                 return Ok(new
                 {
+                    success = true,
+                    warning = extractionWarning ? "Book uploaded, but automatic PDF content indexing was skipped due to PDF structure." : null,
                     message = (dto.MainPdf != null && dto.MainPdf.Length > 0)
                         ? $"Book '{book.ItemName}' split and saved directly to Desktop Storage successfully!"
                         : $"Book '{book.ItemName}' saved to Items list successfully (without PDF)!",
@@ -172,8 +187,13 @@ namespace Web.Areas.Author.Controllers
             }
             catch (Exception ex)
             {
-                var msg = ex.InnerException != null ? ex.InnerException.Message : ex.Message;
-                return StatusCode(500, new { message = $"Server Error: {msg}" });
+                var inner = ex.InnerException ?? ex;
+                return StatusCode(500, new
+                {
+                    message = $"Server Error: {inner.Message}",
+                    source = ex.Source,
+                    stackTop = ex.ToString().Split('\n').Take(6)
+                });
             }
         }
 
@@ -329,7 +349,7 @@ namespace Web.Areas.Author.Controllers
                 var categoriesMap = await _dbContext.Categories
                     .ToDictionaryAsync(c => c.CategoryCode.Trim().ToLower(), c => c.CategoryName);
 
-                
+
                 var royaltyBookIds = await _dbContext.VendorRoyaltyRules
                     .Where(r => r.IsRoyaltyApplicable && r.LiveStatus == "Live")
                     .Select(r => r.BookId)
@@ -425,7 +445,7 @@ namespace Web.Areas.Author.Controllers
             }
         }
 
-        
+
         [HttpPut("update-book/{id}")]
         [HttpPost("update-book/{id}")]
         public async Task<IActionResult> UpdateBook(string id, [FromForm] BookUpdateDto dto)
@@ -450,7 +470,7 @@ namespace Web.Areas.Author.Controllers
                 if (book == null)
                     return NotFound(new { success = false, message = $"Book '{id}' Not in Database." });
 
-                
+
                 if (!string.IsNullOrWhiteSpace(dto.ItemName)) book.ItemName = dto.ItemName.Trim();
                 if (dto.Price >= 0) book.Price = dto.Price;
                 if (dto.NoOfPages > 0) book.NoOfPages = dto.NoOfPages;
@@ -463,14 +483,14 @@ namespace Web.Areas.Author.Controllers
                     book.AuthorMasterId = updatedAuthGuid;
                 }
 
-               
+
                 if (dto.CoverImage != null && dto.CoverImage.Length > 0)
                 {
                     string coverPath = await _storageService.SaveCoverImageAsync(dto.CoverImage, book.ItemNo);
                     book.CoverImagePath = coverPath;
                 }
 
-                
+
                 if (dto.MainPdf != null && dto.MainPdf.Length > 0)
                 {
                     var oldAlpha = _dbContext.BookSegmentsAlpha.Where(s => s.BookId == book.Id);
@@ -631,7 +651,7 @@ namespace Web.Areas.Author.Controllers
                     }
                 }
 
-                
+
                 _dbContext.Books.Remove(book);
                 await _dbContext.SaveChangesAsync();
 
@@ -973,91 +993,140 @@ namespace Web.Areas.Author.Controllers
         private async Task EnsureRemedyIndexTableAsync()
         {
             const string sql = @"
-        IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'BookRemedyIndexes')
-        BEGIN
-            CREATE TABLE BookRemedyIndexes (
-                Id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
-                BookId UNIQUEIDENTIFIER NOT NULL,
-                ItemNo NVARCHAR(100) NOT NULL,
-                Title NVARCHAR(300) NOT NULL,
-                ShortCode NVARCHAR(60) NULL,
-                ItemType NVARCHAR(40) NOT NULL DEFAULT 'Remedy',
-                PageNumber INT NOT NULL,
-                EndPage INT NOT NULL,
-                ChunkTable NVARCHAR(20) NULL,
-                ChunkId UNIQUEIDENTIFIER NULL,
-                StoragePath NVARCHAR(600) NULL,
-                SearchText NVARCHAR(MAX) NULL,
-                CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE()
-            );
-            CREATE INDEX IX_BookRemedyIndexes_BookId_Page ON BookRemedyIndexes(BookId, PageNumber);
-            CREATE INDEX IX_BookRemedyIndexes_ItemNo ON BookRemedyIndexes(ItemNo);
-        END";
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'BookRemedyIndexes' AND schema_id = SCHEMA_ID('dbo'))
+BEGIN
+    CREATE TABLE [dbo].[BookRemedyIndexes] (
+        [Id] UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
+        [BookId] UNIQUEIDENTIFIER NOT NULL,
+        [ItemNo] NVARCHAR(100) NOT NULL,
+        [Title] NVARCHAR(300) NOT NULL,
+        [ShortCode] NVARCHAR(60) NULL,
+        [ItemType] NVARCHAR(40) NOT NULL DEFAULT 'Remedy',
+        [PageNumber] INT NOT NULL,
+        [EndPage] INT NOT NULL,
+        [ChunkTable] NVARCHAR(20) NULL,
+        [ChunkId] UNIQUEIDENTIFIER NULL,
+        [StoragePath] NVARCHAR(600) NULL,
+        [SearchText] NVARCHAR(MAX) NULL,
+        [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+    );
+    CREATE INDEX [IX_BookRemedyIndexes_BookId_Page] ON [dbo].[BookRemedyIndexes]([BookId], [PageNumber]);
+    CREATE INDEX [IX_BookRemedyIndexes_ItemNo] ON [dbo].[BookRemedyIndexes]([ItemNo]);
+END";
             await _dbContext.Database.ExecuteSqlRawAsync(sql);
         }
 
         [HttpPost("sync-remedy-index/{identifier}")]
         public async Task<IActionResult> SyncRemedyIndex(string identifier, [FromBody] List<BookRemedyEntryDto> entries)
         {
+            try
+            {
+                await EnsureRemedyIndexTableAsync();
+                string cleanId = Uri.UnescapeDataString(identifier).Trim();
+
+                Book? book = Guid.TryParse(cleanId, out Guid g)
+                    ? await _dbContext.Books.FirstOrDefaultAsync(b => b.Id == g)
+                    : await _dbContext.Books.FirstOrDefaultAsync(b => b.ItemNo.ToLower() == cleanId.ToLower());
+
+                if (book == null) return NotFound(new { message = "Book not found." });
+
+                var existing = await _dbContext.BookRemedyIndexes.Where(x => x.BookId == book.Id).ToListAsync();
+                if (existing.Any()) _dbContext.BookRemedyIndexes.RemoveRange(existing);
+
+                var alpha = await _dbContext.BookSegmentsAlpha.Where(s => s.BookId == book.Id).ToListAsync();
+                var beta = await _dbContext.BookSegmentsBeta.Where(s => s.BookId == book.Id).ToListAsync();
+                var gamma = await _dbContext.BookSegmentsGamma.Where(s => s.BookId == book.Id).ToListAsync();
+
+                var alphaFirst = alpha.FirstOrDefault();
+                var betaFirst = beta.FirstOrDefault();
+                var gammaFirst = gamma.FirstOrDefault();
+
+                var rows = (entries ?? new List<BookRemedyEntryDto>())
+    .Where(e => !string.IsNullOrWhiteSpace(e.Title) && e.PageNumber > 0)
+    .Select(e =>
+    {
+        int turn = ((e.PageNumber - 1) / 4) % 3;
+        string chunkTable = !string.IsNullOrWhiteSpace(e.ChunkTable)
+            ? e.ChunkTable!
+            : (turn == 0 ? "Alpha" : turn == 1 ? "Beta" : "Gamma");
+
+        Guid? chunkId = chunkTable switch
+        {
+            "Alpha" => alphaFirst?.Id,
+            "Beta" => betaFirst?.Id,
+            _ => gammaFirst?.Id
+        };
+
+        string? storagePath = chunkTable switch
+        {
+            "Alpha" => alphaFirst?.StorageRelativePath,
+            "Beta" => betaFirst?.StorageRelativePath,
+            _ => gammaFirst?.StorageRelativePath
+        };
+
+        string title = e.Title.Trim();
+        string? shortCode = e.ShortCode?.Trim();
+
+        return new BookRemedyIndex
+        {
+            Id = Guid.NewGuid(),
+            BookId = book.Id,
+            ItemNo = book.ItemNo,
+            Title = title,
+            ShortCode = shortCode,
+            ItemType = string.IsNullOrWhiteSpace(e.ItemType) ? "Remedy" : e.ItemType.Trim(),
+            PageNumber = e.PageNumber,
+            EndPage = e.EndPage > 0 ? e.EndPage : e.PageNumber,
+            ChunkTable = chunkTable,
+            ChunkId = chunkId,
+            StoragePath = storagePath,
+            SearchText = $"{shortCode} {title}".Trim(),
+            CreatedAt = DateTime.UtcNow
+        };
+    })
+    .ToList();
+
+                if (rows.Any()) await _dbContext.BookRemedyIndexes.AddRangeAsync(rows);
+                await _dbContext.SaveChangesAsync();
+
+                return Ok(new { success = true, count = rows.Count });
+            }
+            catch (Exception ex)
+            {
+                var msg = ex.InnerException != null ? ex.InnerException.Message : ex.Message;
+                return StatusCode(500, new { success = false, message = $"Sync error: {msg}" });
+            }
+        }
+
+        private async Task SeedInitialRemedyIndexAsync(Book book, List<InterleavedSegmentChunkInfo>? chunkInfos)
+        {
             await EnsureRemedyIndexTableAsync();
-            string cleanId = Uri.UnescapeDataString(identifier).Trim();
 
-            Book? book = Guid.TryParse(cleanId, out Guid g)
-                ? await _dbContext.Books.FirstOrDefaultAsync(b => b.Id == g)
-                : await _dbContext.Books.FirstOrDefaultAsync(b => b.ItemNo.ToLower() == cleanId.ToLower());
+            bool alreadyExists = await _dbContext.BookRemedyIndexes.AnyAsync(x => x.BookId == book.Id);
+            if (alreadyExists) return;
 
-            if (book == null) return NotFound(new { message = "Book not found." });
+            var chunks = chunkInfos ?? new List<InterleavedSegmentChunkInfo>();
+            var firstChunk = chunks.FirstOrDefault();
 
-            var existing = await _dbContext.BookRemedyIndexes.Where(x => x.BookId == book.Id).ToListAsync();
-            if (existing.Any()) _dbContext.BookRemedyIndexes.RemoveRange(existing);
+            var entry = new BookRemedyIndex
+            {
+                Id = Guid.NewGuid(),
+                BookId = book.Id,
+                ItemNo = book.ItemNo,
+                Title = $"{book.ItemName} (Full Book)",
+                ShortCode = book.ItemNo,
+                ItemType = "Book",
+                PageNumber = 1,
+                EndPage = Math.Max(1, book.NoOfPages),
+                ChunkTable = firstChunk?.TableTarget ?? "Alpha",
+                ChunkId = firstChunk?.ChunkId,
+                StoragePath = firstChunk?.StorageRelativePath,
+                SearchText = $"{book.ItemNo} {book.ItemName} {book.ISBN}".Trim(),
+                CreatedAt = DateTime.UtcNow
+            };
 
-            var alpha = await _dbContext.BookSegmentsAlpha.Where(s => s.BookId == book.Id).ToListAsync();
-            var beta = await _dbContext.BookSegmentsBeta.Where(s => s.BookId == book.Id).ToListAsync();
-            var gamma = await _dbContext.BookSegmentsGamma.Where(s => s.BookId == book.Id).ToListAsync();
-
-            var rows = (entries ?? new List<BookRemedyEntryDto>())
-                .Where(e => !string.IsNullOrWhiteSpace(e.Title) && e.PageNumber > 0)
-                .Select(e =>
-                {
-                    int turn = ((e.PageNumber - 1) / 4) % 3;
-                    string chunkTable = !string.IsNullOrWhiteSpace(e.ChunkTable)
-                        ? e.ChunkTable!
-                        : (turn == 0 ? "Alpha" : turn == 1 ? "Beta" : "Gamma");
-
-                    Guid? chunkId = chunkTable == "Alpha"
-                        ? alpha.FirstOrDefault()?.Id
-                        : chunkTable == "Beta"
-                            ? beta.FirstOrDefault()?.Id
-                            : gamma.FirstOrDefault()?.Id;
-
-                    string? storagePath = chunkTable == "Alpha"
-                        ? alpha.FirstOrDefault()?.StorageRelativePath
-                        : chunkTable == "Beta"
-                            ? beta.FirstOrDefault()?.StorageRelativePath
-                            : gamma.FirstOrDefault()?.StorageRelativePath;
-
-                    return new BookRemedyIndex
-                    {
-                        Id = Guid.NewGuid(),
-                        BookId = book.Id,
-                        ItemNo = book.ItemNo,
-                        Title = e.Title.Trim(),
-                        ShortCode = e.ShortCode?.Trim(),
-                        ItemType = string.IsNullOrWhiteSpace(e.ItemType) ? "Remedy" : e.ItemType.Trim(),
-                        PageNumber = e.PageNumber,
-                        EndPage = e.EndPage > 0 ? e.EndPage : e.PageNumber,
-                        ChunkTable = chunkTable,
-                        ChunkId = chunkId,
-                        StoragePath = storagePath,
-                        CreatedAt = DateTime.UtcNow
-                    };
-                })
-                .ToList();
-
-            if (rows.Any()) await _dbContext.BookRemedyIndexes.AddRangeAsync(rows);
+            await _dbContext.BookRemedyIndexes.AddAsync(entry);
             await _dbContext.SaveChangesAsync();
-
-            return Ok(new { success = true, count = rows.Count });
         }
 
 

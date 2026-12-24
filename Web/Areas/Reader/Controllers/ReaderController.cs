@@ -31,6 +31,8 @@ namespace Web.Areas.Reader.Controllers
         private readonly SignInManager<ApplicationUser> _signInManager;
         private readonly IWebHostEnvironment _environment;
         private readonly IBookContentService _bookContentService;
+        private static volatile bool _remedyTableEnsured = false;
+        private static readonly System.Threading.SemaphoreSlim _remedyTableLock = new System.Threading.SemaphoreSlim(1, 1);
 
         public ReaderController(ApplicationDbContext dbContext, UserManager<ApplicationUser> userManager, SignInManager<ApplicationUser> signInManager, IWebHostEnvironment environment, IBookContentService bookContentService)
         {
@@ -1294,6 +1296,132 @@ namespace Web.Areas.Reader.Controllers
                 }));
             }
             catch { }
+
+            return Ok(new { matches });
+        }
+
+        private async Task EnsureRemedyIndexTableAsync(CancellationToken ct = default)
+        {
+            if (_remedyTableEnsured)
+                return;
+
+            await _remedyTableLock.WaitAsync(ct);
+            try
+            {
+                if (_remedyTableEnsured)
+                    return;
+
+                const string sql = @"
+IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'BookRemedyIndexes')
+BEGIN
+    CREATE TABLE [dbo].[BookRemedyIndexes] (
+        [Id] UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
+        [BookId] UNIQUEIDENTIFIER NOT NULL,
+        [ItemNo] NVARCHAR(100) NOT NULL,
+        [Title] NVARCHAR(300) NOT NULL,
+        [ShortCode] NVARCHAR(60) NULL,
+        [ItemType] NVARCHAR(40) NOT NULL DEFAULT 'Remedy',
+        [PageNumber] INT NOT NULL,
+        [EndPage] INT NOT NULL,
+        [ChunkTable] NVARCHAR(20) NULL,
+        [ChunkId] UNIQUEIDENTIFIER NULL,
+        [StoragePath] NVARCHAR(600) NULL,
+        [SearchText] NVARCHAR(MAX) NULL,
+        [CreatedAt] DATETIME2 NOT NULL DEFAULT GETUTCDATE()
+    );
+    CREATE INDEX [IX_BookRemedyIndexes_BookId_Page] ON [dbo].[BookRemedyIndexes]([BookId], [PageNumber]);
+    CREATE INDEX [IX_BookRemedyIndexes_ItemNo] ON [dbo].[BookRemedyIndexes]([ItemNo]);
+END";
+                await _dbContext.Database.ExecuteSqlRawAsync(sql, ct);
+                _remedyTableEnsured = true;
+            }
+            finally
+            {
+                _remedyTableLock.Release();
+            }
+        }
+
+        [HttpGet("api/book-remedies/{identifier}")]
+        [AllowAnonymous]
+        public async Task<IActionResult> GetBookRemedies(string identifier, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(identifier))
+                return Ok(new BookIndexResponseDto { Remedies = new List<BookRemedyEntryDto>() });
+
+            string cleanId = Uri.UnescapeDataString(identifier).Trim();
+
+            Book? book = Guid.TryParse(cleanId, out Guid g)
+                ? await _dbContext.Books.AsNoTracking().FirstOrDefaultAsync(b => b.Id == g, ct)
+                : await _dbContext.Books.AsNoTracking().FirstOrDefaultAsync(b => b.ItemNo.ToLower() == cleanId.ToLower(), ct);
+
+            if (book == null)
+                return Ok(new BookIndexResponseDto { Remedies = new List<BookRemedyEntryDto>() });
+
+            await EnsureRemedyIndexTableAsync(ct);
+
+            List<BookRemedyEntryDto> remedies = await _dbContext.BookRemedyIndexes
+                .AsNoTracking()
+                .Where(x => x.BookId == book.Id)
+                .OrderBy(x => x.PageNumber)
+                .ThenBy(x => x.Title)
+                .Select(x => new BookRemedyEntryDto
+                {
+                    Id = x.Id,
+                    Title = x.Title,
+                    ShortCode = x.ShortCode,
+                    ItemType = x.ItemType,
+                    PageNumber = x.PageNumber,
+                    EndPage = x.EndPage,
+                    ChunkTable = x.ChunkTable
+                })
+                .ToListAsync(ct);
+
+            return Ok(new BookIndexResponseDto
+            {
+                BookId = book.Id,
+                ItemNo = book.ItemNo,
+                TotalPages = book.NoOfPages,
+                Remedies = remedies
+            });
+        }
+
+        [HttpGet("api/search-book/{identifier}")]
+        [AllowAnonymous]
+        public async Task<IActionResult> SearchBookIndex(string identifier, [FromQuery] string q, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(q) || string.IsNullOrWhiteSpace(identifier))
+                return Ok(new { matches = Array.Empty<BookSearchMatchDto>() });
+
+            string term = q.Trim().ToLowerInvariant();
+            string cleanId = Uri.UnescapeDataString(identifier).Trim();
+
+            Book? book = Guid.TryParse(cleanId, out Guid g)
+                ? await _dbContext.Books.AsNoTracking().FirstOrDefaultAsync(b => b.Id == g, ct)
+                : await _dbContext.Books.AsNoTracking().FirstOrDefaultAsync(b => b.ItemNo.ToLower() == cleanId.ToLower(), ct);
+
+            if (book == null)
+                return Ok(new { matches = Array.Empty<BookSearchMatchDto>() });
+
+            await EnsureRemedyIndexTableAsync(ct);
+
+            var dbMatches = await _dbContext.BookRemedyIndexes
+                .AsNoTracking()
+                .Where(x => x.BookId == book.Id &&
+                            (x.Title.ToLower().Contains(term) ||
+                             (x.ShortCode != null && x.ShortCode.ToLower().Contains(term)) ||
+                             (x.SearchText != null && x.SearchText.ToLower().Contains(term))))
+                .OrderBy(x => x.PageNumber)
+                .Take(200)
+                .ToListAsync(ct);
+
+            var matches = dbMatches.Select(m => new BookSearchMatchDto
+            {
+                PageNumber = m.PageNumber,
+                Title = m.Title,
+                Source = m.ItemType,
+                Snippet = $"{(string.IsNullOrWhiteSpace(m.ShortCode) ? "" : m.ShortCode + " ")}{m.Title} — Page {m.PageNumber}",
+                ChunkTable = m.ChunkTable
+            }).ToList();
 
             return Ok(new { matches });
         }
