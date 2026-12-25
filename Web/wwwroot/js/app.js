@@ -4761,7 +4761,7 @@ function App() {
                                     <span className="text-2xl font-extrabold text-navyDark tracking-tight">B.Jain</span>
                                     <span className="text-2xl font-black text-emeraldPrimary tracking-wide">Rx</span>
                                 </div>
-                                <p className="text-[10px] text-slate-500 font-bold tracking-wider uppercase">Digital Homeopathy Library</p>
+                                    <p className="hidden sm:block text-[10px] text-slate-500 font-bold tracking-wider uppercase">Digital Homeopathy Library</p>
                             </div>
                         </div>
 
@@ -4868,22 +4868,22 @@ function App() {
 
                         {/* Action Items / Auth Buttons */}
                         <div className="flex items-center space-x-2.5 shrink-0">
-                            {!user.isLoggedIn ? (
-                                    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                                {!user.isLoggedIn ? (
+                                    <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
                                         <button
                                             type="button"
                                             onClick={() => openAuthModal('login')}
-                                            className="text-[11px] sm:text-xs font-bold text-navyDark hover:text-emeraldPrimary px-2 sm:px-3.5 py-2 sm:py-2.5 rounded-xl transition cursor-pointer whitespace-nowrap">
+                                            className="text-xs font-bold text-navyDark hover:text-emeraldPrimary px-2.5 sm:px-3.5 py-2 sm:py-2.5 rounded-xl transition cursor-pointer whitespace-nowrap">
                                             Sign In
                                         </button>
                                         <button
                                             type="button"
                                             onClick={() => openAuthModal('register')}
-                                            className="bg-emeraldPrimary hover:bg-emeraldHover text-white text-[11px] sm:text-xs font-bold px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-xl transition shadow-md shadow-emeraldPrimary/20 cursor-pointer whitespace-nowrap">
+                                            className="bg-emeraldPrimary hover:bg-emeraldHover text-white text-xs font-bold px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl transition shadow-md shadow-emeraldPrimary/20 cursor-pointer whitespace-nowrap">
                                             Get Started
                                         </button>
                                     </div>
-                            ) : (
+                                ) : (
                                 <div className="relative flex items-center space-x-2" data-dropdown-container="profile">
                                     {!isAdmin && !isVendor && (
                                         <button
@@ -4961,12 +4961,13 @@ function App() {
                             )}
 
                             {/* Mobile Menu Trigger */}
-                            <button
-                                type="button"
-                                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-                                className="xl:hidden p-2 text-slate-700 hover:text-emeraldPrimary">
-                                <i className="fa-solid fa-bars text-xl"></i>
-                            </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+                                    aria-label="Toggle Menu"
+                                    className="xl:hidden p-2 text-slate-700 hover:text-emeraldPrimary shrink-0 cursor-pointer">
+                                    <i className="fa-solid fa-bars text-xl"></i>
+                                </button>
                         </div>
                     </div>
                 </div>
@@ -4981,18 +4982,106 @@ function App() {
                             placeholder="Search publications..."
                             className="w-full px-3 py-2 border border-slate-200 rounded-xl mb-2"
                         />
-                        <button type="button" onClick={() => { changeNavState({ activeTab: 'store' }); setMobileMenuOpen(false); }} className="block w-full text-left font-bold text-navyDark py-2">Home</button>
-                        <button type="button" onClick={() => { scrollToHomeSection('catalog-section'); setMobileMenuOpen(false); }} className="block w-full text-left font-semibold text-slate-700 py-2">Book Catalog</button>
-                        <button type="button" onClick={() => { scrollToHomeSection('about-us'); setMobileMenuOpen(false); }} className="block w-full text-left font-semibold text-slate-700 py-2">About Us</button>
-                        <button type="button" onClick={() => { scrollToHomeSection('plans'); setMobileMenuOpen(false); }} className="block w-full text-left font-semibold text-slate-700 py-2">Plans & Pricing</button>
-                        <button type="button" onClick={() => { scrollToHomeSection('services'); setMobileMenuOpen(false); }} className="block w-full text-left font-semibold text-slate-700 py-2">Services</button>
-                        <button type="button" onClick={() => { scrollToHomeSection('contact'); setMobileMenuOpen(false); }} className="block w-full text-left font-semibold text-slate-700 py-2">Contact Us</button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setSelectedCategoryFilter('All');
+                                    changeNavState({ activeTab: 'store' });
+                                    setMobileMenuOpen(false);
+                                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                                }}
+                                className={`block w-full text-left py-2 ${activeTab === 'store' ? 'font-bold text-emeraldPrimary' : 'font-bold text-navyDark'}`}>
+                                Home
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    if (typeof changeNavState === 'function') {
+                                        changeNavState({ activeTab: 'about-us' });
+                                    } else if (typeof setActiveTab === 'function') {
+                                        setActiveTab('about-us');
+                                    }
+                                    setMobileMenuOpen(false);
+                                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                                }}
+                                className={`block w-full text-left py-2 ${activeTab === 'about-us' ? 'font-bold text-emeraldPrimary' : 'font-semibold text-slate-700'}`}>
+                                About Us
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setSelectedCategoryFilter('All');
+                                    scrollToHomeSection('catalog-section');
+                                    setMobileMenuOpen(false);
+                                }}
+                                className="block w-full text-left font-semibold text-slate-700 py-2">
+                                Book Categories
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setMobileMenuOpen(false);
+                                    if (!user.isLoggedIn) openAuthModal('login');
+                                    else openSubscriptionPlansFullScreen();
+                                }}
+                                className="block w-full text-left font-semibold text-slate-700 py-2">
+                                Plans &amp; Pricing
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    scrollToHomeSection('contact');
+                                    setMobileMenuOpen(false);
+                                }}
+                                className="block w-full text-left font-semibold text-slate-700 py-2">
+                                Contact Us
+                            </button>
                         {isAdmin && (
                             <button type="button" onClick={() => { changeNavState({ activeTab: 'admin' }); setMobileMenuOpen(false); }} className="block w-full text-left font-bold text-navyDark py-2">Admin CRM Dashboard</button>
                         )}
                     </div>
                 )}
                 </header>
+                {/* Mobile / Tablet Quick Navbar Strip (Same items as desktop nav) */}
+                <div className="xl:hidden border-t border-slate-100 bg-white px-3 sm:px-6 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar text-xs font-semibold text-slate-700">
+                    <button
+                        type="button"
+                        onClick={() => { setSelectedCategoryFilter('All'); changeNavState({ activeTab: 'store' }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                        className={`px-3 py-1.5 rounded-lg shrink-0 cursor-pointer transition ${activeTab === 'store' ? 'bg-emeraldLight text-emeraldPrimary font-bold' : 'bg-slate-100 hover:text-emeraldPrimary'}`}>
+                        Home
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (typeof changeNavState === 'function') changeNavState({ activeTab: 'about-us' });
+                            else if (typeof setActiveTab === 'function') setActiveTab('about-us');
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className={`px-3 py-1.5 rounded-lg shrink-0 cursor-pointer transition ${activeTab === 'about-us' ? 'bg-emeraldLight text-emeraldPrimary font-bold' : 'bg-slate-100 hover:text-emeraldPrimary'}`}>
+                        About Us
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => { setSelectedCategoryFilter('All'); scrollToHomeSection('catalog-section'); }}
+                        className="px-3 py-1.5 rounded-lg shrink-0 bg-slate-100 hover:text-emeraldPrimary cursor-pointer transition">
+                        Book Categories
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (!user.isLoggedIn) openAuthModal('login');
+                            else openSubscriptionPlansFullScreen();
+                        }}
+                        className="px-3 py-1.5 rounded-lg shrink-0 bg-slate-100 hover:text-emeraldPrimary cursor-pointer transition">
+                        Plans &amp; Pricing
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => scrollToHomeSection('contact')}
+                        className="px-3 py-1.5 rounded-lg shrink-0 bg-slate-100 hover:text-emeraldPrimary cursor-pointer transition">
+                        Contact Us
+                    </button>
+                </div>
             </div>
 
             <div className={activeTab === 'store' ? 'w-full flex-1' : 'w-full px-3 sm:px-6 lg:px-10 py-6 flex-1 space-y-6'}>

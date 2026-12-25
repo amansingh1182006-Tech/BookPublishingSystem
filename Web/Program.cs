@@ -41,6 +41,7 @@ builder.Services.AddScoped<IBookContentService, BookContentService>();
 builder.Services.AddScoped<BookContentExtractionService>();
 builder.Services.AddHttpClient();
 builder.Services.AddScoped<ISubscriptionCheckoutService, SubscriptionCheckoutService>();
+builder.Services.AddScoped<IBookService, BookService>();
 
 
 builder.Services.AddAuthorizationBuilder()
