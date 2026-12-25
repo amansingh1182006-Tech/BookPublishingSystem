@@ -449,6 +449,7 @@ function InternalEditAuthorForm({ editingAuthor, onSuccess, onCancel }) {
 
 
 
+
 const DRM_BUFFER_CACHE = new Map();
 
 async function fetchCompletePdfBytes(realId, book) {
@@ -564,13 +565,12 @@ function isLikelyRemedyTitle(rawTitle) {
     const firstWord = words[0].toLowerCase().replace(/[^a-z]/g, '');
     if (KNOWN_REMEDY_HINTS.has(firstWord)) return true;
 
-    // Latin/homeopathic remedy patterns (e.g., "-um", "-a", "-is", "-us", "-inum", "-ica")
     const isLatinEnding = /(um|a|is|us|inum|ica|ia|ium|ena|ora)$/.test(firstWord);
     const allWordsAlpha = words.every(w => /^[A-Za-z\-\.']+$/.test(w));
     return allWordsAlpha && isLatinEnding && words.length <= 3;
 }
 
-function SecurePdfViewerModal({ book, onClose }) {
+ function SecurePdfViewerModal({ book, onClose }) {
     const containerRef = useRef(null);
     const cardRefs = useRef({});
     const canvasRefs = useRef({});
@@ -605,12 +605,12 @@ function SecurePdfViewerModal({ book, onClose }) {
     const [containerWidth, setContainerWidth] = useState(920);
     const [readyPages, setReadyPages] = useState({});
 
-    // Sidebar State: ONLY Remedies + Page Numbers
+    // Sidebar State: Remedies + Bookmarks
     const [remedies, setRemedies] = useState([]);
-    const [tocSource, setTocSource] = useState('none'); // 'outline' | 'contents' | 'remedies-scan' | 'none'
+    const [tocSource, setTocSource] = useState('none');
     const [pageOffset, setPageOffset] = useState(0);
     const [selectedLetter, setSelectedLetter] = useState('ALL');
-    const [sidebarTab, setSidebarTab] = useState('remedies');
+    const [sidebarTab, setSidebarTab] = useState('remedies'); // 'remedies' | 'bookmarks'
     const [mappingProgress, setMappingProgress] = useState(0);
     const [scannedPagesCount, setScannedPagesCount] = useState(0);
 
@@ -623,14 +623,15 @@ function SecurePdfViewerModal({ book, onClose }) {
     const [showSearchDropdown, setShowSearchDropdown] = useState(false);
     const [searchStatus, setSearchStatus] = useState('');
 
-    // Zoom State (Expanded up to 250% with non-clipping scroll)
+    // Zoom State (200px zoom-in preset + 250% max)
     const MIN_ZOOM = 0.5;
     const MAX_ZOOM = 2.5;
     const ZOOM_STEP = 0.15;
+    const ZOOM_IN_200PX_STEP = 200;
     const [zoomLevel, setZoomLevel] = useState(1.0);
     const [committedZoom, setCommittedZoom] = useState(1.0);
 
-    // Reading Mode & Panels ('normal' = White, 'dark' = Dark, 'brown' = Sepia)
+    // 3 Reading Modes & Colours ('normal' = White, 'dark' = Dark, 'brown' = Sepia)
     const [readingMode, setReadingMode] = useState('normal');
     const [showCoverBar, setShowCoverBar] = useState(() =>
         typeof window !== 'undefined' ? window.innerWidth >= 768 : true
@@ -640,6 +641,37 @@ function SecurePdfViewerModal({ book, onClose }) {
     const realId = typeof book === 'object' && book !== null
         ? (book.id || book.Id || book.itemNo || book.ItemNo || book.bookId || book.streamUrl || book.title)
         : book;
+
+    const bookmarkStorageKey = useMemo(
+        () => `drm_pdf_bookmarks_${String(realId || 'default')}`,
+        [realId]
+    );
+
+    const [bookmarks, setBookmarks] = useState(() => {
+        try {
+            const raw = localStorage.getItem(bookmarkStorageKey);
+            const parsed = raw ? JSON.parse(raw) : [];
+            return Array.isArray(parsed) ? parsed : [];
+        } catch (_) {
+            return [];
+        }
+    });
+
+    useEffect(() => {
+        try {
+            const raw = localStorage.getItem(bookmarkStorageKey);
+            const parsed = raw ? JSON.parse(raw) : [];
+            setBookmarks(Array.isArray(parsed) ? parsed : []);
+        } catch (_) {
+            setBookmarks([]);
+        }
+    }, [bookmarkStorageKey]);
+
+    useEffect(() => {
+        try {
+            localStorage.setItem(bookmarkStorageKey, JSON.stringify(bookmarks));
+        } catch (_) { }
+    }, [bookmarkStorageKey, bookmarks]);
 
     const bookTitle = book?.itemName || book?.ItemName || book?.title || 'Book View';
     const bookAuthor = book?.authorName || book?.AuthorName || book?.author || 'Publisher';
@@ -685,33 +717,39 @@ function SecurePdfViewerModal({ book, onClose }) {
         };
     }, []);
 
-    const modeStyles = useMemo(() => {
-        if (readingMode === 'dark') {
-            return {
-                stageBg: 'bg-[#0f0b0d] text-slate-100',
-                sheetBg: 'bg-[#191216] border-rose-950 text-slate-100',
-                barBg: 'bg-[#150e12] border-rose-950 text-slate-100',
-                chipBg: 'bg-slate-800 text-slate-100 hover:bg-slate-700',
-                canvasFilter: 'invert(0.92) hue-rotate(180deg) contrast(0.98)'
-            };
-        }
-        if (readingMode === 'brown') {
-            return {
-                stageBg: 'bg-[#2c1d14] text-[#f5eadc]',
-                sheetBg: 'bg-[#3b271b] border-[#5a3d2b] text-[#f5eadc]',
-                barBg: 'bg-[#241710] border-[#4b3324] text-[#f5eadc]',
-                chipBg: 'bg-[#4b3324] text-[#f5eadc] hover:bg-[#5d402e]',
-                canvasFilter: 'invert(0.86) sepia(0.45) hue-rotate(-12deg) contrast(0.95)'
-            };
-        }
-        return {
-            stageBg: 'bg-slate-100 text-slate-900',
-            sheetBg: 'bg-white border-slate-200 text-slate-900',
-            barBg: 'bg-white border-slate-200 text-slate-900',
-            chipBg: 'bg-slate-200 text-slate-800 hover:bg-blue-100',
-            canvasFilter: 'none'
-        };
-    }, [readingMode]);
+     const modeStyles = useMemo(() => {
+         if (readingMode === 'dark') {
+             return {
+                 stageBg: 'bg-[#141c24] text-[#e6edf3]',
+                 sheetBg: 'bg-[#141c24] border-[#263445] text-[#e6edf3]',
+                 barBg: 'bg-[#0d1e33] border-[#1b3352] text-white',
+                 sidebarBg: 'bg-[#111821] border-[#223040] text-[#cbd5e1]',
+                 activeItemBg: 'bg-[#193c69] text-white',
+                 chipBg: 'bg-[#1c2a3a] text-[#e6edf3] hover:bg-[#273a4f]',
+                 canvasFilter: 'invert(0.91) hue-rotate(185deg) saturate(0.75) contrast(0.96)'
+             };
+         }
+         if (readingMode === 'brown') {
+             return {
+                 stageBg: 'bg-[#f6f2e6] text-[#1f1e1b]',
+                 sheetBg: 'bg-[#f6f2e6] border-[#e5decb] text-[#1f1e1b]',
+                 barBg: 'bg-[#0f2d52] border-[#0b223e] text-white',
+                 sidebarBg: 'bg-[#f3eee3] border-[#e3dccb] text-[#3a352c]',
+                 activeItemBg: 'bg-[#0f2d52] text-white',
+                 chipBg: 'bg-[#e8e1cf] text-[#1f1e1b] hover:bg-[#ddd4be]',
+                 canvasFilter: 'sepia(0.28) brightness(0.97) contrast(0.98)'
+             };
+         }
+         return {
+             stageBg: 'bg-white text-slate-900',
+             sheetBg: 'bg-white border-slate-200 text-slate-900',
+             barBg: 'bg-[#0f2d52] border-[#0b223e] text-white',
+             sidebarBg: 'bg-white border-slate-200 text-slate-700',
+             activeItemBg: 'bg-[#0f2d52] text-white',
+             chipBg: 'bg-slate-100 text-slate-800 hover:bg-slate-200',
+             canvasFilter: 'none'
+         };
+     }, [readingMode]);
 
     const applyZoom = useCallback((nextZoom) => {
         const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(Number(nextZoom).toFixed(2))));
@@ -724,6 +762,46 @@ function SecurePdfViewerModal({ book, onClose }) {
         zoomCommitTimerRef.current = setTimeout(() => {
             setCommittedZoom(clamped);
         }, 180);
+    }, []);
+
+    // Zoom In by +200px relative to current base card width
+    const handleZoomIn200px = useCallback(() => {
+        const baseW = Math.max(260, containerWidthRef.current - 16);
+        const currentPx = baseW * zoomRef.current;
+        const nextZoom = (currentPx + ZOOM_IN_200PX_STEP) / baseW;
+        applyZoom(nextZoom);
+    }, [applyZoom]);
+
+    const isCurrentPageBookmarked = useMemo(
+        () => bookmarks.some(b => Number(b.page) === Number(pageNumber)),
+        [bookmarks, pageNumber]
+    );
+
+    const toggleBookmark = useCallback(() => {
+        if (!numPages) return;
+        const pg = Number(pageNumber) || 1;
+        setBookmarks(prev => {
+            const exists = prev.some(b => Number(b.page) === pg);
+            if (exists) {
+                return prev.filter(b => Number(b.page) !== pg);
+            }
+            const activeRemedy = [...remedies]
+                .filter(r => Number(r.systemPage) <= pg)
+                .sort((a, b) => Number(b.systemPage) - Number(a.systemPage))[0];
+
+            const entry = {
+                id: `${pg}_${Date.now()}`,
+                page: pg,
+                printedPage: Math.max(1, pg - pageOffset),
+                label: activeRemedy ? `${activeRemedy.title} (p. ${pg})` : `Page ${pg}`,
+                createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            };
+            return [entry, ...prev].sort((a, b) => Number(a.page) - Number(b.page));
+        });
+    }, [numPages, pageNumber, pageOffset, remedies]);
+
+    const removeBookmark = useCallback((pg) => {
+        setBookmarks(prev => prev.filter(b => Number(b.page) !== Number(pg)));
     }, []);
 
     const getPageNormalizedText = useCallback(async (pg) => {
@@ -743,7 +821,6 @@ function SecurePdfViewerModal({ book, onClose }) {
         }
     }, []);
 
-    // 1) Outline extraction filtered strictly to remedy names
     const extractOutlineRemedies = useCallback(async (pdf) => {
         try {
             const outline = await pdf.getOutline();
@@ -797,7 +874,6 @@ function SecurePdfViewerModal({ book, onClose }) {
         }
     }, []);
 
-    // 2) Contents / Index parser filtered to remedies
     const parseRemediesFromItems = useCallback((pagesItems) => {
         const list = [];
         const seen = new Set();
@@ -857,7 +933,6 @@ function SecurePdfViewerModal({ book, onClose }) {
         return list;
     }, []);
 
-    // 3) Offset verification for Contents-derived remedies
     const mapRemediesWithVerification = useCallback(async (pdf, rawList, scanStartPage, isCancelled) => {
         if (!pdf || !rawList.length) return { mapped: [], offset: 0 };
         const total = pdf.numPages;
@@ -910,7 +985,6 @@ function SecurePdfViewerModal({ book, onClose }) {
         return { mapped, offset: bestOffset };
     }, [getPageNormalizedText]);
 
-    // 4) Full-book remedy scan (supports up to 3000+ pages in batches, streaming updates)
     const scanAllRemediesFullBook = useCallback(async (pdf, seedRemedies, token, onBatchUpdate) => {
         const total = pdf.numPages;
         const merged = [];
@@ -937,7 +1011,6 @@ function SecurePdfViewerModal({ book, onClose }) {
                     const tc = await page.getTextContent();
                     const items = tc.items || [];
 
-                    // Group text items into lines by Y coordinate
                     const rows = [];
                     for (const it of items) {
                         const str = (it.str || '').trim();
@@ -980,7 +1053,6 @@ function SecurePdfViewerModal({ book, onClose }) {
                         }
                     }
                 } catch (_) {
-                    // Skip unreadable page
                 } finally {
                     try { page?.cleanup?.(); } catch (_) { }
                 }
@@ -1051,7 +1123,6 @@ function SecurePdfViewerModal({ book, onClose }) {
                     return;
                 }
 
-                // Step A: Outline
                 const outlineList = await extractOutlineRemedies(pdf);
                 if (!active || scanToken.cancelled) return;
 
@@ -1059,7 +1130,6 @@ function SecurePdfViewerModal({ book, onClose }) {
                 let source = outlineList.length >= 5 ? 'outline' : 'remedies-scan';
                 let offset = 0;
 
-                // Step B: Contents / Index if outline missing
                 if (outlineList.length < 5) {
                     const contentsPagesItems = [];
                     const scanLimit = Math.min(pdf.numPages, 50);
@@ -1103,7 +1173,6 @@ function SecurePdfViewerModal({ book, onClose }) {
                 setPageOffset(offset);
                 setRemedies(seedRemedies);
 
-                // Step C: Full-book remedies scan (all pages up to 3000+)
                 const fullRemedies = await scanAllRemediesFullBook(
                     pdf,
                     seedRemedies,
@@ -1510,10 +1579,50 @@ function SecurePdfViewerModal({ book, onClose }) {
                     </div>
 
                     <div className="hidden lg:flex items-center gap-1.5 text-xs shrink-0">
+                        {/* 3 Reading Modes & Colours */}
+                        <div className="flex items-center gap-1 bg-black/25 px-1.5 py-0.5 rounded mr-1">
+                            <button
+                                type="button"
+                                onClick={() => setReadingMode('normal')}
+                                className={`px-2 py-0.5 rounded font-bold cursor-pointer ${readingMode === 'normal' ? 'bg-white text-slate-900' : 'text-white/80 hover:bg-white/15'}`}
+                                title="White / Normal Mode"
+                            >
+                                White
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setReadingMode('brown')}
+                                className={`px-2 py-0.5 rounded font-bold cursor-pointer ${readingMode === 'brown' ? 'bg-[#e6ccb2] text-[#2c1d14]' : 'text-white/80 hover:bg-white/15'}`}
+                                title="Sepia / Brown Mode"
+                            >
+                                Sepia
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setReadingMode('dark')}
+                                className={`px-2 py-0.5 rounded font-bold cursor-pointer ${readingMode === 'dark' ? 'bg-slate-900 text-white border border-white/30' : 'text-white/80 hover:bg-white/15'}`}
+                                title="Dark Mode"
+                            >
+                                Dark
+                            </button>
+                        </div>
+
+                        {/* Zoom Controls (+200px Zoom In) */}
                         <button type="button" disabled={zoomLevel <= MIN_ZOOM} onClick={() => applyZoom(zoomLevel - ZOOM_STEP)} className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-bold disabled:opacity-40 cursor-pointer" title="Zoom Out">-</button>
                         <span className="px-1.5 font-bold min-w-[52px] text-center">{Math.round(zoomLevel * 100)}%</span>
                         <button type="button" disabled={zoomLevel >= MAX_ZOOM} onClick={() => applyZoom(zoomLevel + ZOOM_STEP)} className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-bold disabled:opacity-40 cursor-pointer" title="Zoom In">+</button>
+                        <button type="button" disabled={zoomLevel >= MAX_ZOOM} onClick={handleZoomIn200px} className="px-2 py-1 rounded bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold disabled:opacity-40 cursor-pointer" title="Zoom In +200px">+200px</button>
                         <button type="button" onClick={() => applyZoom(1.0)} className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-bold cursor-pointer" title="Fit Width (100%)">Fit</button>
+
+                        {/* Bookmark Toggle */}
+                        <button
+                            type="button"
+                            onClick={toggleBookmark}
+                            className={`px-2.5 py-1 rounded font-bold cursor-pointer ${isCurrentPageBookmarked ? 'bg-amber-400 text-slate-950' : 'bg-white/15 hover:bg-white/25 text-white'}`}
+                            title="Bookmark Current Page"
+                        >
+                            {isCurrentPageBookmarked ? '★ Saved' : '☆ Bookmark'}
+                        </button>
 
                         <div className="relative flex items-center gap-1 ml-1">
                             <form
@@ -1533,7 +1642,7 @@ function SecurePdfViewerModal({ book, onClose }) {
                                     onFocus={() => { if (searchResults.length > 0 || searchStatus) setShowSearchDropdown(true); }}
                                     onChange={(e) => handleSearchInputChange(e.target.value)}
                                     placeholder="Search remedy / page..."
-                                    className="w-44 px-2 py-1 rounded bg-white text-slate-900 font-medium outline-none"
+                                    className="w-40 px-2 py-1 rounded bg-white text-slate-900 font-medium outline-none"
                                 />
                                 {searchQuery && (
                                     <button type="button" onClick={() => handleSearchInputChange('')} className="px-1.5 py-1 rounded bg-white/20 hover:bg-white/30 text-white font-bold cursor-pointer" title="Clear search">✕</button>
@@ -1590,7 +1699,7 @@ function SecurePdfViewerModal({ book, onClose }) {
                         </form>
 
                         <button type="button" onClick={() => setShowCoverBar(s => !s)} className="px-2.5 py-1 rounded bg-white/15 hover:bg-white/25 font-bold cursor-pointer">
-                            Remedies ({remedies.length})
+                            Remedies ({remedies.length}) • ★ {bookmarks.length}
                         </button>
                     </div>
 
@@ -1602,10 +1711,17 @@ function SecurePdfViewerModal({ book, onClose }) {
 
                 {showMobileControls && (
                     <div className="lg:hidden mt-2 pt-2 border-t border-white/20 flex flex-wrap items-center gap-1.5 text-xs">
+                        <button type="button" onClick={() => setReadingMode('normal')} className={`px-2 py-1 rounded font-bold ${readingMode === 'normal' ? 'bg-white text-slate-900' : 'bg-white/15'}`}>White</button>
+                        <button type="button" onClick={() => setReadingMode('brown')} className={`px-2 py-1 rounded font-bold ${readingMode === 'brown' ? 'bg-[#e6ccb2] text-[#2c1d14]' : 'bg-white/15'}`}>Sepia</button>
+                        <button type="button" onClick={() => setReadingMode('dark')} className={`px-2 py-1 rounded font-bold ${readingMode === 'dark' ? 'bg-slate-900 text-white' : 'bg-white/15'}`}>Dark</button>
                         <button type="button" onClick={() => applyZoom(zoomLevel - ZOOM_STEP)} className="px-2 py-1 rounded bg-white/15 font-bold">Zoom -</button>
                         <span className="font-bold">{Math.round(zoomLevel * 100)}%</span>
                         <button type="button" onClick={() => applyZoom(zoomLevel + ZOOM_STEP)} className="px-2 py-1 rounded bg-white/15 font-bold">Zoom +</button>
+                        <button type="button" onClick={handleZoomIn200px} className="px-2 py-1 rounded bg-amber-500 text-slate-950 font-bold">+200px</button>
                         <button type="button" onClick={() => applyZoom(1.0)} className="px-2 py-1 rounded bg-white/15 font-bold">Fit</button>
+                        <button type="button" onClick={toggleBookmark} className={`px-2 py-1 rounded font-bold ${isCurrentPageBookmarked ? 'bg-amber-400 text-slate-950' : 'bg-white/15'}`}>
+                            {isCurrentPageBookmarked ? '★ Saved' : '☆ Bookmark'}
+                        </button>
                         <input
                             type="text"
                             value={searchQuery}
@@ -1614,211 +1730,179 @@ function SecurePdfViewerModal({ book, onClose }) {
                             className="flex-1 min-w-[130px] px-2 py-1 rounded bg-white text-slate-900 outline-none"
                         />
                         <button type="button" onClick={() => runHeadingSearch(searchQuery, true)} className="px-2.5 py-1 rounded bg-blue-600 text-white font-bold">Find</button>
-                        <button type="button" onClick={() => setShowCoverBar(s => !s)} className="px-2 py-1 rounded bg-white/15 font-bold">Remedies ({remedies.length})</button>
+                        <button type="button" onClick={() => setShowCoverBar(s => !s)} className="px-2 py-1 rounded bg-white/15 font-bold">
+                            Remedies ({remedies.length})
+                        </button>
                     </div>
                 )}
             </header>
 
-            <div className="flex-1 flex overflow-hidden relative">
+            <div className="flex-1 min-h-0 flex overflow-hidden">
                 {showCoverBar && (
-                    <aside className={`w-64 sm:w-72 border-r flex flex-col shrink-0 z-20 ${modeStyles.barBg}`}>
-                        <div className="grid grid-cols-2 border-b border-current/15 text-xs font-bold">
+                    <aside className={`w-64 sm:w-72 shrink-0 border-r flex flex-col ${modeStyles.barBg}`}>
+                        <div className="flex border-b border-current/15 text-xs font-bold">
                             <button
                                 type="button"
                                 onClick={() => setSidebarTab('remedies')}
-                                className={`py-2 cursor-pointer ${sidebarTab === 'remedies' ? 'bg-blue-600 text-white' : 'opacity-75'}`}
+                                className={`flex-1 py-2 cursor-pointer ${sidebarTab === 'remedies' ? 'bg-[#7a1c3b] text-white' : 'opacity-75 hover:opacity-100'}`}
                             >
-                                Remedies ({filteredRemedies.length})
+                                Remedies ({remedies.length})
                             </button>
                             <button
                                 type="button"
-                                onClick={() => setSidebarTab('cover')}
-                                className={`py-2 cursor-pointer ${sidebarTab === 'cover' ? 'bg-blue-600 text-white' : 'opacity-75'}`}
+                                onClick={() => setSidebarTab('bookmarks')}
+                                className={`flex-1 py-2 cursor-pointer ${sidebarTab === 'bookmarks' ? 'bg-[#7a1c3b] text-white' : 'opacity-75 hover:opacity-100'}`}
                             >
-                                Cover
+                                Bookmarks ({bookmarks.length})
                             </button>
                         </div>
 
                         {sidebarTab === 'remedies' ? (
-                            <div className="flex-1 flex flex-col overflow-hidden">
+                            <>
                                 <div className="p-2 border-b border-current/15 space-y-1.5">
-                                    <div className="flex items-center justify-between text-[10px] opacity-75">
-                                        <span>Source: {tocSource.toUpperCase()}</span>
-                                        <span>Scanned: {scannedPagesCount}/{numPages || '—'}</span>
+                                    <div className="flex items-center justify-between text-[11px] opacity-80">
+                                        <span>Source: {tocSource}</span>
+                                        <span>{mappingProgress}% ({scannedPagesCount}/{numPages || '—'})</span>
                                     </div>
                                     <div className="flex flex-wrap gap-1">
                                         <button
                                             type="button"
                                             onClick={() => setSelectedLetter('ALL')}
-                                            className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${selectedLetter === 'ALL' ? 'bg-blue-600 text-white' : modeStyles.chipBg}`}
+                                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${selectedLetter === 'ALL' ? 'bg-[#7a1c3b] text-white' : modeStyles.chipBg}`}
                                         >
                                             ALL
                                         </button>
-                                        {alphabet.map(letter => {
-                                            const hasItems = availableLetters.has(letter);
-                                            const active = selectedLetter === letter;
+                                        {alphabet.map(ch => {
+                                            const active = selectedLetter === ch;
+                                            const hasItems = availableLetters.has(ch);
                                             return (
                                                 <button
-                                                    key={letter}
+                                                    key={ch}
                                                     type="button"
                                                     disabled={!hasItems}
-                                                    onClick={() => setSelectedLetter(letter)}
-                                                    className={`w-5 h-5 rounded text-[10px] font-bold flex items-center justify-center ${active
-                                                        ? 'bg-blue-600 text-white cursor-pointer'
-                                                        : hasItems
-                                                            ? `${modeStyles.chipBg} cursor-pointer`
-                                                            : 'opacity-30 cursor-not-allowed'}`}
+                                                    onClick={() => setSelectedLetter(ch)}
+                                                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer disabled:opacity-30 ${active ? 'bg-[#7a1c3b] text-white' : modeStyles.chipBg}`}
                                                 >
-                                                    {letter}
+                                                    {ch}
                                                 </button>
                                             );
                                         })}
                                     </div>
-                                    {mappingProgress > 0 && mappingProgress < 100 && (
-                                        <div className="text-[10px] text-blue-500 font-semibold">
-                                            Scanning full book remedies... {mappingProgress}%
-                                        </div>
-                                    )}
                                 </div>
 
                                 <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
                                     {filteredRemedies.length === 0 ? (
-                                        <div className="p-3 text-xs opacity-70 text-center">
-                                            {mappingProgress > 0 && mappingProgress < 100
-                                                ? 'Collecting remedies from book...'
-                                                : `No remedies for "${selectedLetter}".`}
-                                        </div>
+                                        <div className="text-xs opacity-70 p-3 text-center">No remedies found for filter.</div>
                                     ) : (
-                                        filteredRemedies.map((rem, idx) => {
-                                            const isBlueMatch = matchedPageSet.has(Number(rem.systemPage));
-                                            const isActiveSection = activeRemedySystemPage !== null && Number(rem.systemPage) === Number(activeRemedySystemPage);
-
+                                        filteredRemedies.map((r, idx) => {
+                                            const isCurrent = Number(r.systemPage) === Number(activeRemedySystemPage);
                                             return (
-                                                <div
-                                                    key={`${rem.title}_${rem.systemPage}_${idx}`}
-                                                    role="button"
-                                                    tabIndex={0}
-                                                    onClick={() => goToPage(rem.systemPage, true)}
-                                                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goToPage(rem.systemPage, true); } }}
-                                                    className={`w-full px-2.5 py-2 rounded-lg text-xs transition cursor-pointer flex items-center justify-between gap-2 border ${isBlueMatch
-                                                        ? 'bg-blue-600/15 border-blue-500 font-semibold'
-                                                        : isActiveSection
-                                                            ? 'bg-rose-600/15 border-[#7a1c3b] font-semibold'
-                                                            : 'border-transparent hover:bg-current/5'}`}
+                                                <button
+                                                    key={`${r.title}_${r.systemPage}_${idx}`}
+                                                    type="button"
+                                                    onClick={() => goToPage(r.systemPage, true)}
+                                                    className={`w-full text-left px-2.5 py-1.5 rounded text-xs cursor-pointer transition ${isCurrent ? 'bg-[#7a1c3b] text-white font-semibold' : `${modeStyles.chipBg}`}`}
                                                 >
-                                                    <span className="truncate">{rem.title}</span>
-                                                    <span className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-bold ${isBlueMatch ? 'bg-blue-600 text-white' : modeStyles.chipBg}`}>
-                                                        p. {rem.systemPage}
-                                                    </span>
-                                                </div>
+                                                    <div className="truncate">{r.title}</div>
+                                                    <div className="text-[10px] opacity-80">PDF p. {r.systemPage} • Book p. {r.printedPage}</div>
+                                                </button>
                                             );
                                         })
                                     )}
                                 </div>
-                            </div>
+                            </>
                         ) : (
-                            <div className="p-3 flex flex-col items-center text-center">
-                                {coverUrl ? (
-                                    <img src={coverUrl} alt={bookTitle} className="w-36 h-52 object-cover rounded border border-current/20" />
+                            <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
+                                {bookmarks.length === 0 ? (
+                                    <div className="text-xs opacity-75 text-center py-6 px-2">
+                                        No bookmarks yet. Click <strong>☆ Bookmark</strong> in the header to save page {pageNumber}.
+                                    </div>
                                 ) : (
-                                    <div className="w-36 h-52 rounded border border-current/20 flex items-center justify-center text-xs font-bold opacity-60">NO COVER</div>
+                                    bookmarks.map(bm => (
+                                        <div
+                                            key={bm.id || bm.page}
+                                            className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded text-xs ${modeStyles.chipBg}`}
+                                        >
+                                            <button
+                                                type="button"
+                                                onClick={() => goToPage(bm.page, true)}
+                                                className="flex-1 text-left min-w-0 cursor-pointer"
+                                            >
+                                                <div className="font-semibold truncate">{bm.label || `Page ${bm.page}`}</div>
+                                                <div className="text-[10px] opacity-80">
+                                                    PDF p. {bm.page} • Book p. {bm.printedPage || bm.page} • {bm.createdAt || ''}
+                                                </div>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => removeBookmark(bm.page)}
+                                                className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold cursor-pointer"
+                                                title="Remove bookmark"
+                                            >
+                                                ✕
+                                            </button>
+                                        </div>
+                                    ))
                                 )}
-                                <h3 className="text-xs font-bold mt-3">{bookTitle}</h3>
-                                <p className="text-[11px] opacity-75 mt-1">{bookAuthor}</p>
                             </div>
                         )}
                     </aside>
                 )}
 
-                <main ref={containerRef} onScroll={handleScroll} onWheel={handleWheel} className="flex-1 overflow-auto p-2 sm:p-3">
-                    {loading && <div className="h-full flex items-center justify-center text-sm font-semibold">Loading book...</div>}
-                    {errorMsg && <div className="h-full flex items-center justify-center text-sm font-semibold text-red-600 px-4 text-center">{errorMsg}</div>}
-
-                    {!loading && !errorMsg && (
-                        <div className="flex flex-col items-center gap-3 min-w-fit">
-                            {visiblePages.map(pg => {
-                                const isReady = Boolean(readyPages[pg]);
-                                const isBlueMatchPage = matchedPageSet.has(pg);
-                                const cardOuterWidth = Math.max(baseCardWidth, zoomedContentWidth + 32);
-
-                                return (
-                                    <div
-                                        key={`pg-${pg}`}
-                                        ref={el => { cardRefs.current[pg] = el; }}
-                                        style={{ width: `${cardOuterWidth}px` }}
-                                        className={`rounded-lg border-2 shadow-none shrink-0 overflow-hidden ${isBlueMatchPage
-                                            ? 'border-blue-600 ring-2 ring-blue-300/60 ' + modeStyles.sheetBg
-                                            : modeStyles.sheetBg}`}
-                                    >
-                                        <div className="flex items-center justify-between text-[11px] font-semibold opacity-85 px-2.5 py-1.5 border-b border-current/15 gap-2">
-                                            <span className="truncate">{bookTitle}</span>
-                                            <span className={`shrink-0 px-2 py-0.5 rounded ${isBlueMatchPage ? 'bg-blue-600 text-white font-bold' : ''}`}>
-                                                PDF {pg} • Book {Math.max(1, pg - pageOffset)}
-                                            </span>
-                                        </div>
-
-                                        <div className="w-full p-2 flex justify-center">
-                                            <div
-                                                style={{
-                                                    width: `${zoomedContentWidth}px`,
-                                                    position: 'relative'
-                                                }}
-                                                className="shrink-0"
-                                            >
-                                                {!isReady && (
-                                                    <div style={{ height: `${cardHeight}px` }} className="flex items-center justify-center text-xs font-semibold opacity-60">
-                                                        Loading PDF Page {pg}...
-                                                    </div>
-                                                )}
-                                                <canvas
-                                                    ref={el => { canvasRefs.current[pg] = el; }}
-                                                    style={{
-                                                        filter: modeStyles.canvasFilter,
-                                                        width: '100%',
-                                                        height: 'auto'
-                                                    }}
-                                                    className="block bg-white rounded"
-                                                />
-                                            </div>
-                                        </div>
-                                    </div>
-                                );
-                            })}
+                <main
+                    ref={containerRef}
+                    onScroll={handleScroll}
+                    onWheel={handleWheel}
+                    className="flex-1 min-w-0 overflow-auto p-3 space-y-4"
+                >
+                    {loading && (
+                        <div className="h-full flex items-center justify-center text-sm font-semibold">
+                            Loading PDF...
                         </div>
                     )}
+
+                    {!loading && errorMsg && (
+                        <div className="h-full flex items-center justify-center text-sm font-semibold text-red-600">
+                            {errorMsg}
+                        </div>
+                    )}
+
+                    {!loading && !errorMsg && visiblePages.map(pg => {
+                        const isMatched = matchedPageSet.has(pg);
+                        const isBookmarked = bookmarks.some(b => Number(b.page) === pg);
+                        return (
+                            <div
+                                key={pg}
+                                ref={el => { cardRefs.current[pg] = el; }}
+                                className={`mx-auto border rounded-lg shadow-sm overflow-hidden transition ${modeStyles.sheetBg} ${isMatched ? 'ring-2 ring-blue-500' : ''}`}
+                                style={{ width: `${Math.max(baseCardWidth, zoomedContentWidth + 16)}px` }}
+                            >
+                                <div className="px-3 py-1.5 text-[11px] font-semibold flex items-center justify-between border-b border-current/10">
+                                    <span>
+                                        PDF Page {pg} / {numPages} • Book Page {Math.max(1, pg - pageOffset)}
+                                        {pg === pageNumber ? ` • Active (Book p. ${currentBookPage})` : ''}
+                                    </span>
+                                    <div className="flex items-center gap-2">
+                                        {isBookmarked && <span className="text-amber-500 font-bold">★ Bookmarked</span>}
+                                        {!readyPages[pg] && <span className="opacity-70">Rendering...</span>}
+                                    </div>
+                                </div>
+                                <div className="p-2 flex justify-center overflow-x-auto">
+                                    <canvas
+                                        ref={el => { canvasRefs.current[pg] = el; }}
+                                        style={{
+                                            width: `${zoomedContentWidth}px`,
+                                            height: `${cardHeight}px`,
+                                            filter: modeStyles.canvasFilter
+                                        }}
+                                        className="block max-w-none bg-white rounded"
+                                    />
+                                </div>
+                            </div>
+                        );
+                    })}
                 </main>
             </div>
-
-            <footer className={`min-h-11 py-1.5 border-t px-2.5 sm:px-4 flex items-center justify-between gap-2 shrink-0 z-30 ${modeStyles.barBg}`}>
-                <span className="text-[11px] sm:text-xs font-semibold truncate">
-                    PDF {pageNumber}/{numPages || '—'} • Book {currentBookPage} • {Math.round(zoomLevel * 100)}% • {readingMode === 'normal' ? 'WHITE' : readingMode.toUpperCase()}
-                </span>
-                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                    <button
-                        type="button"
-                        onClick={() => setReadingMode('normal')}
-                        className={`px-2 py-1 rounded text-xs font-bold cursor-pointer ${readingMode === 'normal' ? 'bg-blue-600 text-white' : 'bg-current/10'}`}
-                    >
-                        White
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setReadingMode('dark')}
-                        className={`px-2 py-1 rounded text-xs font-bold cursor-pointer ${readingMode === 'dark' ? 'bg-blue-600 text-white' : 'bg-current/10'}`}
-                    >
-                        Dark
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setReadingMode('brown')}
-                        className={`hidden sm:inline-block px-2 py-1 rounded text-xs font-bold cursor-pointer ${readingMode === 'brown' ? 'bg-blue-600 text-white' : 'bg-current/10'}`}
-                    >
-                        Sepia
-                    </button>
-                    <button type="button" disabled={loading || pageNumber <= 1} onClick={() => goToPage(pageNumber - 1, true)} className="px-2.5 sm:px-3 py-1.5 rounded bg-current/10 text-xs font-bold disabled:opacity-40 cursor-pointer">Prev</button>
-                    <button type="button" disabled={loading || pageNumber >= numPages} onClick={() => goToPage(pageNumber + 1, true)} className="px-2.5 sm:px-3 py-1.5 rounded bg-[#7a1c3b] text-white text-xs font-bold disabled:opacity-40 cursor-pointer">Next</button>
-                </div>
-            </footer>
         </div>
     );
 }
@@ -3037,6 +3121,8 @@ function App() {
         validityDays: 365
     });
     const [pendingBookForPlan, setPendingBookForPlan] = useState(null);
+    const [pendingPlanForAuth, setPendingPlanForAuth] = useState(null);
+    const [planBackTarget, setPlanBackTarget] = useState('profile'); // 'none' | 'home' | 'profile'
     const [hasEverPurchasedPlan, setHasEverPurchasedPlan] = useState(false);
 
     const checkUserPlanHistory = async () => {
@@ -3330,7 +3416,8 @@ function App() {
         changeNavState({ activeTab: tabName });
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
-    const openSubscriptionPlansFullScreen = useCallback((bkItem = null) => {
+    const openSubscriptionPlansFullScreen = useCallback((bkItem = null, options = {}) => {
+        const source = options.source || (user?.isLoggedIn ? 'home' : 'guest');
         setIsAuthOpen(false);
         setProfileDropdown(false);
         if (typeof setIsPlanModalOpen === 'function') setIsPlanModalOpen(false);
@@ -3339,24 +3426,35 @@ function App() {
             setPendingBookForPlan(bkItem);
         }
 
-        const targetTab = user?.isLoggedIn ? 'reader-profile' : 'user-plans';
-        setActiveTab(targetTab);
-        setProfileSectionState(null);
-        changeNavState({ activeTab: targetTab, profileSection: 'subscription' });
+        if (!user?.isLoggedIn) {
+            setPlanBackTarget('none');
+            setActiveTab('user-plans');
+            setProfileSectionState('subscription');
+            changeNavState({ activeTab: 'user-plans', profileSection: 'subscription' });
+            window.dispatchEvent(new CustomEvent('bjain:open-subscription-plans', {
+                detail: { section: 'subscription', fullScreen: true, backTarget: 'none', userInitiated: true }
+            }));
+            window.scrollTo({ top: 0, behavior: 'auto' });
+            return;
+        }
+
+        const backTarget = source === 'profile' ? 'profile' : 'home';
+        setPlanBackTarget(backTarget);
+        setActiveTab('reader-profile');
+        setProfileSectionState('subscription');
+        changeNavState({ activeTab: 'reader-profile', profileSection: 'subscription' });
 
         setTimeout(() => {
-            setProfileSectionState('subscription');
-            window.dispatchEvent(
-                new CustomEvent('bjain:open-subscription-plans', {
-                    detail: {
-                        section: 'subscription',
-                        fullScreen: true,
-                        fromLockedBookAction: true,
-                        userInitiated: true,
-                        pendingBook: bkItem || null
-                    }
-                })
-            );
+            window.dispatchEvent(new CustomEvent('bjain:open-subscription-plans', {
+                detail: {
+                    section: 'subscription',
+                    fullScreen: true,
+                    backTarget,
+                    fromLockedBookAction: true,
+                    userInitiated: true,
+                    pendingBook: bkItem || null
+                }
+            }));
             window.scrollTo({ top: 0, behavior: 'auto' });
         }, 0);
     }, [user?.isLoggedIn, changeNavState]);
@@ -4334,15 +4432,60 @@ function App() {
                     };
 
                     setUser(loggedInUser);
-                    if (typeof setCurrentUser === 'function') {
-                        setCurrentUser(loggedInUser);
-                    }
 
                     const targetProfileTab = assignedRole.toLowerCase() === 'vendor'
                         ? 'vendor-profile'
                         : assignedRole.toLowerCase() === 'admin'
                             ? 'admin'
                             : 'reader-profile';
+
+                    const savedPendingPlan =
+                        pendingPlanForAuth ||
+                        (() => {
+                            try {
+                                const raw = sessionStorage.getItem('bjain_pending_plan_after_login');
+                                return raw ? JSON.parse(raw) : null;
+                            } catch (_) { return null; }
+                        })();
+
+                    if (typeof setCurrentUser === 'function') {
+                        setCurrentUser(loggedInUser);
+                    }
+
+                    if (typeof syncUserPlanAndProfileAfterAuth === 'function') {
+                        await syncUserPlanAndProfileAfterAuth(loggedInUser);
+                    } else if (typeof setForceProfileOnboarding === 'function') {
+                        setForceProfileOnboarding(true);
+                    }
+
+                    if (typeof checkUserPlanHistory === 'function') {
+                        checkUserPlanHistory();
+                    }
+
+                    setIsAuthOpen(false);
+                    setEmailInput('');
+                    setPasswordInput('');
+
+                    if (savedPendingPlan) {
+                        sessionStorage.removeItem('bjain_pending_plan_after_login');
+                        setPendingPlanForAuth(null);
+                        setSelectedCheckoutPlan(savedPendingPlan);
+                        setCheckoutContext({ type: 'plan', item: savedPendingPlan, validityDays: 365 });
+                        setPlanBackTarget('profile');
+                        setActiveTab('subscription-checkout');
+                        changeNavState({ activeTab: 'subscription-checkout' });
+                        triggerToast('Logged in! Free plan activated — continue with your selected plan checkout.');
+                    } else {
+                        setPlanBackTarget('profile');
+                        setActiveTab(targetProfileTab);
+                        changeNavState({ activeTab: targetProfileTab });
+                        triggerToast(`Welcome back, ${data.fullName || 'User'}!`);
+                    }
+                    if (typeof setCurrentUser === 'function') {
+                        setCurrentUser(loggedInUser);
+                    }
+
+                   
 
                     setActiveTab(targetProfileTab);
                     changeNavState({ activeTab: targetProfileTab });
@@ -4820,16 +4963,13 @@ function App() {
                                 </div>
                             </div>
 
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    if (!user.isLoggedIn) openAuthModal('login');
-                                    else openSubscriptionPlansFullScreen();
-                                }}
-                                className="transition cursor-pointer hover:text-emeraldPrimary"
-                            >
-                                Plans &amp; Pricing
-                            </button>
+                                <button
+                                    type="button"
+                                    onClick={() => openSubscriptionPlansFullScreen(null, { source: 'home' })}
+                                    className="transition cursor-pointer hover:text-emeraldPrimary"
+                                >
+                                    Plans &amp; Pricing
+                                </button>
                             <button type="button" onClick={() => scrollToHomeSection('contact')} className="hover:text-emeraldPrimary transition cursor-pointer">Contact Us</button>
 
                             {isVendor && (
@@ -5019,11 +5159,7 @@ function App() {
                             </button>
                             <button
                                 type="button"
-                                onClick={() => {
-                                    setMobileMenuOpen(false);
-                                    if (!user.isLoggedIn) openAuthModal('login');
-                                    else openSubscriptionPlansFullScreen();
-                                }}
+                                onClick={() => { setMobileMenuOpen(false); openSubscriptionPlansFullScreen(null, { source: 'home' }); }}
                                 className="block w-full text-left font-semibold text-slate-700 py-2">
                                 Plans &amp; Pricing
                             </button>
@@ -5753,7 +5889,15 @@ function App() {
                             onOnboardingDone={() => setForceProfileOnboarding(false)}
                             initialSection={profileSectionState || 'overview'}
                             profileSection={profileSectionState}
+                            planBackTarget={planBackTarget}
                             triggerToast={triggerToast}
+                            onRequireLoginForPlan={(planObj) => {
+                                try {
+                                    sessionStorage.setItem('bjain_pending_plan_after_login', JSON.stringify(planObj || {}));
+                                } catch (_) { }
+                                setPendingPlanForAuth(planObj || null);
+                                openAuthModal('login');
+                            }}
                             onOpenBook={handleReadAccess}
                             onOpenBookCheckout={(bk) => {
                                 if (typeof handleOpenSingleBookCheckoutWithSuggestion === 'function') {
@@ -5781,7 +5925,15 @@ function App() {
                             user={user}
                             initialSection="subscription"
                             profileSection="subscription"
+                            planBackTarget={planBackTarget}
                             triggerToast={triggerToast}
+                            onRequireLoginForPlan={(planObj) => {
+                                try {
+                                    sessionStorage.setItem('bjain_pending_plan_after_login', JSON.stringify(planObj || {}));
+                                } catch (_) { }
+                                setPendingPlanForAuth(planObj || null);
+                                openAuthModal('login');
+                            }}
                             onOpenBook={handleReadAccess}
                             onOpenBookCheckout={(bk) => {
                                 if (typeof handleOpenSingleBookCheckoutWithSuggestion === 'function') {
