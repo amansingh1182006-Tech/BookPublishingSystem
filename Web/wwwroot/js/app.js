@@ -570,7 +570,7 @@ function isLikelyRemedyTitle(rawTitle) {
     return allWordsAlpha && isLatinEnding && words.length <= 3;
 }
 
- function SecurePdfViewerModal({ book, onClose }) {
+function SecurePdfViewerModal({ book, onClose }) {
     const containerRef = useRef(null);
     const cardRefs = useRef({});
     const canvasRefs = useRef({});
@@ -717,39 +717,39 @@ function isLikelyRemedyTitle(rawTitle) {
         };
     }, []);
 
-     const modeStyles = useMemo(() => {
-         if (readingMode === 'dark') {
-             return {
-                 stageBg: 'bg-[#141c24] text-[#e6edf3]',
-                 sheetBg: 'bg-[#141c24] border-[#263445] text-[#e6edf3]',
-                 barBg: 'bg-[#0d1e33] border-[#1b3352] text-white',
-                 sidebarBg: 'bg-[#111821] border-[#223040] text-[#cbd5e1]',
-                 activeItemBg: 'bg-[#193c69] text-white',
-                 chipBg: 'bg-[#1c2a3a] text-[#e6edf3] hover:bg-[#273a4f]',
-                 canvasFilter: 'invert(0.91) hue-rotate(185deg) saturate(0.75) contrast(0.96)'
-             };
-         }
-         if (readingMode === 'brown') {
-             return {
-                 stageBg: 'bg-[#f6f2e6] text-[#1f1e1b]',
-                 sheetBg: 'bg-[#f6f2e6] border-[#e5decb] text-[#1f1e1b]',
-                 barBg: 'bg-[#0f2d52] border-[#0b223e] text-white',
-                 sidebarBg: 'bg-[#f3eee3] border-[#e3dccb] text-[#3a352c]',
-                 activeItemBg: 'bg-[#0f2d52] text-white',
-                 chipBg: 'bg-[#e8e1cf] text-[#1f1e1b] hover:bg-[#ddd4be]',
-                 canvasFilter: 'sepia(0.28) brightness(0.97) contrast(0.98)'
-             };
-         }
-         return {
-             stageBg: 'bg-white text-slate-900',
-             sheetBg: 'bg-white border-slate-200 text-slate-900',
-             barBg: 'bg-[#0f2d52] border-[#0b223e] text-white',
-             sidebarBg: 'bg-white border-slate-200 text-slate-700',
-             activeItemBg: 'bg-[#0f2d52] text-white',
-             chipBg: 'bg-slate-100 text-slate-800 hover:bg-slate-200',
-             canvasFilter: 'none'
-         };
-     }, [readingMode]);
+    const modeStyles = useMemo(() => {
+        if (readingMode === 'dark') {
+            return {
+                stageBg: 'bg-[#141c24] text-[#e6edf3]',
+                sheetBg: 'bg-[#141c24] border-[#263445] text-[#e6edf3]',
+                barBg: 'bg-[#0d1e33] border-[#1b3352] text-white',
+                sidebarBg: 'bg-[#111821] border-[#223040] text-[#cbd5e1]',
+                activeItemBg: 'bg-[#193c69] text-white',
+                chipBg: 'bg-[#1c2a3a] text-[#e6edf3] hover:bg-[#273a4f]',
+                canvasFilter: 'invert(0.91) hue-rotate(185deg) saturate(0.75) contrast(0.96)'
+            };
+        }
+        if (readingMode === 'brown') {
+            return {
+                stageBg: 'bg-[#f6f2e6] text-[#1f1e1b]',
+                sheetBg: 'bg-[#f6f2e6] border-[#e5decb] text-[#1f1e1b]',
+                barBg: 'bg-[#0f2d52] border-[#0b223e] text-white',
+                sidebarBg: 'bg-[#f3eee3] border-[#e3dccb] text-[#3a352c]',
+                activeItemBg: 'bg-[#0f2d52] text-white',
+                chipBg: 'bg-[#e8e1cf] text-[#1f1e1b] hover:bg-[#ddd4be]',
+                canvasFilter: 'sepia(0.28) brightness(0.97) contrast(0.98)'
+            };
+        }
+        return {
+            stageBg: 'bg-white text-slate-900',
+            sheetBg: 'bg-white border-slate-200 text-slate-900',
+            barBg: 'bg-[#0f2d52] border-[#0b223e] text-white',
+            sidebarBg: 'bg-white border-slate-200 text-slate-700',
+            activeItemBg: 'bg-[#0f2d52] text-white',
+            chipBg: 'bg-slate-100 text-slate-800 hover:bg-slate-200',
+            canvasFilter: 'none'
+        };
+    }, [readingMode]);
 
     const applyZoom = useCallback((nextZoom) => {
         const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(Number(nextZoom).toFixed(2))));
@@ -1907,6 +1907,7 @@ function isLikelyRemedyTitle(rawTitle) {
     );
 }
 window.SecurePdfViewerModal = SecurePdfViewerModal;
+
 
 const FALLBACK_BOOK_COVER = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='400' viewBox='0 0 300 400'><rect width='300' height='400' fill='%230B1325'/><rect x='18' y='18' width='264' height='364' rx='10' fill='none' stroke='%2300A884' stroke-opacity='0.45' stroke-width='2'/><text x='150' y='185' fill='%23ffffff' font-family='Arial,sans-serif' font-size='22' font-weight='bold' text-anchor='middle'>B.JainRx</text><text x='150' y='215' fill='%2334d399' font-family='Arial,sans-serif' font-size='13' text-anchor='middle'>Digital Homeopathy Library</text></svg>";
 
@@ -4929,7 +4930,16 @@ function App() {
                                 className={`transition cursor-pointer ${activeTab === 'about-us' ? 'text-emeraldPrimary font-bold' : 'hover:text-emeraldPrimary'}`}
                             >
                                 About Us
-                            </button>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => changeNavState({ activeTab: 'explore-library' })}
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition ${activeTab === 'explore-library'
+                                            ? 'bg-[#1F5C3B] text-white'
+                                            : 'text-[#14261D] hover:bg-[#EEF6F0]'
+                                        }`}>
+                                    Explore Library
+                                </button>
 
                             {/* Categories Dropdown */}
                             <div className="relative group">
@@ -5848,6 +5858,22 @@ function App() {
                         </div>
                     );
                 })()}
+                {activeTab === 'explore-library' && window.ExploreLibraryPage && (
+                    <window.ExploreLibraryPage
+                        storeBooks={storeBooks}
+                        categoriesList={categoriesList}
+                        getBookAuthorName={getBookAuthorName}
+                        getBookCategoryName={getBookCategoryName}
+                        handleOpenBookDetail={handleOpenBookDetail}
+                        handleReadAccess={handleReadAccess}
+                        openSubscriptionPlansFullScreen={openSubscriptionPlansFullScreen}
+                        user={user}
+                        hasActiveSubscription={Boolean(hasEverPurchasedPlan)}
+                        initialCategory={selectedCategoryFilter}
+                        initialSearch={searchQuery}
+                        onBackHome={() => changeNavState({ activeTab: 'store' })}
+                    />
+                )}
                 {activeTab === 'about-us' && typeof window.BJainRxAboutPage === 'function' && (
                     <window.BJainRxAboutPage
                         onBackHome={() => {

@@ -151,5 +151,15 @@ namespace Web.Areas.Author.Controllers
 
             return Ok(new { success = true, count = result.Count ?? 0 });
         }
+        [HttpGet("reader-content/{identifier}")]
+        [AllowAnonymous]
+        public async Task<IActionResult> GetReaderContent(string identifier)
+        {
+            var result = await _bookService.GetReaderContentAsync(identifier);
+            if (!result.Success)
+                return StatusCode(result.StatusCode, new { message = result.Message });
+
+            return Ok(result.Data);
+        }
     }
 }

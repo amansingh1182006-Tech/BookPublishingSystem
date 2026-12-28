@@ -39,5 +39,6 @@ namespace Application.Interfaces
         Task<PdfStreamResult> GetViewPdfAsync(string identifier);
         Task<PdfStreamResult> GetCompleteBookPdfAsync(string identifier);
         Task<BookOperationResult> SyncRemedyIndexAsync(string identifier, List<BookRemedyEntryDto> entries);
+        Task<(bool Success, int StatusCode, string Message, object? Data)> GetReaderContentAsync(string identifier);
     }
 }

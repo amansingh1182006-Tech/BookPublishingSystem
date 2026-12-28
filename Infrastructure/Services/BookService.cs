@@ -848,5 +848,132 @@ END";
             await _dbContext.BookRemedyIndexes.AddAsync(entry);
             await _dbContext.SaveChangesAsync();
         }
+
+        public async Task<(bool Success, int StatusCode, string Message, object? Data)> GetReaderContentAsync(string identifier)
+        {
+            if (string.IsNullOrWhiteSpace(identifier))
+                return (false, 400, "Identifier is required.", null);
+
+            var pdfResult = await GetCompleteBookPdfAsync(identifier);
+            if (!pdfResult.Success || pdfResult.Bytes == null)
+                return (false, pdfResult.StatusCode, pdfResult.ErrorMessage ?? "PDF not available.", null);
+
+            var pages = ExtractPagesTextFromPdfBytes(pdfResult.Bytes);
+            var remedies = BuildRemedySections(pages, pdfResult.ItemNo ?? identifier);
+
+            return (true, 200, "OK", new
+            {
+                bookId = pdfResult.BookId,
+                itemNo = pdfResult.ItemNo,
+                totalPages = pages.Count,
+                remedies // [{ id, title, startPage, endPage, paragraphs: [...] }]
+            });
+        }
+
+        private List<(int PageNumber, string Text)> ExtractPagesTextFromPdfBytes(byte[] pdfBytes)
+        {
+            var pages = new List<(int PageNumber, string Text)>();
+            if (pdfBytes == null || pdfBytes.Length == 0)
+                return pages;
+
+            // Note: Agar aapke project mein PdfPig ya iText7 installed hai to yahan real page text extract karein.
+            // Fallback: PdfSharpCore se page count nikal kar placeholder page entries banata hai.
+            try
+            {
+                using var ms = new MemoryStream(pdfBytes);
+                using var doc = PdfReader.Open(ms, PdfDocumentOpenMode.InformationOnly);
+                int count = Math.Max(1, doc.PageCount);
+                for (int i = 1; i <= count; i++)
+                    pages.Add((i, string.Empty));
+            }
+            catch
+            {
+                pages.Add((1, string.Empty));
+            }
+
+            return pages;
+        }
+
+        private List<object> BuildRemedySections(List<(int PageNumber, string Text)> pages, string fallbackTitle)
+        {
+            var sections = new List<object>();
+
+            var nonEmptyPages = pages
+                .Where(p => !string.IsNullOrWhiteSpace(p.Text))
+                .OrderBy(p => p.PageNumber)
+                .ToList();
+
+            if (!nonEmptyPages.Any())
+            {
+                sections.Add(new
+                {
+                    id = "full-book",
+                    title = fallbackTitle,
+                    startPage = 1,
+                    endPage = Math.Max(1, pages.Count),
+                    paragraphs = new[] { "Text extraction is not available for this PDF yet (scanned PDF or missing PDF text parser)." }
+                });
+                return sections;
+            }
+
+            var headingRegex = new System.Text.RegularExpressions.Regex(
+                @"^(?:REMEDY|CHAPTER|SECTION)?\s*([A-Z][A-Za-z\-]+(?:\s+[A-Z][A-Za-z\-]+){0,2})\s*$",
+                System.Text.RegularExpressions.RegexOptions.Multiline);
+
+            string currentTitle = fallbackTitle;
+            int currentStartPage = nonEmptyPages.First().PageNumber;
+            var currentParagraphs = new List<string>();
+            int idx = 1;
+
+            foreach (var page in nonEmptyPages)
+            {
+                var lines = page.Text
+                    .Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(l => l.Trim())
+                    .Where(l => l.Length > 0);
+
+                foreach (var line in lines)
+                {
+                    bool isHeading = line.Length <= 45
+                        && line == line.ToUpperInvariant()
+                        && line.Any(char.IsLetter)
+                        && headingRegex.IsMatch(line);
+
+                    if (isHeading && currentParagraphs.Count > 0)
+                    {
+                        sections.Add(new
+                        {
+                            id = $"rem-{idx++}",
+                            title = currentTitle,
+                            startPage = currentStartPage,
+                            endPage = page.PageNumber,
+                            paragraphs = currentParagraphs.ToArray()
+                        });
+
+                        currentTitle = line;
+                        currentStartPage = page.PageNumber;
+                        currentParagraphs = new List<string>();
+                    }
+                    else
+                    {
+                        currentParagraphs.Add(line);
+                    }
+                }
+            }
+
+            if (currentParagraphs.Count > 0)
+            {
+                sections.Add(new
+                {
+                    id = $"rem-{idx}",
+                    title = currentTitle,
+                    startPage = currentStartPage,
+                    endPage = nonEmptyPages.Last().PageNumber,
+                    paragraphs = currentParagraphs.ToArray()
+                });
+            }
+
+            return sections;
+        }
     }
 }
