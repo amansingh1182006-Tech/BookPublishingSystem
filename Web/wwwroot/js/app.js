@@ -2011,7 +2011,10 @@ function HeroBannerSlideImage({ banner }) {
 function Hero3DBannerShowcase({
     banners = DEFAULT_HERO_BANNERS,
     setSelectedCategoryFilter,
-    scrollToHomeSection
+    scrollToHomeSection,
+    user,
+    openAuthModal,
+    changeNavState
 }) {
     const activeBanners = useMemo(() => {
         const baseList = getBaseHeroBanners();
@@ -2022,6 +2025,7 @@ function Hero3DBannerShowcase({
 
     const [activeIdx, setActiveIdx] = useState(0);
     const [paused, setPaused] = useState(false);
+    const [bannerPopup, setBannerPopup] = useState(null); // { title, message, url, banner }
 
     const total = activeBanners.length;
     const safeIdx = activeIdx >= 0 && activeIdx < total ? activeIdx : 0;
@@ -2046,6 +2050,83 @@ function Hero3DBannerShowcase({
         return () => clearInterval(timer);
     }, [paused, nextBanner, total]);
 
+    const KNOWN_TABS = new Set([
+        'store', 'about-us', 'explore-library', 'contact-us', 'admin', 'vendor-profile', 'reader-profile',
+        'user-plans', 'subscription-checkout', 'subscription-management',
+        'auth', 'my-library', 'user-profile', 'book-plans', 'book-detail'
+    ]);
+
+    const executeBannerAction = useCallback((actionCfg, banner) => {
+        if (!actionCfg) return;
+        const requiresAuth = Boolean(actionCfg.requireAuth);
+
+        if (requiresAuth && !user?.isLoggedIn) {
+            try {
+                sessionStorage.setItem('bjainrx_pending_banner_action', JSON.stringify({ actionCfg, bannerId: banner?.id }));
+            } catch (_) { }
+            if (typeof openAuthModal === 'function') {
+                openAuthModal('login');
+            }
+            return;
+        }
+
+        const linkType = actionCfg.linkType || (actionCfg.url ? 'url' : 'section');
+        const rawTarget = (actionCfg.href || actionCfg.targetId || banner?.targetId || '').trim();
+
+        if (banner?.category && typeof setSelectedCategoryFilter === 'function') {
+            setSelectedCategoryFilter(banner.category);
+        }
+        if (banner?.category && typeof setSelectedCategoryFilter === 'function') {
+            setSelectedCategoryFilter(banner.category);
+        }
+
+        const isDefaultExploreBanner =
+            !rawTarget ||
+            rawTarget === 'all-books-sidebar-section' ||
+            rawTarget === 'catalog-section' ||
+            rawTarget.toLowerCase() === 'explore-library' ||
+            rawTarget.toLowerCase() === '/explore-library';
+
+        if (linkType !== 'popup' && isDefaultExploreBanner && typeof changeNavState === 'function') {
+            changeNavState({ activeTab: 'explore-library' });
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            return;
+        }
+        if (linkType === 'popup') {
+            setBannerPopup({
+                title: actionCfg.popupTitle || actionCfg.label || banner?.alt || 'Banner Info',
+                message: actionCfg.popupMessage || 'This page is coming soon. Explore our available library sections below.',
+                url: rawTarget,
+                banner
+            });
+            return;
+        }
+
+        if (linkType === 'url' && rawTarget) {
+            if (/^https?:\/\//i.test(rawTarget)) {
+                window.open(rawTarget, '_blank', 'noopener,noreferrer');
+                return;
+            }
+            const normalizedTab = rawTarget.replace(/^\/+/, '').toLowerCase();
+            if (KNOWN_TABS.has(normalizedTab) && typeof changeNavState === 'function') {
+                changeNavState({ activeTab: normalizedTab });
+                return;
+            }
+            // Page doesn't exist -> open popup fallback
+            setBannerPopup({
+                title: actionCfg.label || banner?.alt || 'Page Not Available',
+                message: `Page "${rawTarget}" is not published yet. You can view a popup preview or continue to the catalog.`,
+                url: rawTarget,
+                banner
+            });
+            return;
+        }
+
+        if (rawTarget && typeof scrollToHomeSection === 'function') {
+            scrollToHomeSection(rawTarget);
+        }
+    }, [user?.isLoggedIn, openAuthModal, setSelectedCategoryFilter, changeNavState, scrollToHomeSection]);
+
     return (
         <section
             onMouseEnter={() => setPaused(true)}
@@ -2058,43 +2139,79 @@ function Hero3DBannerShowcase({
                         transform: `translateX(-${(safeIdx * 100) / total}%)`
                     }}
                     className="flex transition-transform duration-700 ease-in-out">
-                    {activeBanners.map((b) => (
-                        <div
-                            key={b.id}
-                            style={{ width: `${100 / total}%` }}
-                            onClick={() => {
-                                if (b.category && setSelectedCategoryFilter) {
-                                    setSelectedCategoryFilter(b.category);
-                                }
-                                if (b.targetId && scrollToHomeSection) {
-                                    scrollToHomeSection(b.targetId);
-                                }
-                            }}
-                            className="shrink-0 cursor-pointer">
-                            <HeroBannerSlideImage banner={b} />
-                        </div>
-                    ))}
+                    {activeBanners.map((b) => {
+                        const buttons = Array.isArray(b.buttons) ? b.buttons : [];
+                        const bannerAction = {
+                            linkType: b.linkType || 'url',
+                            href: b.href || 'explore-library',
+                            targetId: b.targetId || 'explore-library',
+                            requireAuth: b.requireAuth,
+                            popupTitle: b.alt,
+                            popupMessage: b.popupMessage
+                        };
+
+                        return (
+                            <div
+                                key={b.id}
+                                style={{ width: `${100 / total}%` }}
+                                role="link"
+                                tabIndex={0}
+                                aria-label={b.alt || 'Explore Library'}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        executeBannerAction(bannerAction, b);
+                                    }
+                                }}
+                                onClick={() => executeBannerAction(bannerAction, b)}
+                                className="relative shrink-0 cursor-pointer group">
+                                <a
+                                    href="#explore-library"
+                                    onClick={(e) => {
+                                        e.preventDefault();
+                                    }}
+                                    className="block w-full">
+                                    <HeroBannerSlideImage banner={b} />
+                                </a>
+
+                                {buttons.length > 0 && (
+                                    <div
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="absolute inset-x-0 bottom-4 sm:bottom-8 z-10 px-4 sm:px-10 lg:px-14 flex flex-wrap items-center gap-2.5 sm:gap-3">
+                                        {buttons.map((btn, i) => {
+                                            const isSecondary = btn.variant === 'secondary';
+                                            return (
+                                                <button
+                                                    key={btn.id || i}
+                                                    type="button"
+                                                    onClick={() => executeBannerAction(btn, b)}
+                                                    className={`px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-bold shadow-lg transition cursor-pointer flex items-center gap-2 ${isSecondary
+                                                        ? 'bg-white/95 hover:bg-white text-slate-900 border border-slate-200'
+                                                        : 'bg-[#00A884] hover:bg-emerald-600 text-white'}`}>
+                                                    <span>{btn.label || 'Open'}</span>
+                                                    <i className="fa-solid fa-arrow-right text-[11px]"></i>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
+                        );
+                    })}
                 </div>
 
                 {total > 1 && (
                     <>
                         <button
                             type="button"
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                prevBanner();
-                            }}
+                            onClick={(e) => { e.stopPropagation(); prevBanner(); }}
                             aria-label="Previous Banner"
                             className="absolute left-3 top-1/2 -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-black/35 hover:bg-black/55 text-white flex items-center justify-center text-xs cursor-pointer transition">
                             <i className="fa-solid fa-chevron-left"></i>
                         </button>
-
                         <button
                             type="button"
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                nextBanner();
-                            }}
+                            onClick={(e) => { e.stopPropagation(); nextBanner(); }}
                             aria-label="Next Banner"
                             className="absolute right-3 top-1/2 -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-black/35 hover:bg-black/55 text-white flex items-center justify-center text-xs cursor-pointer transition">
                             <i className="fa-solid fa-chevron-right"></i>
@@ -2102,6 +2219,47 @@ function Hero3DBannerShowcase({
                     </>
                 )}
             </div>
+
+            {bannerPopup && (
+                <div
+                    onClick={() => setBannerPopup(null)}
+                    className="fixed inset-0 z-[120] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4">
+                    <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 p-5 space-y-4">
+                        <div className="flex items-start justify-between gap-3 border-b pb-3">
+                            <div>
+                                <span className="text-[10px] font-extrabold uppercase text-[#00A884]">Banner Notice</span>
+                                <h3 className="text-base font-black text-slate-900">{bannerPopup.title}</h3>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setBannerPopup(null)}
+                                className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-red-600 hover:text-white text-slate-700 flex items-center justify-center cursor-pointer">
+                                <i className="fa-solid fa-xmark"></i>
+                            </button>
+                        </div>
+                        <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{bannerPopup.message}</p>
+                        <div className="flex items-center justify-end gap-2 pt-2">
+                            <button
+                                type="button"
+                                onClick={() => setBannerPopup(null)}
+                                className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer">
+                                Close
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setBannerPopup(null);
+                                    scrollToHomeSection?.('catalog-section');
+                                }}
+                                className="px-4 py-2 rounded-xl bg-[#00A884] text-white text-xs font-bold cursor-pointer">
+                                Browse Catalog
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </section>
     );
 }
@@ -2219,9 +2377,22 @@ function AdminBannerManagerModal({
     const [formState, setFormState] = useState({
         alt: '',
         image: '',
+        fileName: '',
+        linkType: 'section', // 'section' | 'url' | 'popup'
+        href: '',
         targetId: 'all-books-sidebar-section',
         category: '',
-        isActive: true
+        requireAuth: false,
+        popupMessage: '',
+        isActive: true,
+        buttons: [] // [{ id, label, linkType, href, targetId, variant, requireAuth }]
+    });
+    const [btnDraft, setBtnDraft] = useState({
+        label: '',
+        linkType: 'url',
+        href: '',
+        variant: 'primary',
+        requireAuth: false
     });
     const [saving, setSaving] = useState(false);
 
@@ -2333,8 +2504,13 @@ function AdminBannerManagerModal({
                     alt: formState.alt.trim() || `Banner ${codeNum}`,
                     image: formState.image.trim(),
                     fallbackImages: [],
-                    targetId: formState.targetId.trim() || 'all-books-sidebar-section',
+                    linkType: formState.linkType || 'url',
+                    href: (formState.href || '').trim() || 'explore-library',
+                    targetId: (formState.targetId || '').trim() || 'explore-library',
                     category: formState.category.trim(),
+                    requireAuth: Boolean(formState.requireAuth),
+                    popupMessage: (formState.popupMessage || '').trim(),
+                    buttons: Array.isArray(formState.buttons) ? formState.buttons : [],
                     isActive: Boolean(formState.isActive)
                 }
             ]);
@@ -2359,6 +2535,23 @@ function AdminBannerManagerModal({
         const [moved] = copy.splice(index, 1);
         copy.splice(targetIdx, 0, moved);
         setDraftBanners(copy);
+    };
+    const handleStartEdit = (banner) => {
+        if (!banner) return;
+        setEditingId(banner.id);
+        setFormState({
+            alt: banner.alt || '',
+            image: banner.image || '',
+            fileName: '',
+            linkType: banner.linkType || 'url',
+            href: banner.href || 'explore-library',
+            targetId: banner.targetId || 'explore-library',
+            category: banner.category || '',
+            requireAuth: Boolean(banner.requireAuth),
+            popupMessage: banner.popupMessage || '',
+            isActive: banner.isActive !== false,
+            buttons: Array.isArray(banner.buttons) ? banner.buttons : []
+        });
     };
 
     const deleteBanner = (id) => {
@@ -2458,6 +2651,137 @@ function AdminBannerManagerModal({
                                     className="w-full border border-slate-300 rounded-lg px-2.5 py-2 outline-none focus:border-[#00A884]"
                                 />
                             </div>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <div>
+                                <label className="font-bold text-slate-700 block mb-1">Banner Click Action</label>
+                                <select
+                                    value={formState.linkType}
+                                    onChange={e => setFormState({ ...formState, linkType: e.target.value })}
+                                    className="w-full border border-slate-300 rounded-lg px-2.5 py-2 font-semibold bg-white outline-none">
+                                    <option value="section">Scroll to Section</option>
+                                    <option value="url">Page / Hyperlink URL</option>
+                                    <option value="popup">Open Info Popup</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label className="font-bold text-slate-700 block mb-1">
+                                    {formState.linkType === 'url' ? 'Hyperlink / Page Route' : 'Target Section ID'}
+                                </label>
+                                <input
+                                    type="text"
+                                    value={formState.linkType === 'url' ? formState.href : formState.targetId}
+                                    onChange={e => setFormState(
+                                        formState.linkType === 'url'
+                                            ? { ...formState, href: e.target.value }
+                                            : { ...formState, targetId: e.target.value }
+                                    )}
+                                    placeholder={formState.linkType === 'url' ? '/free-books or https://...' : 'all-books-sidebar-section'}
+                                    className="w-full border border-slate-300 rounded-lg px-2.5 py-2 outline-none focus:border-[#00A884]"
+                                />
+                            </div>
+                        </div>
+
+                        {formState.linkType === 'popup' && (
+                            <div>
+                                <label className="font-bold text-slate-700 block mb-1">Popup Message (if page not ready)</label>
+                                <textarea
+                                    rows="2"
+                                    value={formState.popupMessage}
+                                    onChange={e => setFormState({ ...formState, popupMessage: e.target.value })}
+                                    placeholder="e.g. Free books section is updating. Please sign in to view available titles."
+                                    className="w-full border border-slate-300 rounded-lg px-3 py-2 outline-none focus:border-[#00A884]"
+                                />
+                            </div>
+                        )}
+
+                        <label className="flex items-center gap-2 font-bold text-slate-700 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={Boolean(formState.requireAuth)}
+                                onChange={e => setFormState({ ...formState, requireAuth: e.target.checked })}
+                                className="w-4 h-4 accent-[#00A884]"
+                            />
+                            <span>Require Login / Register before opening banner link</span>
+                        </label>
+
+                        {/* Responsive Banner Buttons Builder */}
+                        <div className="border border-slate-200 rounded-xl p-3 bg-slate-50 space-y-2">
+                            <div className="font-bold text-slate-800">Banner Buttons (Responsive)</div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <input
+                                    type="text"
+                                    value={btnDraft.label}
+                                    onChange={e => setBtnDraft({ ...btnDraft, label: e.target.value })}
+                                    placeholder="Button text (e.g. Explore Library)"
+                                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white outline-none"
+                                />
+                                <input
+                                    type="text"
+                                    value={btnDraft.href}
+                                    onChange={e => setBtnDraft({ ...btnDraft, href: e.target.value })}
+                                    placeholder="Link / tab (e.g. /user-plans or popup)"
+                                    className="border border-slate-300 rounded-lg px-2.5 py-1.5 bg-white outline-none"
+                                />
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                    <select
+                                        value={btnDraft.linkType}
+                                        onChange={e => setBtnDraft({ ...btnDraft, linkType: e.target.value })}
+                                        className="border border-slate-300 rounded-lg px-2 py-1 bg-white">
+                                        <option value="url">Link/Page</option>
+                                        <option value="section">Section</option>
+                                        <option value="popup">Popup</option>
+                                    </select>
+                                    <select
+                                        value={btnDraft.variant}
+                                        onChange={e => setBtnDraft({ ...btnDraft, variant: e.target.value })}
+                                        className="border border-slate-300 rounded-lg px-2 py-1 bg-white">
+                                        <option value="primary">Primary</option>
+                                        <option value="secondary">Secondary</option>
+                                    </select>
+                                    <label className="flex items-center gap-1 font-semibold text-slate-700 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={btnDraft.requireAuth}
+                                            onChange={e => setBtnDraft({ ...btnDraft, requireAuth: e.target.checked })}
+                                        />
+                                        <span>Auth</span>
+                                    </label>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        if (!btnDraft.label.trim()) return;
+                                        setFormState(prev => ({
+                                            ...prev,
+                                            buttons: [...(prev.buttons || []), { ...btnDraft, id: Date.now() }]
+                                        }));
+                                        setBtnDraft({ label: '', linkType: 'url', href: '', variant: 'primary', requireAuth: false });
+                                    }}
+                                    className="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-bold cursor-pointer">
+                                    + Add Button
+                                </button>
+                            </div>
+                            {(formState.buttons || []).length > 0 && (
+                                <div className="flex flex-wrap gap-1.5 pt-1">
+                                    {formState.buttons.map((btn, idx) => (
+                                        <span key={btn.id || idx} className="inline-flex items-center gap-1.5 bg-white border border-slate-300 px-2.5 py-1 rounded-lg font-semibold">
+                                            {btn.label}
+                                            <button
+                                                type="button"
+                                                onClick={() => setFormState(prev => ({
+                                                    ...prev,
+                                                    buttons: prev.buttons.filter((_, i) => i !== idx)
+                                                }))}
+                                                className="text-red-600 font-bold cursor-pointer">
+                                                ×
+                                            </button>
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
                         </div>
 
                         <label className="flex items-center gap-2 font-bold text-slate-700 pt-1 cursor-pointer">
@@ -2582,6 +2906,7 @@ function AdminBannerManagerModal({
 function App() {
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('All');
+
     const [selectedDetailBook, setSelectedDetailBook] = useState(null);
     const [heroBanners, setHeroBanners] = useState(() => loadPersistedHeroBanners());
     const [isBannerManagerOpen, setIsBannerManagerOpen] = useState(false);
@@ -4958,7 +5283,10 @@ function App() {
                                         <button
                                             key={cat.id}
                                             type="button"
-                                            onClick={() => { setSelectedCategoryFilter(cat.categoryName); scrollToHomeSection('catalog-section'); }}
+                                            onClick={() => {
+                                                setSelectedCategoryFilter(cat.categoryName);
+                                                changeNavState({ activeTab: 'category-books' });
+                                            }}
                                             className="w-full text-left block px-3 py-2 rounded-xl hover:bg-emeraldLight text-slate-700 font-semibold hover:text-emeraldPrimary cursor-pointer">
                                             {cat.categoryName}
                                         </button>
@@ -4980,7 +5308,16 @@ function App() {
                                 >
                                     Plans &amp; Pricing
                                 </button>
-                            <button type="button" onClick={() => scrollToHomeSection('contact')} className="hover:text-emeraldPrimary transition cursor-pointer">Contact Us</button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        changeNavState({ activeTab: 'contact-us' });
+                                        setMobileMenuOpen(false);
+                                    }}
+                                    className={`transition cursor-pointer ${activeTab === 'contact-us' ? 'text-emeraldPrimary font-bold' : 'hover:text-emeraldPrimary'}`}
+                                >
+                                    Contact Us
+                                </button>
 
                             {isVendor && (
                                 <button
@@ -5176,10 +5513,11 @@ function App() {
                             <button
                                 type="button"
                                 onClick={() => {
-                                    scrollToHomeSection('contact');
+                                    changeNavState({ activeTab: 'contact-us' });
                                     setMobileMenuOpen(false);
                                 }}
-                                className="block w-full text-left font-semibold text-slate-700 py-2">
+                                className={`transition cursor-pointer ${activeTab === 'contact-us' ? 'text-emeraldPrimary font-bold' : 'hover:text-emeraldPrimary'}`}
+                            >
                                 Contact Us
                             </button>
                         {isAdmin && (
@@ -5223,8 +5561,12 @@ function App() {
                     </button>
                     <button
                         type="button"
-                        onClick={() => scrollToHomeSection('contact')}
-                        className="px-3 py-1.5 rounded-lg shrink-0 bg-slate-100 hover:text-emeraldPrimary cursor-pointer transition">
+                        onClick={() => {
+                            changeNavState({ activeTab: 'contact-us' });
+                            setMobileMenuOpen(false);
+                        }}
+                        className={`transition cursor-pointer ${activeTab === 'contact-us' ? 'text-emeraldPrimary font-bold' : 'hover:text-emeraldPrimary'}`}
+                    >
                         Contact Us
                     </button>
                 </div>
@@ -5858,6 +6200,15 @@ function App() {
                         </div>
                     );
                 })()}
+                {activeTab === 'contact-us' && typeof window.ContactUsPage === 'function' && (
+                    <window.ContactUsPage
+                        user={user}
+                        isAdmin={isAdmin}
+                        triggerToast={triggerToast}
+                        onRefreshMessages={fetchContactMessages}
+                        onBackHome={() => changeNavState({ activeTab: 'store' })}
+                    />
+                )}
                 {activeTab === 'explore-library' && window.ExploreLibraryPage && (
                     <window.ExploreLibraryPage
                         storeBooks={storeBooks}
@@ -5871,6 +6222,24 @@ function App() {
                         hasActiveSubscription={Boolean(hasEverPurchasedPlan)}
                         initialCategory={selectedCategoryFilter}
                         initialSearch={searchQuery}
+                        onBackHome={() => changeNavState({ activeTab: 'store' })}
+                    />
+                )}
+                {activeTab === 'category-books' && typeof window.CategoryBooksPage === 'function' && (
+                    <window.CategoryBooksPage
+                        categoryName={selectedCategoryFilter}
+                        storeBooks={storeBooks}
+                        categoriesList={categoriesList}
+                        getBookAuthorName={getBookAuthorName}
+                        getBookCategoryName={getBookCategoryName}
+                        handleOpenBookDetail={handleOpenBookDetail}
+                        handleReadAccess={handleReadAccess}
+                        openSubscriptionPlansFullScreen={openSubscriptionPlansFullScreen}
+                        onSelectCategory={(catName) => {
+                            setSelectedCategoryFilter(catName);
+                            changeNavState({ activeTab: 'category-books' });
+                        }}
+                        hasActiveSubscription={Boolean(hasEverPurchasedPlan)}
                         onBackHome={() => changeNavState({ activeTab: 'store' })}
                     />
                 )}
@@ -6280,7 +6649,19 @@ function App() {
                                                 headerRight={
                                                     <button
                                                         type="button"
-                                                        onClick={() => scrollToHomeSection && scrollToHomeSection('catalog-section')}
+                                                        onClick={() => {
+                                                            if (typeof setSelectedCategoryFilter === 'function') {
+                                                                setSelectedCategoryFilter('All');
+                                                            }
+                                                            if (typeof changeNavState === 'function') {
+                                                                changeNavState({ activeTab: 'explore-library' });
+                                                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                                                                return;
+                                                            }
+                                                            if (typeof scrollToHomeSection === 'function') {
+                                                                scrollToHomeSection('catalog-section');
+                                                            }
+                                                        }}
                                                         className="text-xs font-semibold text-emeraldPrimary hover:underline cursor-pointer whitespace-nowrap">
                                                         View All Books →
                                                     </button>
@@ -6355,7 +6736,19 @@ function App() {
                                         headerRight={
                                             <button
                                                 type="button"
-                                                onClick={() => scrollToHomeSection && scrollToHomeSection('catalog-section')}
+                                                onClick={() => {
+                                                    if (typeof setSelectedCategoryFilter === 'function') {
+                                                        setSelectedCategoryFilter('All');
+                                                    }
+                                                    if (typeof changeNavState === 'function') {
+                                                        changeNavState({ activeTab: 'explore-library' });
+                                                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                                                        return;
+                                                    }
+                                                    if (typeof scrollToHomeSection === 'function') {
+                                                        scrollToHomeSection('catalog-section');
+                                                    }
+                                                }}
                                                 className="text-xs font-semibold text-emeraldPrimary hover:underline cursor-pointer whitespace-nowrap">
                                                 View All Books →
                                             </button>
@@ -6710,154 +7103,7 @@ function App() {
 
                         
 
-                        {/* 7. CONTACT US SECTION */}
-                        <section id="contact" className="py-6 sm:py-7 bg-white">
-                            <div className="w-full px-4 sm:px-6 lg:px-10">
-                                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-7 items-start">
-
-                                    <div className="lg:col-span-5 space-y-3">
-                                        <div className="space-y-0.5">
-                                            <span className="text-[10px] font-bold uppercase tracking-wide text-emeraldPrimary">Get in Touch</span>
-                                            <h2 className="text-lg sm:text-xl font-bold text-navyDark leading-snug">Contact Customer & Reader Support</h2>
-                                            <p className="text-slate-600 text-[11px] sm:text-xs leading-snug">
-                                                Have questions about your subscription plan, book licenses, or submitting a manuscript for publication? Our team is available to assist you.
-                                            </p>
-                                        </div>
-
-                                        <div className="space-y-2 text-[11px]">
-                                            <div className="bg-creamBg p-3 rounded-xl border border-slate-200/80 flex items-start gap-2.5">
-                                                <div className="w-8 h-8 bg-emeraldLight text-emeraldPrimary rounded-lg flex items-center justify-center text-xs shrink-0">
-                                                    <i className="fa-solid fa-location-dot"></i>
-                                                </div>
-                                                <div className="leading-snug">
-                                                    <span className="font-semibold text-navyDark block">Headquarters</span>
-                                                    <span className="text-slate-600 block">B. Jain Publishers (P) Ltd., D-157, Sector 63, Noida, U.P., India</span>
-                                                </div>
-                                            </div>
-
-                                            <a href="mailto:support@bjainrx.com" className="bg-creamBg p-3 rounded-xl border border-slate-200/80 hover:border-emeraldPrimary transition flex items-start gap-2.5 block">
-                                                <div className="w-8 h-8 bg-emeraldLight text-emeraldPrimary rounded-lg flex items-center justify-center text-xs shrink-0">
-                                                    <i className="fa-solid fa-envelope"></i>
-                                                </div>
-                                                <div className="leading-snug">
-                                                    <span className="font-semibold text-navyDark block">Email Support</span>
-                                                    <span className="text-slate-600 block">support@bjainrx.com | publisher@bjainrx.com</span>
-                                                </div>
-                                            </a>
-
-                                            <a href="tel:+911204933333" className="bg-creamBg p-3 rounded-xl border border-slate-200/80 hover:border-emeraldPrimary transition flex items-start gap-2.5 block">
-                                                <div className="w-8 h-8 bg-emeraldLight text-emeraldPrimary rounded-lg flex items-center justify-center text-xs shrink-0">
-                                                    <i className="fa-solid fa-phone"></i>
-                                                </div>
-                                                <div className="leading-snug">
-                                                    <span className="font-semibold text-navyDark block">Direct Helpline</span>
-                                                    <span className="text-slate-600 block">+91 120 493 3333 | Toll Free: 1800 11 1414</span>
-                                                </div>
-                                            </a>
-                                        </div>
-                                    </div>
-
-                                    <div className="lg:col-span-7 bg-creamBg p-4 sm:p-5 rounded-2xl border border-slate-200">
-                                        <form
-                                            onSubmit={async (e) => {
-                                                e.preventDefault();
-                                                if (!contactForm.senderName.trim() || !contactForm.emailAddress.trim() || !contactForm.messageText.trim()) {
-                                                    triggerToast('Please fill all required fields.', 'error');
-                                                    return;
-                                                }
-                                                setSendingContact(true);
-                                                try {
-                                                    const res = await fetch('/api/contactmessages', {
-                                                        method: 'POST',
-                                                        headers: { 'Content-Type': 'application/json' },
-                                                        body: JSON.stringify(contactForm)
-                                                    });
-                                                    const data = await window.safeJsonParse(res);
-                                                    if (res.ok) {
-                                                        triggerToast(data.message || 'Message sent! Our support team will respond shortly.');
-                                                        setContactForm({
-                                                            senderName: '',
-                                                            emailAddress: '',
-                                                            inquiryCategory: 'Reader Subscription Assistance',
-                                                            messageText: ''
-                                                        });
-                                                        if (isAdmin) fetchContactMessages();
-                                                    } else {
-                                                        triggerToast(data.message || 'Failed to send message.', 'error');
-                                                    }
-                                                } catch (err) {
-                                                    triggerToast('Network error: ' + err.message, 'error');
-                                                } finally {
-                                                    setSendingContact(false);
-                                                }
-                                            }}
-                                            className="space-y-2.5">
-                                            <div className="border-b border-slate-200 pb-2">
-                                                <h3 className="font-semibold text-navyDark text-sm leading-tight">Send us a Direct Message</h3>
-                                                <p className="text-[11px] text-slate-500 leading-snug">Our support team typically responds within 24 working hours.</p>
-                                            </div>
-
-                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                                                <div>
-                                                    <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">Your Name *</label>
-                                                    <input
-                                                        type="text"
-                                                        required
-                                                        placeholder="Dr. Sharma"
-                                                        value={contactForm.senderName}
-                                                        onChange={e => setContactForm({ ...contactForm, senderName: e.target.value })}
-                                                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emeraldPrimary transition"
-                                                    />
-                                                </div>
-                                                <div>
-                                                    <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">Email Address *</label>
-                                                    <input
-                                                        type="email"
-                                                        required
-                                                        placeholder="doctor@clinic.com"
-                                                        value={contactForm.emailAddress}
-                                                        onChange={e => setContactForm({ ...contactForm, emailAddress: e.target.value })}
-                                                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emeraldPrimary transition"
-                                                    />
-                                                </div>
-                                            </div>
-
-                                            <div>
-                                                <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">Inquiry Category</label>
-                                                <select
-                                                    value={contactForm.inquiryCategory}
-                                                    onChange={e => setContactForm({ ...contactForm, inquiryCategory: e.target.value })}
-                                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emeraldPrimary transition">
-                                                    <option value="Reader Subscription Assistance">Reader Subscription Assistance</option>
-                                  
-                                                    <option value="Institutional & College Access">Institutional & College Access</option>
-                                                    <option value="General Support">General Support</option>
-                                                </select>
-                                            </div>
-
-                                            <div>
-                                                <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">Your Message *</label>
-                                                <textarea
-                                                    rows="3"
-                                                    required
-                                                    placeholder="Describe how we can help you..."
-                                                    value={contactForm.messageText}
-                                                    onChange={e => setContactForm({ ...contactForm, messageText: e.target.value })}
-                                                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emeraldPrimary transition"></textarea>
-                                            </div>
-
-                                            <button
-                                                type="submit"
-                                                disabled={sendingContact}
-                                                className="w-full bg-emeraldPrimary hover:bg-emeraldHover text-white font-semibold py-2.5 rounded-lg text-xs transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5">
-                                                <i className="fa-solid fa-paper-plane"></i>
-                                                <span>{sendingContact ? 'Sending Message...' : 'Send Message'}</span>
-                                            </button>
-                                        </form>
-                                    </div>
-                                </div>
-                            </div>
-                        </section>
+                        
                         
                     </main>
                 )}
@@ -6906,7 +7152,15 @@ function App() {
                                 <li><button type="button" onClick={() => scrollToHomeSection('about-us')} className="hover:text-emeraldPrimary cursor-pointer">About Us</button></li>
                                 <li><button type="button" onClick={() => scrollToHomeSection('plans')} className="hover:text-emeraldPrimary cursor-pointer">Subscriptions</button></li>
                                 <li><button type="button" onClick={() => scrollToHomeSection('services')} className="hover:text-emeraldPrimary cursor-pointer">Publisher Services</button></li>
-                                <li><button type="button" onClick={() => scrollToHomeSection('contact')} className="hover:text-emeraldPrimary cursor-pointer">Contact Us</button></li>
+                                <li>
+                                    <button
+                                        type="button"
+                                        onClick={() => changeNavState({ activeTab: 'contact-us' })}
+                                        className="hover:text-emeraldPrimary cursor-pointer"
+                                    >
+                                        Contact Us
+                                    </button>
+                                </li>
                             </ul>
                         </div>
 
