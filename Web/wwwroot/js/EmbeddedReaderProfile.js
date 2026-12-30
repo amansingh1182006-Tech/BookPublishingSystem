@@ -2687,7 +2687,7 @@
                 const pDays = Number(pl.durationDays ?? pl.validityDays ?? pl.validityInDays ?? 365);
                 const pPeriod = String(pl.billingPeriod || pl.BillingPeriod || '').toUpperCase();
                 const validityBadge =
-                    pPeriod || (pDays >= 1000 ? '3 YEARS' : pDays >= 700 ? '2 YEARS' : 'ANNUAL KNOWLEDGE PASS');
+                    pPeriod || (pDays >= 1000 ? '3 YEARS' : pDays >= 700 ? '2 YEARS' : 'YEARLY');
 
                 const isFreeTier = pPrice <= 0 || String(pName).toLowerCase().includes('free');
                 const resolvedBooks = resolveBooksFromPlanRaw(pl);
@@ -2719,43 +2719,11 @@
                 };
             });
 
-            const queryText = (planBookSearch || '').trim().toLowerCase();
-            const visiblePlans = normalizedPlans
-                .filter((p) =>
-                    planTierFilter === 'free' ? p.isFreeTier : planTierFilter === 'paid' ? !p.isFreeTier : true
-                )
-                .filter(
-                    (p) =>
-                        !queryText ||
-                        p.planName.toLowerCase().includes(queryText) ||
-                        p.description.toLowerCase().includes(queryText)
-                );
-
-            const freePlan =
-                visiblePlans.find((p) => p.isFreeTier) ||
-                normalizedPlans.find((p) => p.isFreeTier) || {
-                    id: 'free-starter-fallback',
-                    planName: 'Free Reader Access',
-                    price: 0,
-                    durationDays: 365,
-                    isFreeTier: true,
-                    validityBadge: 'FREE PLAN',
-                    description: `Explore the digital reading experience with ${freeBooks.length || 0} foundational homeopathic books.`,
-                    booksCount: Array.isArray(freeBooks) ? freeBooks.length : 0,
-                    isActive: false,
-                    raw: null
-                };
-
-            const isFreeActive = Boolean(isAuthenticated && freePlan.isActive);
-
-            const paidPlans = visiblePlans.filter((p) => !p.isFreeTier);
-            const limitedPaidPlans =
-                planTierFilter === 'all' || !isAuthenticated ? paidPlans.slice(0, 1) : paidPlans;
-            const primaryPaidPlan =
-                limitedPaidPlans[0] || paidPlans[0] || normalizedPlans.find((p) => !p.isFreeTier) || null;
-
-            const showFreeCard = planTierFilter === 'all' || planTierFilter === 'free';
-            const showPaidCards = (planTierFilter === 'all' || planTierFilter === 'paid') && limitedPaidPlans.length > 0;
+            // Free plan ko pehle rakhein (agar available ho), baaki plans uske baad — sabhi plans dikhenge (no slice/filter removal)
+            const displayPlans = [...normalizedPlans].sort((a, b) => {
+                if (a.isFreeTier === b.isFreeTier) return 0;
+                return a.isFreeTier ? -1 : 1;
+            });
 
             const redirectGuestToLoginForPlan = (planItem, isFree = false) => {
                 const planPayload = planItem?.raw || planItem || { planName: isFree ? 'Free Starter Plan' : 'Paid Plan', isFree };
@@ -2773,9 +2741,16 @@
                 }
             };
 
+            const gridColsClass =
+                displayPlans.length === 1
+                    ? 'grid-cols-1 max-w-md mx-auto'
+                    : displayPlans.length === 2
+                        ? 'grid-cols-1 md:grid-cols-2 max-w-4xl mx-auto'
+                        : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3';
+
             return (
                 <div className="w-full min-h-screen bg-[#f6f9f7] px-4 sm:px-8 py-6">
-                    <div className="max-w-6xl mx-auto space-y-5">
+                    <div className="max-w-7xl mx-auto space-y-6">
                         {/* Top Membership & Profile Bar */}
                         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
                             <div className="space-y-0.5">
@@ -2784,7 +2759,7 @@
                                     <span>Homeopathy Digital Membership</span>
                                 </div>
                                 <div className="text-xs text-slate-600">
-                                    Unlock Your Digital Library — Free Starter activates automatically on login. Upgrade to the Paid Plan to unlock the complete library.
+                                    Unlock Your Digital Library — Free Starter activates automatically on login. Upgrade to a Paid Plan to unlock more books.
                                 </div>
                             </div>
 
@@ -2818,7 +2793,7 @@
                         </div>
 
                         {/* Center Hero Header */}
-                        <div className="text-center max-w-2xl mx-auto pt-2 space-y-2">
+                        <div className="text-center max-w-2xl mx-auto pt-1 space-y-2">
                             <div className="inline-block rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[10px] font-bold uppercase tracking-widest text-[#0b6b43]">
                                 SUBSCRIPTION ACCESS
                             </div>
@@ -2826,212 +2801,177 @@
                                 Simple Annual Access
                             </h1>
                             <p className="text-xs sm:text-sm text-slate-500">
-                                One annual subscription for access to books included in the BJain Rx Digital library, subject to applicable access terms.
+                                One subscription for access to books included in the BJain Rx Digital library, subject to applicable access terms.
                             </p>
                         </div>
 
-                        {/* Filter Tabs + Search */}
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                                {[
-                                    { key: 'all', label: `All Plans (${normalizedPlans.length})` },
-                                    { key: 'free', label: 'Free Starter' },
-                                    { key: 'paid', label: 'Paid Plans' }
-                                ].map((tab) => (
-                                    <button
-                                        key={tab.key}
-                                        type="button"
-                                        onClick={() => setPlanTierFilter(tab.key)}
-                                        className={`px-3 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${planTierFilter === tab.key
-                                                ? 'bg-[#0b6b43] text-white'
-                                                : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
-                                            }`}
-                                    >
-                                        {tab.label}
-                                    </button>
-                                ))}
-                            </div>
+                        {/* Responsive Plans Grid (All Plans, Equal Length & Width) */}
+                        {displayPlans.length > 0 ? (
+                            <div className={`grid ${gridColsClass} gap-6 items-stretch pt-2`}>
+                                {displayPlans.map((pl, idx) =>
+                                    pl.isFreeTier ? (
+                                        <div
+                                            key={pl.id}
+                                            className="h-full rounded-2xl border border-slate-200 bg-white p-6 sm:p-7 flex flex-col justify-between shadow-sm min-w-0"
+                                        >
+                                            <div className="space-y-5">
+                                                <div>
+                                                    <span className="inline-block rounded bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#0b6b43]">
+                                                        FREE PLAN
+                                                    </span>
+                                                    <h2 className="mt-3 text-2xl font-bold text-slate-900 break-words">
+                                                        {pl.planName}
+                                                    </h2>
+                                                    <p className="mt-1.5 text-xs sm:text-sm text-slate-500 leading-relaxed min-h-[3.25rem]">
+                                                        {pl.description}
+                                                    </p>
+                                                </div>
 
-                            <input
-                                type="text"
-                                value={planBookSearch}
-                                onChange={(e) => setPlanBookSearch(e.target.value)}
-                                placeholder="Filter plans..."
-                                className="w-full sm:w-56 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#0b6b43]"
-                            />
-                        </div>
+                                                <div className="flex items-baseline gap-2 border-b border-slate-100 pb-5">
+                                                    <span className="text-4xl font-extrabold text-slate-900">₹0</span>
+                                                    <span className="text-xs text-slate-500">
+                                                        / {pl.booksCount} included books
+                                                    </span>
+                                                </div>
 
-                        {/* Two-Column Comparison Cards */}
-                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch pt-1">
-                            {showFreeCard && (
-                                <div
-                                    className={`${showPaidCards ? 'lg:col-span-5' : 'lg:col-span-6 lg:col-start-4'
-                                        } rounded-2xl border border-slate-200 bg-white p-7 flex flex-col justify-between shadow-sm`}
-                                >
-                                    <div className="space-y-5">
-                                        <div>
-                                            <span className="inline-block rounded bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#0b6b43]">
-                                                FREE PLAN
-                                            </span>
-                                            <h2 className="mt-3 text-2xl font-bold text-slate-900">
-                                                {freePlan.planName || 'Free Reader Access'}
-                                            </h2>
-                                            <p className="mt-1.5 text-xs sm:text-sm text-slate-500 leading-relaxed">
-                                                {freePlan.description}
-                                            </p>
+                                                <ul className="space-y-3 text-xs sm:text-sm text-slate-600">
+                                                    <li className="flex items-start gap-2.5">
+                                                        <span className="text-[#0b6b43] font-bold">✓</span>
+                                                        <span>
+                                                            Access to <strong className="text-slate-900">{pl.booksCount}</strong> included books in your digital shelf
+                                                        </span>
+                                                    </li>
+                                                    <li className="flex items-start gap-2.5">
+                                                        <span className="text-[#0b6b43] font-bold">✓</span>
+                                                        <span>Standard browser reading preview</span>
+                                                    </li>
+                                                    <li className="flex items-start gap-2.5">
+                                                        <span className="text-[#0b6b43] font-bold">✓</span>
+                                                        <span>Catalogue search &amp; subject browsing</span>
+                                                    </li>
+                                                </ul>
+                                            </div>
+
+                                            <div className="pt-7">
+                                                {isAuthenticated && pl.isActive ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setActiveSection('overview')}
+                                                        className="w-full rounded-xl border border-emerald-200 bg-emerald-50 py-3.5 text-xs sm:text-sm font-semibold text-[#0b6b43] hover:bg-emerald-100 cursor-pointer"
+                                                    >
+                                                        ✓ Active on Account ({pl.booksCount} Books)
+                                                    </button>
+                                                ) : (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            if (!isAuthenticated) {
+                                                                redirectGuestToLoginForPlan(pl, true);
+                                                                return;
+                                                            }
+                                                            setActiveSection('overview');
+                                                        }}
+                                                        className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3.5 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                                    >
+                                                        {isAuthenticated
+                                                            ? `Read ${pl.booksCount} Free Books`
+                                                            : `Sign In to Get Free Plan (${pl.booksCount} Books) →`}
+                                                    </button>
+                                                )}
+                                            </div>
                                         </div>
-
-                                        <div className="flex items-baseline gap-2 border-b border-slate-100 pb-5">
-                                            <span className="text-4xl font-extrabold text-slate-900">₹0</span>
-                                            <span className="text-xs text-slate-500">
-                                                / {freePlan.booksCount} included books
-                                            </span>
-                                        </div>
-
-                                        <ul className="space-y-3 text-xs sm:text-sm text-slate-600">
-                                            <li className="flex items-start gap-2.5">
-                                                <span className="text-[#0b6b43] font-bold">✓</span>
-                                                <span>
-                                                    Access to <strong className="text-slate-900">{freePlan.booksCount}</strong> included books in your digital shelf
-                                                </span>
-                                            </li>
-                                            <li className="flex items-start gap-2.5">
-                                                <span className="text-[#0b6b43] font-bold">✓</span>
-                                                <span>Standard browser reading preview</span>
-                                            </li>
-                                            <li className="flex items-start gap-2.5">
-                                                <span className="text-[#0b6b43] font-bold">✓</span>
-                                                <span>Catalogue search &amp; subject browsing</span>
-                                            </li>
-                                        </ul>
-                                    </div>
-
-                                    <div className="pt-7">
-                                        {isFreeActive ? (
-                                            <button
-                                                type="button"
-                                                onClick={() => setActiveSection('overview')}
-                                                className="w-full rounded-xl border border-emerald-200 bg-emerald-50 py-3 text-xs sm:text-sm font-semibold text-[#0b6b43] hover:bg-emerald-100 cursor-pointer"
-                                            >
-                                                ✓ Active on Account ({freePlan.booksCount} Books)
-                                            </button>
-                                        ) : (
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    if (!isAuthenticated) {
-                                                        redirectGuestToLoginForPlan(freePlan, true);
-                                                        return;
-                                                    }
-                                                    setActiveSection('overview');
-                                                }}
-                                                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-3 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
-                                            >
-                                                {isAuthenticated
-                                                    ? `Read ${freePlan.booksCount} Free Books`
-                                                    : `Sign In to Get Free Plan (${freePlan.booksCount} Books) →`}
-                                            </button>
-                                        )}
-                                    </div>
-                                </div>
-                            )}
-
-                            {showPaidCards &&
-                                limitedPaidPlans.map((pl, idx) => (
-                                    <div
-                                        key={pl.id}
-                                        className={`${showFreeCard && idx === 0 ? 'lg:col-span-7' : 'lg:col-span-7'
-                                            } relative rounded-2xl bg-gradient-to-br from-[#071f38] via-[#0a5b44] to-[#0d7a55] p-7 sm:p-8 text-white flex flex-col justify-between shadow-md`}
-                                    >
-                                        {idx === 0 && (
-                                            <div className="absolute -top-3 right-6 rounded-full bg-amber-400 px-3.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-950 shadow">
+                                    ) : (
+                                        <div
+                                            key={pl.id}
+                                            className="relative h-full rounded-2xl bg-gradient-to-br from-[#071f38] via-[#0a5b44] to-[#0d7a55] p-6 sm:p-7 text-white flex flex-col justify-between shadow-md min-w-0"
+                                        >
+                                            <div className="absolute -top-3 right-5 rounded-full bg-amber-400 px-3 py-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-950 shadow">
                                                 {pl.validityBadge}
                                             </div>
-                                        )}
 
-                                        <div className="space-y-5">
-                                            <div>
-                                                <span className="inline-block rounded bg-white/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-100">
-                                                    COMPLETE LIBRARY ACCESS
-                                                </span>
-                                                <h2 className="mt-3 text-2xl sm:text-3xl font-extrabold leading-tight">
-                                                    {pl.planName}
-                                                </h2>
-                                                <p className="mt-1.5 text-xs sm:text-sm text-emerald-50/90 leading-relaxed">
-                                                    {pl.description}
-                                                </p>
+                                            <div className="space-y-5">
+                                                <div>
+                                                    <span className="inline-block rounded bg-white/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-100">
+                                                        COMPLETE LIBRARY ACCESS
+                                                    </span>
+                                                    <h2 className="mt-3 text-2xl sm:text-3xl font-extrabold leading-tight break-words">
+                                                        {pl.planName}
+                                                    </h2>
+                                                    <p className="mt-1.5 text-xs sm:text-sm text-emerald-50/90 leading-relaxed min-h-[3.25rem]">
+                                                        {pl.description}
+                                                    </p>
+                                                </div>
+
+                                                <div className="border-b border-white/15 pb-5">
+                                                    <div className="flex items-baseline gap-2">
+                                                        <span className="text-4xl font-extrabold">
+                                                            {formatPlanCurrency(pl.price)}
+                                                        </span>
+                                                        <span className="text-xs text-emerald-100">/ year (Incl. Tax)</span>
+                                                    </div>
+                                                    <div className="mt-1 text-[11px] text-emerald-100/85">
+                                                        Duration: {pl.durationDays} days from subscription activation
+                                                    </div>
+                                                </div>
+
+                                                <ul className="space-y-3 text-xs sm:text-sm text-emerald-50">
+                                                    <li className="flex items-start gap-2.5">
+                                                        <span className="text-amber-300 font-bold">✓</span>
+                                                        <span>
+                                                            Complete Digital Library Access across <strong className="text-white">{pl.booksCount}</strong> included books &amp; journals
+                                                        </span>
+                                                    </li>
+                                                    <li className="flex items-start gap-2.5">
+                                                        <span className="text-amber-300 font-bold">✓</span>
+                                                        <span>Advanced Reading Experience with smooth, distraction-free navigation</span>
+                                                    </li>
+                                                    <li className="flex items-start gap-2.5">
+                                                        <span className="text-amber-300 font-bold">✓</span>
+                                                        <span>Light, Sepia &amp; Dark Reading Themes with adjustable typography</span>
+                                                    </li>
+                                                    <li className="flex items-start gap-2.5">
+                                                        <span className="text-amber-300 font-bold">✓</span>
+                                                        <span>Smart Bookmarks &amp; Reading History saved across your account</span>
+                                                    </li>
+                                                </ul>
                                             </div>
 
-                                            <div className="border-b border-white/15 pb-5">
-                                                <div className="flex items-baseline gap-2">
-                                                    <span className="text-4xl font-extrabold">
-                                                        {formatPlanCurrency(pl.price)}
-                                                    </span>
-                                                    <span className="text-xs text-emerald-100">/ year (Incl. Tax)</span>
-                                                </div>
-                                                <div className="mt-1 text-[11px] text-emerald-100/85">
-                                                    Duration: {pl.durationDays} days from subscription activation
-                                                </div>
+                                            <div className="pt-7">
+                                                {isAuthenticated && pl.isActive ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setActiveSection('overview')}
+                                                        className="w-full rounded-xl bg-white py-3.5 text-xs sm:text-sm font-bold text-[#0a6847] hover:bg-emerald-50 cursor-pointer"
+                                                    >
+                                                        ✓ Active Plan ({pl.booksCount} Books Included)
+                                                    </button>
+                                                ) : (
+                                                    <button
+                                                        type="button"
+                                                        disabled={subscribingPlanId === pl.id}
+                                                        onClick={() => {
+                                                            if (!isAuthenticated) {
+                                                                redirectGuestToLoginForPlan(pl, false);
+                                                                return;
+                                                            }
+                                                            setShowSubMgmt(false);
+                                                            setCheckoutPlan(pl.raw || pl);
+                                                        }}
+                                                        className="w-full rounded-xl bg-white py-3.5 text-xs sm:text-sm font-bold text-[#0a6847] hover:bg-emerald-50 cursor-pointer"
+                                                    >
+                                                        {subscribingPlanId === pl.id
+                                                            ? 'Processing...'
+                                                            : !isAuthenticated
+                                                                ? `Subscribe Now (${formatPlanCurrency(pl.price)} / year) →`
+                                                                : `Get Annual Access (${formatPlanCurrency(pl.price)} / year) →`}
+                                                    </button>
+                                                )}
                                             </div>
-
-                                            <ul className="space-y-3 text-xs sm:text-sm text-emerald-50">
-                                                <li className="flex items-start gap-2.5">
-                                                    <span className="text-amber-300 font-bold">✓</span>
-                                                    <span>
-                                                        Complete Digital Library Access across <strong className="text-white">{pl.booksCount}</strong> included books &amp; journals
-                                                    </span>
-                                                </li>
-                                                <li className="flex items-start gap-2.5">
-                                                    <span className="text-amber-300 font-bold">✓</span>
-                                                    <span>Advanced Reading Experience with smooth, distraction-free navigation</span>
-                                                </li>
-                                                <li className="flex items-start gap-2.5">
-                                                    <span className="text-amber-300 font-bold">✓</span>
-                                                    <span>Light, Sepia &amp; Dark Reading Themes with adjustable typography</span>
-                                                </li>
-                                                <li className="flex items-start gap-2.5">
-                                                    <span className="text-amber-300 font-bold">✓</span>
-                                                    <span>Smart Bookmarks &amp; Reading History saved across your account</span>
-                                                </li>
-                                            </ul>
                                         </div>
-
-                                        <div className="pt-7">
-                                            {isAuthenticated && pl.isActive ? (
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setActiveSection('overview')}
-                                                    className="w-full rounded-xl bg-white py-3.5 text-xs sm:text-sm font-bold text-[#0a6847] hover:bg-emerald-50 cursor-pointer"
-                                                >
-                                                    ✓ Active Plan ({pl.booksCount} Books Included)
-                                                </button>
-                                            ) : (
-                                                <button
-                                                    type="button"
-                                                    disabled={subscribingPlanId === pl.id}
-                                                    onClick={() => {
-                                                        if (!isAuthenticated) {
-                                                            redirectGuestToLoginForPlan(pl, false);
-                                                            return;
-                                                        }
-                                                        setShowSubMgmt(false);
-                                                        setCheckoutPlan(pl.raw || pl);
-                                                    }}
-                                                    className="w-full rounded-xl bg-white py-3.5 text-xs sm:text-sm font-bold text-[#0a6847] hover:bg-emerald-50 cursor-pointer"
-                                                >
-                                                    {subscribingPlanId === pl.id
-                                                        ? 'Processing...'
-                                                        : !isAuthenticated
-                                                            ? `Subscribe Now (${formatPlanCurrency(pl.price)} / year) →`
-                                                            : `Get Annual Access (${formatPlanCurrency(pl.price)} / year) →`}
-                                                </button>
-                                            )}
-                                        </div>
-                                    </div>
-                                ))}
-                        </div>
-
-                        {visiblePlans.length === 0 && !primaryPaidPlan && (
+                                    )
+                                )}
+                            </div>
+                        ) : (
                             <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
                                 No subscription plans available right now.
                             </div>
