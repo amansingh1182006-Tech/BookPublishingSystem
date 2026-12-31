@@ -497,17 +497,9 @@ const NON_REMEDY_WORDS = new Set([
     'keynotes rearranged and classified', 'leading remedies', 'materia medica',
     'bowel nosodes', 'abbreviations', 'glossary', 'how to use', 'acknowledgements',
     'acknowledgments', 'dedication', 'title page', 'cover', 'advertisement',
-    'constitution', 'mental', 'physical', 'modalities', 'relations', 'relationship',
-    'antidotes', 'complementary', 'inimical', 'dose', 'potency', 'generals',
-    'particulars', 'head', 'eyes', 'ears', 'nose', 'face', 'mouth', 'throat',
-    'stomach', 'abdomen', 'stool', 'rectum', 'urine', 'male', 'female',
-    'respiratory', 'heart', 'chest', 'back', 'extremities', 'sleep', 'fever', 'skin',
-    'vertigo', 'vision', 'hearing', 'teeth', 'larynx', 'cough', 'sputum', 'chill',
-    'heat', 'sweat', 'limbs', 'upper', 'lower', 'food', 'drink', 'food & drink',
-    'external throat', 'concordant reference', 'complete classic materia medica',
-    'symptom categories', 'extension and revision', 'source identity',
-    'classic materia medicas included', 'categories in rubrics', 'codes used',
-    'gradations', 'uses', 'caution'
+    'pages', 'page', 'constitution', 'mental', 'physical', 'modalities',
+    'relations', 'relationship', 'antidotes', 'complementary', 'inimical',
+    'dose', 'potency', 'generals', 'particulars', 'uses', 'caution'
 ]);
 
 const KNOWN_REMEDY_HINTS = new Set([
@@ -517,110 +509,48 @@ const KNOWN_REMEDY_HINTS = new Set([
     'aethusa', 'agaricinum', 'agaricus', 'agave', 'agnus', 'agraphis', 'agrimonia',
     'agrostemma', 'ailanthus', 'aletris', 'alfalfa', 'allium', 'alnus', 'aloe',
     'alstonia', 'alumen', 'alumina', 'aluminium', 'ambra', 'ambrosia', 'ammonium',
-    'ampelopsis', 'amphisbaena', 'amygdala', 'amygdalus', 'amylenum', 'anacardium',
-    'anagallis', 'anatherum', 'anemopsis', 'angophora', 'angustura', 'anhalonium',
-    'anilinum', 'anisum', 'anthemis', 'anthracinum', 'anthracokali', 'antimonium',
-    'antipyrinum', 'apis', 'apium', 'apocynum', 'apomorphinum', 'aqua', 'aquilegia',
-    'aragallus', 'aralia', 'aranea', 'arbutinum', 'arbutus', 'areca', 'argemone',
-    'argentum', 'aristolochia', 'arnica', 'arsenicum', 'arsenic', 'artemisia',
-    'arum', 'arundo', 'asafoetida', 'asarum', 'asclepias', 'asimina', 'asparagus',
-    'astacus', 'asterias', 'astragalus', 'athamanta', 'atriplex', 'atropinum',
-    'aurum', 'avena', 'azadirachta', 'bacillinum', 'badiaga', 'balsamum', 'baptisia',
-    'barosma', 'baryta', 'belladonna', 'bellis', 'benzenum', 'benzinum', 'benzoicum',
-    'berberis', 'beta', 'betonica', 'bismuthum', 'blatta', 'boldo', 'boletus',
-    'bombyx', 'borax', 'boricum', 'bothrops', 'botulinum', 'bovista', 'brachyglottis',
-    'bromium', 'brucea', 'bryonia', 'bufo', 'butyricum', 'cactus', 'cadmium',
-    'cahinca', 'cajuputum', 'caladium', 'calcarea', 'calculus', 'calendula',
-    'calotropis', 'caltha', 'camphora', 'canchalagua', 'cannabis', 'cantharis',
-    'capsicum', 'carbo', 'carbolicum', 'carboneum', 'carcinosinum', 'carduus',
-    'carlsbad', 'cascara', 'cascarilla', 'castanea', 'castor', 'castoreum',
-    'cataria', 'caulophyllum', 'causticum', 'ceanothus', 'cedron', 'cenchris',
-    'centaurea', 'cereus', 'cerium', 'cetraria', 'chamomilla', 'chaparro',
-    'chelidonium', 'chelone', 'chenopodium', 'chimaphila', 'china', 'chininum',
-    'chionanthus', 'chloralum', 'chloroformum', 'chlorum', 'cholesterinum',
-    'chromicum', 'chrysanthemum', 'chrysarobinum', 'cicuta', 'cimex', 'cimicifuga',
-    'cina', 'cineraria', 'cinnabaris', 'cinnamomum', 'cistus', 'citricum', 'citrus',
-    'clematis', 'cobaltum', 'coca', 'cocainum', 'coccinella', 'cocculus', 'coccus',
-    'cochlearia', 'codeinum', 'coffea', 'coffeinum', 'colchicum', 'collinsonia',
-    'colocynthis', 'comocladia', 'conchiolinum', 'conium', 'convallaria', 'copaiva',
-    'corallium', 'corallorhiza', 'cornus', 'corydalis', 'cotyledon', 'crataegus',
-    'crocus', 'crotalus', 'croton', 'cubeba', 'cucurbita', 'culex', 'cundurango',
-    'cuphea', 'cuprum', 'curare', 'cyclamen', 'cypripedium', 'daphne', 'datura',
-    'derris', 'dictamnus', 'digitalis', 'dioscorea', 'diosma', 'diphtherinum',
-    'dipodium', 'dirca', 'dolichos', 'doryphora', 'drosera', 'duboisia', 'dulcamara',
-    'echinacea', 'elaeis', 'elaps', 'elaterium', 'electricitas', 'eosinum',
-    'epigaea', 'epiphegus', 'equisetum', 'eranthis', 'erechtites', 'erigeron',
-    'eriodictyon', 'eryngium', 'eschscholzia', 'ether', 'eucalyptus', 'eugenia',
-    'euonymus', 'eupatorium', 'euphorbia', 'euphorbium', 'euphrasia', 'eupionum',
-    'fabiana', 'fagopyrum', 'fel', 'ferrum', 'ficus', 'filix', 'fluoricum',
-    'formalinum', 'formica', 'formicum', 'franciscea', 'fraxinus', 'fuchsinum',
-    'fucus', 'fuligo', 'gadus', 'galanthus', 'galega', 'galium', 'gallicum',
-    'gambogia', 'gastein', 'gaultheria', 'gelsemium', 'genista', 'gentiana',
-    'geranium', 'gettysburg', 'geum', 'ginseng', 'glechoma', 'glonoinum',
-    'glycerinum', 'gnaphalium', 'gossypium', 'granatum', 'graphites', 'gratiola',
-    'grindelia', 'guaco', 'guaiacum', 'guano', 'guarana', 'guarea', 'gunpowder',
-    'gymnocladus', 'haemotoxylum', 'hamamelis', 'hecla', 'hedeoma', 'hedera',
-    'helianthus', 'heliotropium', 'helleborus', 'heloderma', 'helonias', 'hepar',
-    'hepatica', 'heracleum', 'hippomanes', 'hippozaeninum', 'hippuricum',
-    'hoang', 'hoitzia', 'homarus', 'hura', 'hydrangea', 'hydrastinum', 'hydrastis',
-    'hydrobromicum', 'hydrocotyle', 'hydrocyanicum', 'hydrophyllum', 'hyoscyaminum',
-    'hyoscyamus', 'hypericum', 'iberis', 'ichthyolum', 'ictodes', 'ignatia',
-    'ilex', 'indigo', 'indium', 'indolum', 'ingluvinum', 'insulinum', 'inula',
-    'iodoformum', 'iodum', 'ipecacuanha', 'ipomoea', 'iridium', 'iris', 'jaborandi',
-    'jacaranda', 'jalapa', 'jatropha', 'jonesia', 'juglans', 'juncus', 'juniperus',
-    'justicia', 'kalium', 'kalmia', 'kaolinum', 'karaka', 'kreosotum', 'laburnum',
-    'lac', 'lachesis', 'lachnanthes', 'lacticum', 'lactuca', 'lamium', 'lapis',
-    'lappa', 'lathyrus', 'latrodectus', 'laurocerasus', 'lecithinum', 'ledum',
-    'lemna', 'leonurus', 'lepidium', 'leptandra', 'levico', 'liatris', 'lilium',
-    'limulus', 'linaria', 'linum', 'lithium', 'lobelia', 'lolium', 'lonicera',
-    'lupulus', 'lycopersicon', 'lycopodium', 'lycopus', 'lyssinum', 'macrozamia',
-    'magnesium', 'magnetis', 'magnolia', 'malandrinum', 'malaria', 'mancinella',
-    'manganum', 'mangifera', 'marrubium', 'medorrhinum', 'medusa', 'mel',
-    'melilotus', 'menispermum', 'mentha', 'mentholum', 'menyanthes', 'mephitis',
-    'mercurialis', 'mercurius', 'methanol', 'methylenum', 'mezereum', 'micromeria',
-    'millefolium', 'mitchella', 'momordica', 'morphinum', 'moschus', 'murex',
-    'muriaticum', 'muscarinum', 'mygale', 'myosotis', 'myrica', 'myristica',
-    'myrtus', 'nabalus', 'naja', 'naphthalinum', 'narcissus', 'natrium', 'niccolum',
-    'nicotinum', 'nitri', 'nitricum', 'nitromuriaticum', 'nuphar', 'nux',
-    'nyctanthes', 'nymphaea', 'ocimum', 'oenanthe', 'oleander', 'oleum', 'oniscus',
-    'onosmodium', 'oophorinum', 'operculina', 'opium', 'opuntia', 'oreodaphne',
-    'origanum', 'ornithogalum', 'osmium', 'ostrya', 'ovi', 'oxalicum', 'oxydendrum',
-    'oxytropis', 'paeonia', 'palladium', 'papaya', 'paraffinum', 'pareira',
-    'paris', 'parthenium', 'passiflora', 'pecten', 'pediculus', 'penthorum',
-    'pertussinum', 'petroleum', 'petroselinum', 'phaseolus', 'phellandrium',
-    'phosphoricum', 'phosphorus', 'physalis', 'physostigma', 'phytolacca',
-    'picricum', 'pimpinella', 'pinus', 'piper', 'piscidia', 'pituitaria', 'pix',
-    'plantago', 'platanus', 'platinum', 'plumbum', 'podophyllum', 'polygonum',
-    'polymnia', 'polyporus', 'populus', 'primula', 'propylaminum', 'prunus',
-    'psorinum', 'ptelea', 'pulex', 'pulmo', 'pulsatilla', 'pyrogenium', 'pyrus',
-    'quassia', 'quebracho', 'quercus', 'quillaja', 'radium', 'ranunculus',
-    'raphanus', 'ratanhia', 'rhamnus', 'rheum', 'rhodium', 'rhododendron', 'rhus',
-    'ricinus', 'robinia', 'rosa', 'rosmarinus', 'rumex', 'ruta', 'sabadilla',
-    'sabal', 'sabina', 'saccharum', 'salicylicum', 'salix', 'salolum', 'salvia',
-    'sambucus', 'sanguinaria', 'sanguinarinum', 'sanguisorba', 'sanicula',
-    'santoninum', 'saponaria', 'saponinum', 'sarcolacticum', 'sarothamnus',
-    'sarracenia', 'sarsaparilla', 'saxonitum', 'scolopendra', 'scopolaminum',
-    'scrophularia', 'scutellaria', 'secale', 'sedum', 'selenium', 'sempervivum',
-    'senecio', 'senega', 'senna', 'sepia', 'serum', 'silica', 'silphium',
-    'sinapis', 'skatolum', 'skookum', 'slag', 'solanum', 'solidago', 'spigelia',
-    'spiraea', 'spiranthes', 'spongia', 'squilla', 'stannum', 'staphisagria',
-    'staphylococcinum', 'stellaria', 'sterculia', 'sticta', 'stigmata', 'stillingia',
-    'stramonium', 'strontium', 'strophanthus', 'strychninum', 'strychnos',
-    'succinicum', 'succinum', 'sulfonalum', 'sulphur', 'sulphuricum',
-    'sulphurosum', 'sumbul', 'symphoricarpus', 'symphytum', 'syphilinum',
-    'syzygium', 'tabacum', 'tanacetum', 'tannicum', 'taraxacum', 'tarentula',
-    'tartaricum', 'taxus', 'tela', 'tellurium', 'terebinthina', 'tetradymitum',
-    'teucrium', 'thallium', 'thea', 'theridion', 'thiosinaminum', 'thlaspi',
-    'thuja', 'thymolum', 'thymus', 'thyreoidinum', 'tilia', 'titanium', 'tongo',
-    'torula', 'toxicophis', 'trachinus', 'triatoma', 'tribulus', 'trifolium',
-    'trillium', 'trinitrotoluenum', 'trional', 'triosteum', 'triticum',
-    'trombidium', 'tuberculinum', 'turnera', 'tussilago', 'ulmus', 'upas',
-    'uranium', 'urea', 'uricum', 'urinum', 'urtica', 'usnea', 'ustilago', 'uva',
-    'vaccininum', 'valeriana', 'vanadium', 'vanilla', 'variolinum', 'veratrum',
-    'verbascum', 'verbena', 'vesicaria', 'vespa', 'viburnum', 'vinca', 'viola',
-    'vipera', 'viscum', 'vitex', 'vitrum', 'weisbaden', 'wyethia', 'x-ray',
-    'xanthorrhiza', 'xanthorrhoea', 'xanthoxylum', 'xerophyllum', 'yohimbinum',
-    'yucca', 'zea', 'zincum', 'zingiber', 'zizia'
+    'anacardium', 'anagallis', 'anatherum', 'anemopsis', 'angustura', 'antimonium',
+    'apis', 'apium', 'apocynum', 'aralia', 'aranea', 'argentum', 'aristolochia',
+    'arnica', 'arsenicum', 'arsenic', 'artemisia', 'arum', 'asafoetida', 'asarum',
+    'asclepias', 'asparagus', 'asterias', 'aurum', 'avena', 'bacillinum', 'badiaga',
+    'baptisia', 'baryta', 'belladonna', 'bellis', 'benzoicum', 'berberis', 'bismuthum',
+    'borax', 'boricum', 'bovista', 'bromium', 'bryonia', 'bufo', 'cactus', 'cadmium',
+    'caladium', 'calcarea', 'calendula', 'camphora', 'cannabis', 'cantharis',
+    'capsicum', 'carbo', 'carbolicum', 'carcinosinum', 'carduus', 'caulophyllum',
+    'causticum', 'ceanothus', 'cedron', 'chamomilla', 'chelidonium', 'chimaphila',
+    'china', 'chininum', 'chionanthus', 'cicuta', 'cimex', 'cimicifuga', 'cina',
+    'cinnabaris', 'clematis', 'cobaltum', 'coca', 'cocculus', 'coffea', 'colchicum',
+    'collinsonia', 'colocynthis', 'conium', 'convallaria', 'corallium', 'crataegus',
+    'crocus', 'crotalus', 'croton', 'cubeba', 'cuprum', 'cyclamen', 'cypripedium',
+    'digitalis', 'dioscorea', 'diphtherinum', 'dolichos', 'drosera', 'dulcamara',
+    'echinacea', 'elaps', 'equisetum', 'erigeron', 'eryngium', 'eucalyptus',
+    'eupatorium', 'euphorbia', 'euphrasia', 'ferrum', 'fluoricum', 'formica',
+    'gambogia', 'gaultheria', 'gelsemium', 'gentiana', 'geranium', 'ginseng',
+    'glonoinum', 'gnaphalium', 'graphites', 'grindelia', 'guaiacum', 'hamamelis',
+    'helleborus', 'helonias', 'hepar', 'hydrastis', 'hydrocotyle', 'hydrocyanicum',
+    'hyoscyamus', 'hypericum', 'ignatia', 'iodum', 'ipecacuanha', 'iris', 'jaborandi',
+    'jalapa', 'juglans', 'kalium', 'kalmia', 'kreosotum', 'lac', 'lachesis',
+    'lachnanthes', 'lacticum', 'lactuca', 'lapathum', 'ledum', 'lemna', 'leptandra',
+    'lilium', 'lithium', 'lobelia', 'lycopodium', 'lycopus', 'lyssinum', 'magnesium',
+    'manganum', 'medorrhinum', 'melilotus', 'menispermum', 'mentha', 'mercurius',
+    'mezereum', 'millefolium', 'mitchella', 'morphinum', 'moschus', 'murex',
+    'muriaticum', 'naja', 'natrium', 'niccolum', 'nitricum', 'nux', 'ocimum',
+    'oleander', 'opium', 'origanum', 'oxalicum', 'paeonia', 'palladium', 'pareira',
+    'passiflora', 'petroleum', 'petroselinum', 'phosphoricum', 'phosphorus',
+    'phytolacca', 'picricum', 'plantago', 'platinum', 'plumbum', 'podophyllum',
+    'polygonum', 'populus', 'psorinum', 'ptelea', 'pulsatilla', 'pyrogenium',
+    'ranunculus', 'raphanus', 'ratanhia', 'rhamnus', 'rheum', 'rhododendron',
+    'rhus', 'ricinus', 'robinia', 'rumex', 'ruta', 'sabadilla', 'sabal', 'sabina',
+    'saccharum', 'salicylicum', 'sambucus', 'sanguinaria', 'sanicula', 'sarsaparilla',
+    'scilla', 'secale', 'selenium', 'senecio', 'senega', 'sepia', 'silica',
+    'sinapis', 'spigelia', 'spongia', 'stannum', 'staphisagria', 'sticta',
+    'stillingia', 'stramonium', 'strontium', 'strophanthus', 'sulphur',
+    'sulphuricum', 'sumbul', 'symphytum', 'syphilinum', 'tabacum', 'taraxacum',
+    'tarentula', 'tartaricum', 'taxus', 'terebinthina', 'teucrium', 'theridion',
+    'thlaspi', 'thuja', 'tilia', 'trifolium', 'trillium', 'tuberculinum',
+    'tussilago', 'uranium', 'urtica', 'ustilago', 'uva', 'valeriana', 'variolinum',
+    'veratrum', 'verbascum', 'vespa', 'viburnum', 'vinca', 'viola', 'vipera',
+    'viscum', 'wyethia', 'xanthoxylum', 'yucca', 'zincum', 'zingiber'
 ]);
 
 function stripRunningNumbers(rawTitle) {
@@ -629,10 +559,13 @@ function stripRunningNumbers(rawTitle) {
             const map = { 'а': 'a', 'о': 'o', 'е': 'e', 'р': 'p', 'с': 'c', 'х': 'x', 'і': 'i' };
             return map[ch] || '';
         })
-        .replace(/\s+/g, ' ')
-        .replace(/^\s*\d{1,4}[\s\.\-\:\)]+/g, '')
-        .replace(/[\s\.\-\:\(]+\d{1,4}\s*$/g, '')
-        .replace(/\s+\d{1,4}(?=\s|$)/g, '')
+        .replace(/[«»„“”]/g, '"')
+        .replace(/[\u2013\u2014]/g, '-')
+        .replace(/\.{2,}|…+/g, ' ')
+        .replace(/\b\d{1,4}\s*-\s*\d{1,4}\b/g, ' ')
+        .replace(/^\s*[\d\.\-\:\)\(\[\]]+\s*/g, '')
+        .replace(/\s*[\d\.\-\:\)\(\[\]]+\s*$/g, '')
+        .replace(/\s+\d{1,4}(?=\s|$)/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
 }
@@ -659,16 +592,49 @@ function escapeRegExp(str) {
     return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function isGarbledOcrLine(text) {
+    const t = String(text || '').trim();
+    if (!t) return true;
+    if (/\.{4,}|…{2,}/.test(t) && /\d{1,4}\s*-\s*\d{1,4}/.test(t)) return true;
+
+    const tokens = t.split(/\s+/).filter(Boolean);
+    if (tokens.length >= 4) {
+        const weirdTokens = tokens.filter(tok => {
+            const clean = tok.replace(/[^A-Za-z]/g, '');
+            if (clean.length < 2) return false;
+            const vowels = (clean.match(/[aeiouyAEIOUY]/g) || []).length;
+            const ratio = vowels / clean.length;
+            const mixedCaseWeird = /[a-z][A-Z]{2,}|[A-Z]{3,}[a-z]{1,2}[A-Z]{2,}/.test(tok);
+            return (clean.length >= 5 && ratio < 0.16) || mixedCaseWeird;
+        });
+        if (weirdTokens.length / tokens.length > 0.35) return true;
+    }
+    return false;
+}
+
+function cleanExtractedText(text) {
+    return String(text || '')
+        .replace(/[«»„“”]/g, '"')
+        .replace(/[\u2013\u2014]/g, '-')
+        .replace(/\.{3,}|…+/g, ' ')
+        .replace(/(\b[A-Za-z]{2,})-\s+([a-z]{2,}\b)/g, '$1$2')
+        .replace(/\b\d{1,4}\s*-\s*\d{1,4}\b/g, ' ')
+        .replace(/\s+([,.;:!?])/g, '$1')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
 function isLikelyRemedyTitle(rawTitle) {
     const cleaned = stripRunningNumbers(rawTitle)
         .replace(/\[[^\]]*\]/g, '')
         .replace(/^[\.\-\)\(·…|]+|[\.\-\)\(·…|]+$/g, '')
         .trim();
 
-    if (cleaned.length < 3 || cleaned.length > 68) return false;
+    if (cleaned.length < 3 || cleaned.length > 60) return false;
     if (!/[A-Za-z]{3,}/.test(cleaned)) return false;
     if (/\d/.test(cleaned)) return false;
     if (/https?:\/\/|www\.|@|fax:|tel:|email:|isbn/i.test(cleaned)) return false;
+    if (isGarbledOcrLine(cleaned)) return false;
 
     const lower = cleaned.toLowerCase();
     if (NON_REMEDY_WORDS.has(lower)) return false;
@@ -678,14 +644,14 @@ function isLikelyRemedyTitle(rawTitle) {
     }
 
     const words = cleaned.split(/\s+/).filter(Boolean);
-    if (words.length > 5) return false;
+    if (words.length > 4) return false;
 
     const firstWord = words[0].toLowerCase().replace(/[^a-z-]/g, '');
     if (KNOWN_REMEDY_HINTS.has(firstWord)) return true;
 
     const isLatinEnding = /(um|a|is|us|inum|ica|ia|ium|ena|ora|as|es|os|ax|ix|ox|ux|ex|ans|ens|itis|oid)$/.test(firstWord);
     const allWordsAlpha = words.every(w => /^[A-Za-z\-\.'()]+$/.test(w));
-    return allWordsAlpha && isLatinEnding && words.length <= 4;
+    return allWordsAlpha && isLatinEnding && words.length <= 3;
 }
 
 function buildStructuredLinesFromItems(items) {
@@ -737,8 +703,9 @@ function buildStructuredLinesFromItems(items) {
 
         for (const row of rows) {
             row.parts.sort((a, b) => a.x - b.x);
-            const text = row.parts.map(p => p.str).join(' ').replace(/\s+/g, ' ').trim();
-            if (text.length > 0) {
+            const rawJoined = row.parts.map(p => p.str).join(' ');
+            const text = cleanExtractedText(rawJoined);
+            if (text.length > 0 && !isGarbledOcrLine(text)) {
                 allLines.push({ text, maxH: row.maxH });
             }
         }
@@ -748,67 +715,77 @@ function buildStructuredLinesFromItems(items) {
 }
 
 function classifyLineType(line, maxH, remedyTitle) {
-    const trimmed = line.trim();
-    const isAllCaps = trimmed === trimmed.toUpperCase() && /[A-Z]{3,}/.test(trimmed) && trimmed.length <= 75;
+    const trimmed = stripRunningNumbers(line);
+    if (!trimmed) return 'paragraph';
+    const isAllCaps = trimmed === trimmed.toUpperCase() && /[A-Z]{3,}/.test(trimmed) && trimmed.length <= 65;
     const isRemedyMatch = remedyTitle && normalizeRemedyKey(trimmed) === normalizeRemedyKey(remedyTitle);
-    const isHeadingColon = /^[A-Za-z][A-Za-z\s\-]{1,40}:$/.test(trimmed);
-    const isSubSection = NON_REMEDY_WORDS.has(trimmed.toLowerCase()) || (maxH >= 13 && trimmed.length <= 80);
+    const isHeadingColon = /^[A-Za-z][A-Za-z\s\-]{1,35}:$/.test(trimmed);
+    const isSubSection = maxH >= 13.5 && trimmed.length <= 65 && !/[.!?]$/.test(trimmed);
 
     if (isRemedyMatch) return 'remedy-title';
     if (isAllCaps || isSubSection || isHeadingColon) return 'heading';
     return 'paragraph';
 }
 
+async function renderPdfPageToDataUrl(pdf, pg, scale = 0.85) {
+    try {
+        const page = await pdf.getPage(pg);
+        const viewport = page.getViewport({ scale });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.floor(viewport.width));
+        canvas.height = Math.max(1, Math.floor(viewport.height));
+        const ctx = canvas.getContext('2d', { alpha: false });
+        if (!ctx) {
+            try { page.cleanup(); } catch (_) { }
+            return '';
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        try { page.cleanup(); } catch (_) { }
+        return canvas.toDataURL('image/jpeg', 0.72);
+    } catch (_) {
+        return '';
+    }
+}
+
 function SecurePdfViewerModal({ book, onClose }) {
     const readerScrollRef = useRef(null);
-    const pdfContainerRef = useRef(null);
-    const cardRefs = useRef({});
-    const canvasRefs = useRef({});
-    const canvasElMapRef = useRef({});
-    const renderTasksRef = useRef({});
-    const renderedKeyRef = useRef({});
-    const renderSeqRef = useRef({});
     const pdfDocRef = useRef(null);
     const pageNumberRef = useRef(1);
-    const isProgrammaticScrollRef = useRef(false);
-    const jumpLockTimerRef = useRef(null);
-    const pendingScrollPageRef = useRef(null);
-    const scrollRafRef = useRef(null);
-    const zoomCommitTimerRef = useRef(null);
-    const zoomRef = useRef(1.0);
-    const containerWidthRef = useRef(920);
     const searchDebounceRef = useRef(null);
     const searchAbortRef = useRef({ cancelled: false });
     const scanAbortRef = useRef({ cancelled: false });
+    const fullBookAbortRef = useRef({ cancelled: false });
     const pageLinesCacheRef = useRef(new Map());
     const textCacheRef = useRef(new Map());
     const tocCacheRef = useRef(new Map());
     const remedyContentCacheRef = useRef(new Map());
+    const fullBookCacheRef = useRef(new Map());
 
     const [loading, setLoading] = useState(true);
     const [errorMsg, setErrorMsg] = useState('');
     const [numPages, setNumPages] = useState(0);
     const [pageNumber, setPageNumber] = useState(1);
     const [pageInput, setPageInput] = useState('1');
-    const [anchorPage, setAnchorPage] = useState(1);
-    const [jumpSeq, setJumpSeq] = useState(0);
-    const [pageAspect, setPageAspect] = useState(1.38);
-    const [containerWidth, setContainerWidth] = useState(920);
-    const [readyPages, setReadyPages] = useState({});
-    const [pageOffset, setPageOffset] = useState(0);
 
-    const [viewMode, setViewMode] = useState('text');
+    // Open Full PDF reader first by default; Remedies opens when user clicks Remedies
+    const [viewMode, setViewMode] = useState('full-text');
+    const [sidebarTab, setSidebarTab] = useState('full-text');
 
     const [remedies, setRemedies] = useState([]);
     const [selectedRemedyIndex, setSelectedRemedyIndex] = useState(0);
     const [tocSource, setTocSource] = useState('none');
     const [selectedLetter, setSelectedLetter] = useState('ALL');
-    const [sidebarTab, setSidebarTab] = useState('remedies');
     const [mappingProgress, setMappingProgress] = useState(0);
     const [scannedPagesCount, setScannedPagesCount] = useState(0);
 
     const [remedyBlocks, setRemedyBlocks] = useState([]);
     const [loadingRemedyText, setLoadingRemedyText] = useState(false);
+
+    const [fullBookBlocks, setFullBookBlocks] = useState([]);
+    const [loadingFullBook, setLoadingFullBook] = useState(false);
+    const [fullBookProgress, setFullBookProgress] = useState(0);
 
     const [searchQuery, setSearchQuery] = useState('');
     const [searching, setSearching] = useState(false);
@@ -818,13 +795,7 @@ function SecurePdfViewerModal({ book, onClose }) {
     const [showSearchDropdown, setShowSearchDropdown] = useState(false);
     const [searchStatus, setSearchStatus] = useState('');
 
-    const MIN_ZOOM = 0.5;
-    const MAX_ZOOM = 2.5;
-    const ZOOM_STEP = 0.15;
-    const [zoomLevel, setZoomLevel] = useState(1.0);
-    const [committedZoom, setCommittedZoom] = useState(1.0);
     const [fontSizePx, setFontSizePx] = useState(18);
-
     const [readingMode, setReadingMode] = useState('normal');
     const [showSidebar, setShowSidebar] = useState(() =>
         typeof window !== 'undefined' ? window.innerWidth >= 768 : true
@@ -839,9 +810,6 @@ function SecurePdfViewerModal({ book, onClose }) {
         requestAnimationFrame(() => {
             if (readerScrollRef.current) readerScrollRef.current.scrollTop = 0;
         });
-        setTimeout(() => {
-            if (readerScrollRef.current) readerScrollRef.current.scrollTop = 0;
-        }, 40);
     }, []);
 
     const realId = typeof book === 'object' && book !== null
@@ -879,48 +847,22 @@ function SecurePdfViewerModal({ book, onClose }) {
         } catch (_) { }
     }, [bookmarkStorageKey, bookmarks]);
 
-    const bookTitle = book?.itemName || book?.ItemName || book?.title || 'Book View';
+    const bookTitle = toTitleCase(book?.itemName || book?.ItemName || book?.title || 'Book View') || 'Book View';
     const bookAuthor = book?.authorName || book?.AuthorName || book?.author || 'Publisher';
     const coverUrl = book?.coverUrl || book?.coverImage || book?.thumbnail || book?.imageUrl || book?.image || '';
     const alphabet = useMemo(() => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''), []);
 
     useEffect(() => { pageNumberRef.current = pageNumber; }, [pageNumber]);
-    useEffect(() => { zoomRef.current = zoomLevel; }, [zoomLevel]);
     useEffect(() => { try { ensurePdfWorker(); } catch (_) { } }, []);
 
     useEffect(() => {
         return () => {
             searchAbortRef.current.cancelled = true;
             scanAbortRef.current.cancelled = true;
+            fullBookAbortRef.current.cancelled = true;
             if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
-            if (zoomCommitTimerRef.current) clearTimeout(zoomCommitTimerRef.current);
-            if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
-            if (jumpLockTimerRef.current) clearTimeout(jumpLockTimerRef.current);
         };
     }, []);
-
-    useEffect(() => {
-        const el = pdfContainerRef.current;
-        if (!el) return;
-        const updateW = () => {
-            const w = Math.max(280, el.clientWidth - 24);
-            containerWidthRef.current = w;
-            setContainerWidth(w);
-        };
-        updateW();
-
-        let ro = null;
-        if (typeof ResizeObserver !== 'undefined') {
-            ro = new ResizeObserver(() => updateW());
-            ro.observe(el);
-        } else {
-            window.addEventListener('resize', updateW);
-        }
-        return () => {
-            if (ro) ro.disconnect();
-            else window.removeEventListener('resize', updateW);
-        };
-    }, [viewMode]);
 
     const modeStyles = useMemo(() => {
         if (readingMode === 'dark') {
@@ -930,7 +872,7 @@ function SecurePdfViewerModal({ book, onClose }) {
                 barBg: 'bg-[#0f1722] border-[#233246] text-slate-100',
                 chipBg: 'bg-[#1f2d3d] text-slate-100 hover:bg-[#2a3d52]',
                 headingColor: 'text-amber-300 border-[#2c3f57]',
-                canvasFilter: 'invert(0.91) hue-rotate(185deg) saturate(0.75) contrast(0.96)'
+                imageFilter: 'invert(0.91) hue-rotate(185deg) saturate(0.75) contrast(0.96)'
             };
         }
         if (readingMode === 'brown') {
@@ -940,7 +882,7 @@ function SecurePdfViewerModal({ book, onClose }) {
                 barBg: 'bg-[#efe9da] border-[#ddd2bc] text-[#2b241c]',
                 chipBg: 'bg-[#e6decb] text-[#2b241c] hover:bg-[#dbd0b7]',
                 headingColor: 'text-[#6b1d36] border-[#e2d8c3]',
-                canvasFilter: 'sepia(0.28) brightness(0.97) contrast(0.98)'
+                imageFilter: 'sepia(0.28) brightness(0.97) contrast(0.98)'
             };
         }
         return {
@@ -949,22 +891,9 @@ function SecurePdfViewerModal({ book, onClose }) {
             barBg: 'bg-white border-slate-200 text-slate-800',
             chipBg: 'bg-slate-100 text-slate-800 hover:bg-slate-200',
             headingColor: 'text-[#7a1c3b] border-slate-200',
-            canvasFilter: 'none'
+            imageFilter: 'none'
         };
     }, [readingMode]);
-
-    const applyZoom = useCallback((nextZoom) => {
-        const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(Number(nextZoom).toFixed(2))));
-        const currentPage = pageNumberRef.current || 1;
-        pendingScrollPageRef.current = currentPage;
-        zoomRef.current = clamped;
-        setZoomLevel(clamped);
-
-        if (zoomCommitTimerRef.current) clearTimeout(zoomCommitTimerRef.current);
-        zoomCommitTimerRef.current = setTimeout(() => {
-            setCommittedZoom(clamped);
-        }, 180);
-    }, []);
 
     const getPageLines = useCallback(async (pg) => {
         if (pageLinesCacheRef.current.has(pg)) return pageLinesCacheRef.current.get(pg);
@@ -1044,115 +973,6 @@ function SecurePdfViewerModal({ book, onClose }) {
         }
     }, []);
 
-    const parseRemediesFromItems = useCallback((pagesItems) => {
-        const list = [];
-        const seen = new Set();
-
-        for (const { items } of pagesItems) {
-            const lines = buildStructuredLinesFromItems(items);
-            for (let i = 0; i < lines.length; i++) {
-                const line = lines[i].text.replace(/\|/g, ' ').replace(/\s+/g, ' ').trim();
-                if (!line || /^contents$/i.test(line) || /^[ivxlcdm]+$/i.test(line)) continue;
-
-                // Skip cross-reference only entries like "[in Acon.]"
-                if (/^\[in\s+/i.test(line)) continue;
-
-                // Match "Abies canadensis ...... 1" or "Abies canadensis 1"
-                let title = '';
-                let printedPage = NaN;
-
-                const mEnd = line.match(/^(.*?)\s*(?:[\.·…\-–—]{1,}|\s{2,})\s*(\d{1,4})\s*$/);
-                const mStart = line.match(/^(\d{1,4})\s+([A-Za-z][A-Za-z\s\-\.\(\)\[\]']+)$/);
-
-                if (mEnd) {
-                    title = mEnd[1].trim();
-                    printedPage = parseInt(mEnd[2], 10);
-                } else if (mStart) {
-                    printedPage = parseInt(mStart[1], 10);
-                    title = mStart[2].trim();
-                } else {
-                    // Handle multi-line Contents entries where page number is on next line
-                    const nextLine = lines[i + 1]?.text?.trim() || '';
-                    if (/^\d{1,4}$/.test(nextLine) && isLikelyRemedyTitle(line)) {
-                        title = line;
-                        printedPage = parseInt(nextLine, 10);
-                    }
-                }
-
-                if (!title || !Number.isFinite(printedPage) || printedPage < 1) continue;
-
-                // Clean trailing abbreviations/dots/brackets
-                title = title
-                    .replace(/\[[^\]]*\]/g, '')
-                    .replace(/[\.·…\-–—]+$/g, '')
-                    .replace(/\s+/g, ' ')
-                    .trim();
-
-                if (!isLikelyRemedyTitle(title)) continue;
-
-                const formatted = toTitleCase(title);
-                const key = normalizeRemedyKey(formatted);
-                if (!key || seen.has(key)) continue;
-                seen.add(key);
-
-                list.push({ title: formatted, printedPage });
-            }
-        }
-        return list;
-    }, []);
-
-    const mapRemediesWithVerification = useCallback(async (pdf, rawList, scanStartPage, isCancelled) => {
-        if (!pdf || !rawList.length) return { mapped: [], offset: 0 };
-        const total = pdf.numPages;
-        const startPg = Math.max(1, Math.min(total, scanStartPage));
-
-        const offsetVotes = new Map();
-        const samples = rawList.filter((_, idx) => idx % Math.max(1, Math.floor(rawList.length / 24)) === 0).slice(0, 24);
-
-        for (const item of samples) {
-            if (isCancelled()) return { mapped: [], offset: 0 };
-            const tokens = normalizeRemedyKey(item.title).split(/\s+/).filter(t => t.length >= 4);
-            const targetToken = tokens[0] || '';
-            if (!targetToken) continue;
-
-            const expectedMin = Math.max(startPg, item.printedPage);
-            const scanEnd = Math.min(total, expectedMin + 450);
-
-            for (let pg = expectedMin; pg <= scanEnd; pg++) {
-                const txt = (await getPageNormalizedText(pg)).toLowerCase();
-                if (txt && new RegExp(`\\b${escapeRegExp(targetToken)}\\b`, 'i').test(txt)) {
-                    const diff = pg - item.printedPage;
-                    if (diff >= -5 && diff <= 500) {
-                        offsetVotes.set(diff, (offsetVotes.get(diff) || 0) + 1);
-                    }
-                    break;
-                }
-            }
-        }
-
-        let bestOffset = 0;
-        let bestVotes = 0;
-        for (const [diff, count] of offsetVotes.entries()) {
-            if (count > bestVotes || (count === bestVotes && Math.abs(diff) < Math.abs(bestOffset))) {
-                bestVotes = count;
-                bestOffset = diff;
-            }
-        }
-
-        const mapped = rawList.map(r => {
-            const systemPage = Math.max(1, Math.min(total, r.printedPage + bestOffset));
-            return {
-                title: r.title,
-                printedPage: r.printedPage,
-                systemPage,
-                initial: r.title.charAt(0).toUpperCase(),
-                verified: bestVotes > 0
-            };
-        });
-
-        return { mapped, offset: bestOffset };
-    }, [getPageNormalizedText]);
-
     const scanAllRemediesFullBook = useCallback(async (pdf, seedRemedies, token, onBatchUpdate) => {
         const total = pdf.numPages;
         const merged = [];
@@ -1161,7 +981,7 @@ function SecurePdfViewerModal({ book, onClose }) {
         for (const r of seedRemedies) {
             const title = toTitleCase(r.title);
             const key = normalizeRemedyKey(title);
-            if (!key || seenKeys.has(key)) continue;
+            if (!key || seenKeys.has(key) || !isLikelyRemedyTitle(title)) continue;
             seenKeys.add(key);
             merged.push({ ...r, title });
         }
@@ -1176,17 +996,16 @@ function SecurePdfViewerModal({ book, onClose }) {
                 if (token.cancelled) break;
                 const lines = await getPageLines(pg);
 
-                const candidateLimit = Math.min(lines.length, 14);
+                const candidateLimit = Math.min(lines.length, 10);
                 for (let i = 0; i < candidateLimit; i++) {
                     const { text: line, maxH } = lines[i];
-                    if (!line || line.length > 72) continue;
-                    if (/^contents$/i.test(line.trim())) continue;
+                    if (!line || line.length > 60) continue;
 
                     const cleanedLine = stripRunningNumbers(line);
                     const isAllCaps = cleanedLine === cleanedLine.toUpperCase() && /[A-Z]{3,}/.test(cleanedLine);
-                    const isLargeHeading = maxH >= 12.5;
+                    const isLargeHeading = maxH >= 13;
                     const firstWord = cleanedLine.split(/\s+/)[0]?.toLowerCase().replace(/[^a-z-]/g, '') || '';
-                    const isKnownHint = KNOWN_REMEDY_HINTS.has(firstWord) && i < 6;
+                    const isKnownHint = KNOWN_REMEDY_HINTS.has(firstWord) && i < 5;
 
                     if ((isAllCaps || isLargeHeading || isKnownHint) && isLikelyRemedyTitle(cleanedLine)) {
                         const title = toTitleCase(cleanedLine);
@@ -1235,26 +1054,15 @@ function SecurePdfViewerModal({ book, onClose }) {
             const nextRemedy = ordered.find(r => Number(r.systemPage) > startPage && normalizeRemedyKey(r.title) !== normalizeRemedyKey(cleanTitle));
             const endPage = nextRemedy
                 ? Math.min(totalPages, Math.max(startPage, Number(nextRemedy.systemPage)))
-                : Math.min(totalPages, startPage + 20);
+                : Math.min(totalPages, startPage + 16);
 
             const blocks = [];
-            let started = false;
 
             for (let pg = startPage; pg <= endPage; pg++) {
                 const lines = await getPageLines(pg);
                 for (let i = 0; i < lines.length; i++) {
                     const { text, maxH } = lines[i];
                     const normText = normalizeRemedyKey(text);
-                    const normTarget = normalizeRemedyKey(cleanTitle);
-
-                    if (!started) {
-                        if (pg > startPage || (normTarget && normText.includes(normTarget)) || i < 6) {
-                            started = true;
-                        } else {
-                            continue;
-                        }
-                    }
-
                     if (pg > startPage && nextRemedy && normText === normalizeRemedyKey(nextRemedy.title)) {
                         pg = endPage + 1;
                         break;
@@ -1270,26 +1078,20 @@ function SecurePdfViewerModal({ book, onClose }) {
                         !lastBlock.text.endsWith('.') &&
                         !lastBlock.text.endsWith(':') &&
                         !lastBlock.text.endsWith(';') &&
-                        text.length > 0 &&
-                        !/^[A-Z][a-z]+(\s+[A-Z][a-z]+)*:/.test(text)
+                        text.length > 0
                     ) {
-                        if (lastBlock.text.endsWith('-')) {
-                            lastBlock.text = lastBlock.text.slice(0, -1) + text;
-                        } else {
-                            lastBlock.text = `${lastBlock.text} ${text}`;
-                        }
+                        lastBlock.text = `${lastBlock.text} ${text}`;
                     } else {
-                        blocks.push({ id: `blk_${blocks.length}`, type: kind, text });
+                        blocks.push({ id: `blk_${blocks.length}`, type: kind, text, page: pg });
                     }
                 }
             }
 
             if (blocks.length === 0) {
-                blocks.push({
-                    id: 'empty_fallback',
-                    type: 'paragraph',
-                    text: `${cleanTitle} — No embedded text layer found on these pages. Switch to Full PDF to view scanned pages.`
-                });
+                const imgUrl = await renderPdfPageToDataUrl(pdfDocRef.current, startPage, 1.0);
+                if (imgUrl) {
+                    blocks.push({ id: `img_${startPage}`, type: 'image', src: imgUrl, alt: cleanTitle, page: startPage });
+                }
             }
 
             remedyContentCacheRef.current.set(cacheKey, blocks);
@@ -1301,51 +1103,141 @@ function SecurePdfViewerModal({ book, onClose }) {
         }
     }, [getPageLines, resetReaderScrollTop]);
 
-    const goToPdfPage = useCallback((targetPg, force = true) => {
+    const loadFullBookTextContent = useCallback(async (targetPage = 1) => {
+        const pdf = pdfDocRef.current;
+        if (!pdf || !numPages) return;
+
+        const cacheKey = String(realId);
+        if (fullBookCacheRef.current.has(cacheKey)) {
+            const cachedBlocks = fullBookCacheRef.current.get(cacheKey);
+            setFullBookBlocks(cachedBlocks);
+            setFullBookProgress(100);
+            setLoadingFullBook(false);
+            requestAnimationFrame(() => {
+                const anchor = document.getElementById(`full_page_${targetPage}`);
+                if (anchor) anchor.scrollIntoView({ behavior: 'auto', block: 'start' });
+                else resetReaderScrollTop();
+            });
+            return;
+        }
+
+        fullBookAbortRef.current.cancelled = true;
+        const token = { cancelled: false };
+        fullBookAbortRef.current = token;
+
+        setLoadingFullBook(true);
+        setFullBookProgress(0);
+        setFullBookBlocks([]);
+        resetReaderScrollTop();
+
+        const accumulated = [];
+        const batchSize = 15;
+
+        try {
+            for (let start = 1; start <= numPages; start += batchSize) {
+                if (token.cancelled) return;
+                const end = Math.min(numPages, start + batchSize - 1);
+
+                for (let pg = start; pg <= end; pg++) {
+                    if (token.cancelled) return;
+                    const lines = await getPageLines(pg);
+
+                    accumulated.push({ id: `pg_anchor_${pg}`, type: 'anchor', page: pg });
+
+                    const totalChars = lines.reduce((sum, l) => sum + l.text.length, 0);
+                    if (lines.length === 0 || totalChars < 40) {
+                        const pageImg = await renderPdfPageToDataUrl(pdf, pg, 0.85);
+                        if (pageImg) {
+                            accumulated.push({
+                                id: `full_img_${pg}`,
+                                type: 'image',
+                                page: pg,
+                                src: pageImg,
+                                alt: bookTitle
+                            });
+                        }
+                        continue;
+                    }
+
+                    for (let i = 0; i < lines.length; i++) {
+                        const { text, maxH } = lines[i];
+                        const kind = classifyLineType(text, maxH, '');
+                        const prev = accumulated[accumulated.length - 1];
+
+                        if (
+                            kind === 'paragraph' &&
+                            prev &&
+                            prev.type === 'paragraph' &&
+                            prev.page === pg &&
+                            !prev.text.endsWith('.') &&
+                            !prev.text.endsWith(':') &&
+                            !prev.text.endsWith(';') &&
+                            text.length > 0
+                        ) {
+                            prev.text = `${prev.text} ${text}`;
+                        } else {
+                            accumulated.push({ id: `full_${pg}_${i}`, type: kind, page: pg, text });
+                        }
+                    }
+                }
+
+                const pct = Math.min(100, Math.round((end / numPages) * 100));
+                setFullBookProgress(pct);
+                setFullBookBlocks([...accumulated]);
+                await new Promise(r => setTimeout(r, 0));
+            }
+
+            if (!token.cancelled) {
+                fullBookCacheRef.current.set(cacheKey, accumulated);
+                setFullBookProgress(100);
+            }
+        } finally {
+            if (!token.cancelled) setLoadingFullBook(false);
+        }
+    }, [numPages, realId, bookTitle, getPageLines, resetReaderScrollTop]);
+
+    const goToBookPage = useCallback((targetPg) => {
         if (!numPages) return;
         const parsed = parseInt(String(targetPg).replace(/[^\d]/g, ''), 10);
         const clamped = Math.max(1, Math.min(numPages, Number.isFinite(parsed) ? parsed : 1));
-
-        isProgrammaticScrollRef.current = true;
-        if (jumpLockTimerRef.current) clearTimeout(jumpLockTimerRef.current);
-        jumpLockTimerRef.current = setTimeout(() => { isProgrammaticScrollRef.current = false; }, 450);
-
-        Object.values(renderTasksRef.current).forEach(t => { try { t.cancel(); } catch (_) { } });
-        renderTasksRef.current = {};
-
-        if (force) {
-            renderedKeyRef.current = {};
-            canvasElMapRef.current = {};
-            setReadyPages({});
-        }
-
-        pageNumberRef.current = clamped;
         setPageNumber(clamped);
         setPageInput(String(clamped));
-        setAnchorPage(clamped);
-        pendingScrollPageRef.current = clamped;
-        setJumpSeq(s => s + 1);
-    }, [numPages]);
+
+        if (viewMode !== 'full-text') {
+            setViewMode('full-text');
+            setSidebarTab('full-text');
+            loadFullBookTextContent(clamped);
+            return;
+        }
+
+        const anchor = document.getElementById(`full_page_${clamped}`);
+        if (anchor && readerScrollRef.current) {
+            const root = readerScrollRef.current;
+            root.scrollTop = Math.max(0, root.scrollTop + (anchor.getBoundingClientRect().top - root.getBoundingClientRect().top) - 12);
+        }
+    }, [numPages, viewMode, loadFullBookTextContent]);
 
     useEffect(() => {
         let active = true;
         searchAbortRef.current.cancelled = true;
         scanAbortRef.current.cancelled = true;
+        fullBookAbortRef.current.cancelled = true;
         pageLinesCacheRef.current.clear();
         textCacheRef.current.clear();
         remedyContentCacheRef.current.clear();
+        fullBookCacheRef.current.clear();
 
         const scanToken = { cancelled: false };
         scanAbortRef.current = scanToken;
 
         setLoading(true);
         setErrorMsg('');
-        setReadyPages({});
         setRemedies([]);
         setSelectedRemedyIndex(0);
         setRemedyBlocks([]);
+        setFullBookBlocks([]);
+        setFullBookProgress(0);
         setTocSource('none');
-        setPageOffset(0);
         setSelectedLetter('ALL');
         setMappingProgress(0);
         setScannedPagesCount(0);
@@ -1353,9 +1245,6 @@ function SecurePdfViewerModal({ book, onClose }) {
         setActiveResultIdx(-1);
         setSearchStatus('');
         setShowSearchDropdown(false);
-        renderedKeyRef.current = {};
-        canvasElMapRef.current = {};
-        renderSeqRef.current = {};
 
         (async () => {
             try {
@@ -1373,99 +1262,45 @@ function SecurePdfViewerModal({ book, onClose }) {
                 setNumPages(pdf.numPages);
                 setPageNumber(1);
                 setPageInput('1');
-                setAnchorPage(1);
-                setJumpSeq(s => s + 1);
                 setLoading(false);
+
+                // Start Full PDF text reader immediately on open
+                loadFullBookTextContent(1);
 
                 const cacheKey = String(realId);
                 if (tocCacheRef.current.has(cacheKey)) {
                     const cached = tocCacheRef.current.get(cacheKey);
                     setRemedies(cached.remedies);
                     setTocSource(cached.source);
-                    setPageOffset(cached.offset);
                     setMappingProgress(100);
                     setScannedPagesCount(pdf.numPages);
-                    if (cached.remedies.length > 0) {
-                        await loadRemedyTextContent(cached.remedies[0], cached.remedies, pdf.numPages);
-                    }
                     return;
                 }
 
                 const outlineList = await extractOutlineRemedies(pdf);
                 if (!active || scanToken.cancelled) return;
 
-                let seedRemedies = outlineList;
-                let source = outlineList.length >= 10 ? 'outline' : 'remedies-scan';
-                let offset = 0;
-
-                const contentsPagesItems = [];
-                const scanLimit = Math.min(pdf.numPages, 120);
-                let foundContents = false;
-
-                for (let p = 1; p <= scanLimit; p++) {
-                    if (!active || scanToken.cancelled) return;
-                    const page = await pdf.getPage(p);
-                    const tc = await page.getTextContent();
-                    const items = tc.items || [];
-                    const pageText = items.map(it => it.str || '').join(' ');
-                    const hasTocSignals = /(\.{1,}|…|–|—)\s*\d+/.test(pageText);
-
-                    if (/\bcontents\b/i.test(pageText) || (foundContents && hasTocSignals)) {
-                        foundContents = true;
-                        contentsPagesItems.push({ page: p, items });
-                    } else if (foundContents && contentsPagesItems.length > 0 && !/introduction|preface/i.test(pageText)) {
-                        try { page.cleanup(); } catch (_) { }
-                        break;
-                    }
-                    try { page.cleanup(); } catch (_) { }
-                }
-
-                const rawContentsRemedies = parseRemediesFromItems(contentsPagesItems);
-                if (rawContentsRemedies.length > seedRemedies.length) {
-                    const maxContentsPage = contentsPagesItems[contentsPagesItems.length - 1]?.page || 1;
-                    const { mapped, offset: detectedOffset } = await mapRemediesWithVerification(
-                        pdf,
-                        rawContentsRemedies,
-                        maxContentsPage + 1,
-                        () => !active || scanToken.cancelled
-                    );
-                    if (!active || scanToken.cancelled) return;
-                    seedRemedies = mapped;
-                    source = 'contents';
-                    offset = detectedOffset;
-                }
-
-                setTocSource(source);
-                setPageOffset(offset);
-                setRemedies(seedRemedies);
-                if (seedRemedies.length > 0) {
-                    await loadRemedyTextContent(seedRemedies[0], seedRemedies, pdf.numPages);
-                }
+                setTocSource(outlineList.length >= 10 ? 'outline' : 'remedies-scan');
+                setRemedies(outlineList);
 
                 const fullRemedies = await scanAllRemediesFullBook(
                     pdf,
-                    seedRemedies,
+                    outlineList,
                     scanToken,
                     (updatedList, pct, scannedPg, changed) => {
                         if (!active || scanToken.cancelled) return;
                         setMappingProgress(pct);
                         setScannedPagesCount(scannedPg);
-                        if (changed || pct === 100) {
-                            setRemedies([...updatedList]);
-                        }
+                        if (changed || pct === 100) setRemedies([...updatedList]);
                     }
                 );
 
                 if (!active || scanToken.cancelled) return;
                 setRemedies(fullRemedies);
                 setMappingProgress(100);
-                if (fullRemedies.length > 0) {
-                    await loadRemedyTextContent(fullRemedies[0], fullRemedies, pdf.numPages);
-                }
                 tocCacheRef.current.set(cacheKey, {
                     remedies: fullRemedies,
-                    source: fullRemedies.length ? source : 'none',
-                    offset
+                    source: fullRemedies.length ? 'remedies-scan' : 'none'
                 });
             } catch (err) {
                 if (active) {
@@ -1478,173 +1313,25 @@ function SecurePdfViewerModal({ book, onClose }) {
         return () => {
             active = false;
             scanToken.cancelled = true;
-            Object.values(renderTasksRef.current).forEach(t => { try { t.cancel(); } catch (_) { } });
-            renderTasksRef.current = {};
+            fullBookAbortRef.current.cancelled = true;
             try { pdfDocRef.current?.destroy?.(); } catch (_) { }
         };
-    }, [realId, book, extractOutlineRemedies, parseRemediesFromItems, mapRemediesWithVerification, scanAllRemediesFullBook, loadRemedyTextContent]);
+    }, [realId, book, extractOutlineRemedies, scanAllRemediesFullBook, loadFullBookTextContent]);
 
-    const selectRemedy = useCallback(async (remedyObj) => {
-        if (!remedyObj) return;
-        const globalIdx = remedies.findIndex(
-            r => normalizeRemedyKey(r.title) === normalizeRemedyKey(remedyObj.title) && Number(r.systemPage) === Number(remedyObj.systemPage)
-        );
-        if (globalIdx !== -1) setSelectedRemedyIndex(globalIdx);
-
-        const targetPg = Number(remedyObj.systemPage) || 1;
-        setPageNumber(targetPg);
-        setPageInput(String(targetPg));
-
-        if (viewMode === 'pdf') {
-            if (pdfContainerRef.current) pdfContainerRef.current.scrollTop = 0;
-            goToPdfPage(targetPg, true);
+    const openRemediesReader = useCallback(async (remedyObj = null) => {
+        setViewMode('text');
+        setSidebarTab('remedies');
+        const target = remedyObj || remedies[selectedRemedyIndex] || remedies[0];
+        if (target) {
+            const idx = remedies.findIndex(r => normalizeRemedyKey(r.title) === normalizeRemedyKey(target.title));
+            if (idx !== -1) setSelectedRemedyIndex(idx);
+            setPageNumber(Number(target.systemPage) || 1);
+            setPageInput(String(Number(target.systemPage) || 1));
+            await loadRemedyTextContent(target, remedies, numPages);
         } else {
             resetReaderScrollTop();
-            await loadRemedyTextContent(remedyObj, remedies, numPages);
         }
-    }, [remedies, numPages, viewMode, goToPdfPage, loadRemedyTextContent, resetReaderScrollTop]);
-
-    const visiblePages = useMemo(() => {
-        if (!numPages) return [];
-        const start = Math.max(1, Math.min(numPages, anchorPage - 2));
-        const end = Math.min(numPages, start + 6);
-        const arr = [];
-        for (let p = start; p <= end; p++) arr.push(p);
-        return arr;
-    }, [numPages, anchorPage]);
-
-    const renderKey = `${committedZoom.toFixed(2)}_${readingMode}_${jumpSeq}`;
-    const renderKeyRef = useRef(renderKey);
-    useEffect(() => { renderKeyRef.current = renderKey; }, [renderKey]);
-
-    const renderPageCanvas = useCallback(async (pg, key, force = false) => {
-        const pdf = pdfDocRef.current;
-        const canvas = canvasRefs.current[pg];
-        if (!pdf || !canvas) return;
-
-        const seq = (renderSeqRef.current[pg] || 0) + 1;
-        renderSeqRef.current[pg] = seq;
-
-        const sameDomCanvas = canvasElMapRef.current[pg] === canvas;
-        if (!force && sameDomCanvas && renderedKeyRef.current[pg] === key && canvas.width > 0) {
-            setReadyPages(prev => (prev[pg] ? prev : { ...prev, [pg]: true }));
-            return;
-        }
-
-        if (renderTasksRef.current[pg]) {
-            try { renderTasksRef.current[pg].cancel(); } catch (_) { }
-            delete renderTasksRef.current[pg];
-        }
-
-        const page = await pdf.getPage(pg);
-        if (renderSeqRef.current[pg] !== seq) {
-            try { page.cleanup(); } catch (_) { }
-            return;
-        }
-
-        const rotation = Number(page.rotate || 0);
-        const baseVp = page.getViewport({ scale: 1, rotation });
-        if (baseVp.width > 0 && baseVp.height > 0) {
-            const ratio = baseVp.height / baseVp.width;
-            setPageAspect(prev => (Math.abs(prev - ratio) > 0.02 ? ratio : prev));
-        }
-
-        const availW = Math.max(240, (containerWidthRef.current || 920) - 16);
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const fitScale = Math.max(0.45, availW / Math.max(1, baseVp.width));
-        const renderScale = Math.min(3.5, fitScale * dpr * committedZoom);
-        const viewport = page.getViewport({ scale: renderScale, rotation });
-
-        const ctx = canvas.getContext('2d', { alpha: false });
-        canvas.width = Math.max(1, Math.floor(viewport.width));
-        canvas.height = Math.max(1, Math.floor(viewport.height));
-
-        ctx.save();
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.restore();
-
-        const task = page.render({ canvasContext: ctx, viewport });
-        renderTasksRef.current[pg] = task;
-
-        try {
-            await task.promise;
-            if (renderSeqRef.current[pg] !== seq) return;
-            canvasElMapRef.current[pg] = canvas;
-            renderedKeyRef.current[pg] = key;
-            setReadyPages(prev => (prev[pg] ? prev : { ...prev, [pg]: true }));
-        } catch (err) {
-            if (err?.name !== 'RenderingCancelledException') console.error(`Page ${pg} render error:`, err);
-        } finally {
-            try { page.cleanup(); } catch (_) { }
-            if (renderTasksRef.current[pg] === task) delete renderTasksRef.current[pg];
-        }
-    }, [committedZoom]);
-
-    useEffect(() => {
-        if (viewMode !== 'pdf' || loading || !visiblePages.length) return;
-        let cancelled = false;
-        const anchor = pendingScrollPageRef.current || anchorPage || pageNumberRef.current;
-        const ordered = [...visiblePages].sort((a, b) => Math.abs(a - anchor) - Math.abs(b - anchor));
-
-        (async () => {
-            for (const pg of ordered) {
-                if (cancelled) break;
-                await renderPageCanvas(pg, renderKeyRef.current, true);
-            }
-        })();
-
-        return () => { cancelled = true; };
-    }, [viewMode, loading, visiblePages, renderKey, jumpSeq, anchorPage, renderPageCanvas]);
-
-    const scrollToCard = useCallback((pg) => {
-        const root = pdfContainerRef.current;
-        const card = cardRefs.current[pg];
-        if (!root || !card) return false;
-        isProgrammaticScrollRef.current = true;
-        if (jumpLockTimerRef.current) clearTimeout(jumpLockTimerRef.current);
-        root.scrollTop = Math.max(0, root.scrollTop + (card.getBoundingClientRect().top - root.getBoundingClientRect().top) - 10);
-        jumpLockTimerRef.current = setTimeout(() => { isProgrammaticScrollRef.current = false; }, 350);
-        return true;
-    }, []);
-
-    useEffect(() => {
-        if (viewMode !== 'pdf') return;
-        const target = pendingScrollPageRef.current;
-        if (!target || !visiblePages.includes(target)) return;
-        requestAnimationFrame(() => {
-            if (scrollToCard(target)) pendingScrollPageRef.current = null;
-        });
-    }, [viewMode, visiblePages, jumpSeq, scrollToCard]);
-
-    const handlePdfScroll = useCallback(() => {
-        if (isProgrammaticScrollRef.current || !visiblePages.length) return;
-        if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
-        scrollRafRef.current = requestAnimationFrame(() => {
-            const root = pdfContainerRef.current;
-            if (!root) return;
-            const focusY = root.getBoundingClientRect().top + root.clientHeight * 0.35;
-            let bestPg = pageNumberRef.current;
-            let bestDist = Infinity;
-
-            for (const pg of visiblePages) {
-                const el = cardRefs.current[pg];
-                if (!el) continue;
-                const r = el.getBoundingClientRect();
-                const dist = Math.abs((r.top + r.height / 2) - focusY);
-                if (dist < bestDist) { bestDist = dist; bestPg = pg; }
-            }
-
-            if (bestPg !== pageNumberRef.current) {
-                pageNumberRef.current = bestPg;
-                setPageNumber(bestPg);
-                setPageInput(String(bestPg));
-                const idx = visiblePages.indexOf(bestPg);
-                if (idx !== -1 && (idx <= 1 || idx >= visiblePages.length - 2)) setAnchorPage(bestPg);
-            }
-        });
-    }, [visiblePages]);
+    }, [remedies, selectedRemedyIndex, numPages, loadRemedyTextContent, resetReaderScrollTop]);
 
     const activeRemedy = remedies[selectedRemedyIndex] || remedies[0] || null;
 
@@ -1676,15 +1363,12 @@ function SecurePdfViewerModal({ book, onClose }) {
         setBookmarks(prev => {
             const exists = prev.some(b => normalizeRemedyKey(b.title) === key);
             if (exists) return prev.filter(b => normalizeRemedyKey(b.title) !== key);
-            return [
-                {
-                    id: `${key}_${Date.now()}`,
-                    title: activeRemedy.title,
-                    systemPage: activeRemedy.systemPage,
-                    createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                },
-                ...prev
-            ];
+            return [{
+                id: `${key}_${Date.now()}`,
+                title: activeRemedy.title,
+                systemPage: activeRemedy.systemPage,
+                createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            }, ...prev];
         });
     }, [activeRemedy]);
 
@@ -1704,7 +1388,6 @@ function SecurePdfViewerModal({ book, onClose }) {
         setSearchStatus('Searching remedies...');
         setShowSearchDropdown(true);
         setShowSidebar(true);
-        setSidebarTab('remedies');
 
         const matches = remedies
             .filter(r => r.title.toLowerCase().includes(qLower))
@@ -1722,7 +1405,7 @@ function SecurePdfViewerModal({ book, onClose }) {
                     const owner = [...remedies].reverse().find(r => Number(r.systemPage) <= pg) || remedies[0];
                     if (owner && !matches.some(m => normalizeRemedyKey(m.remedy.title) === normalizeRemedyKey(owner.title))) {
                         const snippet = text.slice(Math.max(0, idx - 25), Math.min(text.length, idx + q.length + 55));
-                        matches.push({ remedy: owner, snippet: `${owner.title} — ${snippet}`, source: 'Text' });
+                        matches.push({ remedy: owner, snippet: `${owner.title} - ${snippet}`, source: 'Text' });
                     }
                 }
             }
@@ -1737,9 +1420,9 @@ function SecurePdfViewerModal({ book, onClose }) {
         setSearchStatus(matches.length ? `${matches.length} match${matches.length > 1 ? 'es' : ''}` : 'No remedy match found');
         if (matches.length && jumpToFirst) {
             setActiveResultIdx(0);
-            await selectRemedy(matches[0].remedy);
+            await openRemediesReader(matches[0].remedy);
         }
-    }, [numPages, remedies, getPageNormalizedText, selectRemedy]);
+    }, [numPages, remedies, getPageNormalizedText, openRemediesReader]);
 
     const handleSearchInputChange = useCallback((val) => {
         setSearchQuery(val);
@@ -1785,9 +1468,63 @@ function SecurePdfViewerModal({ book, onClose }) {
         );
     }, [searchQuery]);
 
-    const baseCardWidth = Math.max(260, containerWidth);
-    const zoomedContentWidth = Math.round((baseCardWidth - 16) * zoomLevel);
-    const cardHeight = Math.max(280, Math.round(zoomedContentWidth * pageAspect));
+    const renderStyledBlocks = useCallback((blocks, includeCover = false) => (
+        <div className="space-y-4 leading-relaxed" style={{ fontSize: `${fontSizePx}px` }}>
+            {includeCover && coverUrl && (
+                <div className="mb-6 flex flex-col sm:flex-row items-start sm:items-center gap-5 pb-6 border-b border-current/15">
+                    <img
+                        src={coverUrl}
+                        alt={bookTitle}
+                        style={{ filter: modeStyles.imageFilter }}
+                        className="w-36 sm:w-44 h-auto rounded-xl border border-current/15 shadow-sm object-cover shrink-0"
+                    />
+                    <div className="space-y-1.5">
+                        <h2 className={`text-2xl sm:text-3xl font-bold ${modeStyles.headingColor}`}>
+                            {bookTitle}
+                        </h2>
+                        <p className="text-sm opacity-75 font-medium">{bookAuthor}</p>
+                    </div>
+                </div>
+            )}
+
+            {blocks.map(block => {
+                if (block.type === 'anchor') {
+                    return <span key={block.id} id={`full_page_${block.page}`} className="block h-0 overflow-hidden" />;
+                }
+                if (block.type === 'image') {
+                    return (
+                        <figure key={block.id} className="my-5 flex justify-center">
+                            <img
+                                src={block.src}
+                                alt={block.alt || bookTitle}
+                                style={{ filter: modeStyles.imageFilter }}
+                                className="max-w-full h-auto rounded-lg border border-current/10"
+                            />
+                        </figure>
+                    );
+                }
+                if (block.type === 'remedy-title') {
+                    return (
+                        <h2 key={block.id} className={`text-xl sm:text-2xl font-bold pt-2 pb-1 border-b ${modeStyles.headingColor}`}>
+                            {highlightQuery(stripRunningNumbers(block.text))}
+                        </h2>
+                    );
+                }
+                if (block.type === 'heading') {
+                    return (
+                        <h3 key={block.id} className={`text-[1.08em] font-bold pt-4 pb-1 border-b ${modeStyles.headingColor}`}>
+                            {highlightQuery(stripRunningNumbers(block.text))}
+                        </h3>
+                    );
+                }
+                return (
+                    <p key={block.id} className="m-0">
+                        {highlightQuery(block.text)}
+                    </p>
+                );
+            })}
+        </div>
+    ), [fontSizePx, coverUrl, bookTitle, bookAuthor, modeStyles, highlightQuery]);
 
     return (
         <div className={`fixed inset-0 z-[100] flex flex-col select-text ${modeStyles.stageBg}`}>
@@ -1802,30 +1539,50 @@ function SecurePdfViewerModal({ book, onClose }) {
                     </div>
 
                     <div className="hidden lg:flex items-center gap-1.5 text-xs shrink-0">
-                        <div className="flex items-center gap-1 bg-black/25 px-1.5 py-0.5 rounded mr-1">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setViewMode('full-text');
+                                setSidebarTab('full-text');
+                                loadFullBookTextContent(pageNumber || 1);
+                            }}
+                            className={`px-2.5 py-1 rounded font-bold cursor-pointer ${viewMode === 'full-text' ? 'bg-amber-400 text-slate-950' : 'bg-white/15 hover:bg-white/25 text-white'}`}
+                        >
+                            Full PDF
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setShowSidebar(true);
+                                openRemediesReader();
+                            }}
+                            className={`px-2.5 py-1 rounded font-bold cursor-pointer ${viewMode === 'text' ? 'bg-amber-400 text-slate-950' : 'bg-white/15 hover:bg-white/25 text-white'}`}
+                        >
+                            Remedies ({remedies.length})
+                        </button>
+
+                        <div className="flex items-center gap-1 bg-black/25 px-1.5 py-0.5 rounded ml-1">
                             <button type="button" onClick={() => setReadingMode('normal')} className={`px-2 py-0.5 rounded font-bold cursor-pointer ${readingMode === 'normal' ? 'bg-white text-slate-900' : 'text-white/80 hover:bg-white/15'}`}>White</button>
                             <button type="button" onClick={() => setReadingMode('brown')} className={`px-2 py-0.5 rounded font-bold cursor-pointer ${readingMode === 'brown' ? 'bg-[#e6ccb2] text-[#2c1d14]' : 'text-white/80 hover:bg-white/15'}`}>Sepia</button>
                             <button type="button" onClick={() => setReadingMode('dark')} className={`px-2 py-0.5 rounded font-bold cursor-pointer ${readingMode === 'dark' ? 'bg-slate-900 text-white border border-white/30' : 'text-white/80 hover:bg-white/15'}`}>Dark</button>
                         </div>
 
-                        {viewMode === 'pdf' ? (
-                            <>
-                                <button type="button" onClick={() => applyZoom(zoomLevel - ZOOM_STEP)} className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-bold cursor-pointer">-</button>
-                                <span className="px-1 font-bold">{Math.round(zoomLevel * 100)}%</span>
-                                <button type="button" onClick={() => applyZoom(zoomLevel + ZOOM_STEP)} className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-bold cursor-pointer">+</button>
-                                <button type="button" onClick={() => applyZoom(1.0)} className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-bold cursor-pointer">Fit</button>
-                                <form onSubmit={(e) => { e.preventDefault(); goToPdfPage(pageInput, true); }} className="flex items-center gap-1">
-                                    <input type="text" inputMode="numeric" value={pageInput} onChange={(e) => setPageInput(e.target.value)} className="w-12 px-1.5 py-1 rounded bg-white text-slate-900 text-center font-bold outline-none" />
-                                    <span>/ {numPages || '—'}</span>
-                                    <button type="submit" className="px-2 py-1 rounded bg-black/30 font-bold cursor-pointer">GO</button>
-                                </form>
-                            </>
-                        ) : (
-                            <>
-                                <button type="button" onClick={() => setFontSizePx(s => Math.max(14, s - 2))} className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-bold cursor-pointer">A-</button>
-                                <span className="px-1 font-bold">{fontSizePx}px</span>
-                                <button type="button" onClick={() => setFontSizePx(s => Math.min(28, s + 2))} className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-bold cursor-pointer">A+</button>
-                            </>
+                        <button type="button" onClick={() => setFontSizePx(s => Math.max(14, s - 2))} className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-bold cursor-pointer">A-</button>
+                        <span className="px-1 font-bold">{fontSizePx}px</span>
+                        <button type="button" onClick={() => setFontSizePx(s => Math.min(28, s + 2))} className="px-2 py-1 rounded bg-white/15 hover:bg-white/25 font-bold cursor-pointer">A+</button>
+
+                        {viewMode === 'full-text' && (
+                            <form onSubmit={(e) => { e.preventDefault(); goToBookPage(pageInput); }} className="flex items-center gap-1 ml-1">
+                                <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    value={pageInput}
+                                    onChange={(e) => setPageInput(e.target.value)}
+                                    className="w-12 px-1.5 py-1 rounded bg-white text-slate-900 text-center font-bold outline-none"
+                                />
+                                <span>/ {numPages || '—'}</span>
+                                <button type="submit" className="px-2 py-1 rounded bg-black/30 font-bold cursor-pointer">GO</button>
+                            </form>
                         )}
 
                         <button
@@ -1850,7 +1607,7 @@ function SecurePdfViewerModal({ book, onClose }) {
                                     onFocus={() => { if (searchResults.length > 0 || searchStatus) setShowSearchDropdown(true); }}
                                     onChange={(e) => handleSearchInputChange(e.target.value)}
                                     placeholder="Search remedy..."
-                                    className="w-40 px-2 py-1 rounded bg-white text-slate-900 font-medium outline-none"
+                                    className="w-36 px-2 py-1 rounded bg-white text-slate-900 font-medium outline-none"
                                 />
                                 {searchQuery && (
                                     <button type="button" onClick={() => handleSearchInputChange('')} className="px-1.5 py-1 rounded bg-white/20 hover:bg-white/30 text-white font-bold cursor-pointer">✕</button>
@@ -1873,7 +1630,7 @@ function SecurePdfViewerModal({ book, onClose }) {
                                             onClick={async () => {
                                                 setActiveResultIdx(idx);
                                                 setShowSearchDropdown(false);
-                                                await selectRemedy(res.remedy);
+                                                await openRemediesReader(res.remedy);
                                             }}
                                             className={`w-full text-left px-2.5 py-1.5 rounded text-xs transition cursor-pointer mb-0.5 ${idx === activeResultIdx ? 'bg-blue-600 text-white font-semibold' : 'bg-blue-50/70 text-blue-950 hover:bg-blue-100'}`}
                                         >
@@ -1885,7 +1642,7 @@ function SecurePdfViewerModal({ book, onClose }) {
                         </div>
 
                         <button type="button" onClick={() => setShowSidebar(s => !s)} className="px-2.5 py-1 rounded bg-white/15 hover:bg-white/25 font-bold cursor-pointer">
-                            Remedies ({remedies.length}) • ★ {bookmarks.length}
+                            Sidebar • ★ {bookmarks.length}
                         </button>
                     </div>
 
@@ -1897,8 +1654,26 @@ function SecurePdfViewerModal({ book, onClose }) {
 
                 {showMobileControls && (
                     <div className="lg:hidden mt-2 pt-2 border-t border-white/20 flex flex-wrap items-center gap-1.5 text-xs">
-                        <button type="button" onClick={() => setViewMode(m => (m === 'text' ? 'pdf' : 'text'))} className="px-2 py-1 rounded bg-amber-400 text-slate-950 font-bold">
-                            {viewMode === 'text' ? 'Full Book PDF' : 'Text Reader'}
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setViewMode('full-text');
+                                setSidebarTab('full-text');
+                                loadFullBookTextContent(pageNumber || 1);
+                            }}
+                            className="px-2 py-1 rounded bg-amber-400 text-slate-950 font-bold"
+                        >
+                            Full PDF
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setShowSidebar(true);
+                                openRemediesReader();
+                            }}
+                            className="px-2 py-1 rounded bg-white/15 font-bold"
+                        >
+                            Remedies ({remedies.length})
                         </button>
                         <button type="button" onClick={() => setReadingMode('normal')} className="px-2 py-1 rounded bg-white/15 font-bold">White</button>
                         <button type="button" onClick={() => setReadingMode('brown')} className="px-2 py-1 rounded bg-white/15 font-bold">Sepia</button>
@@ -1910,9 +1685,6 @@ function SecurePdfViewerModal({ book, onClose }) {
                             placeholder="Search remedy..."
                             className="flex-1 min-w-[130px] px-2 py-1 rounded bg-white text-slate-900 outline-none"
                         />
-                        <button type="button" onClick={() => setShowSidebar(s => !s)} className="px-2.5 py-1 rounded bg-white/15 font-bold">
-                            Remedies ({remedies.length})
-                        </button>
                     </div>
                 )}
             </header>
@@ -1924,24 +1696,20 @@ function SecurePdfViewerModal({ book, onClose }) {
                             <button
                                 type="button"
                                 onClick={() => {
-                                    setSidebarTab('remedies');
-                                    setViewMode('text');
-                                    resetReaderScrollTop();
+                                    setViewMode('full-text');
+                                    setSidebarTab('full-text');
+                                    loadFullBookTextContent(pageNumber || 1);
                                 }}
-                                className={`flex-1 py-2 px-1 cursor-pointer truncate ${sidebarTab === 'remedies' && viewMode === 'text' ? 'bg-[#7a1c3b] text-white' : 'opacity-75 hover:opacity-100'}`}
+                                className={`flex-1 py-2 px-1 cursor-pointer truncate ${viewMode === 'full-text' ? 'bg-[#7a1c3b] text-white' : 'opacity-75 hover:opacity-100'}`}
                             >
-                                Remedies ({remedies.length})
+                                Full PDF
                             </button>
                             <button
                                 type="button"
-                                onClick={() => {
-                                    setViewMode('pdf');
-                                    goToPdfPage(activeRemedy?.systemPage || pageNumber || 1, true);
-                                }}
-                                className={`flex-1 py-2 px-1 cursor-pointer truncate ${viewMode === 'pdf' ? 'bg-[#7a1c3b] text-white' : 'opacity-75 hover:opacity-100'}`}
-                                title="Switch to Full Book PDF View"
+                                onClick={() => openRemediesReader()}
+                                className={`flex-1 py-2 px-1 cursor-pointer truncate ${viewMode === 'text' ? 'bg-[#7a1c3b] text-white' : 'opacity-75 hover:opacity-100'}`}
                             >
-                                Full PDF
+                                Remedies ({remedies.length})
                             </button>
                             <button
                                 type="button"
@@ -1952,7 +1720,34 @@ function SecurePdfViewerModal({ book, onClose }) {
                             </button>
                         </div>
 
-                        {sidebarTab === 'remedies' ? (
+                        {sidebarTab === 'bookmarks' ? (
+                            <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
+                                {bookmarks.length === 0 ? (
+                                    <div className="text-xs opacity-75 text-center py-6 px-2">
+                                        No saved remedies yet. Click <strong>☆ Bookmark</strong> to save this remedy.
+                                    </div>
+                                ) : (
+                                    bookmarks.map(bm => (
+                                        <div key={bm.id} className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded text-xs ${modeStyles.chipBg}`}>
+                                            <button
+                                                type="button"
+                                                onClick={() => openRemediesReader({ title: bm.title, systemPage: bm.systemPage })}
+                                                className="flex-1 text-left min-w-0 cursor-pointer font-semibold truncate"
+                                            >
+                                                {stripRunningNumbers(bm.title)}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setBookmarks(prev => prev.filter(x => x.id !== bm.id))}
+                                                className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold cursor-pointer"
+                                            >
+                                                ✕
+                                            </button>
+                                        </div>
+                                    ))
+                                )}
+                            </div>
+                        ) : (
                             <>
                                 <div className="p-2 border-b border-current/15 space-y-1.5">
                                     <div className="flex items-center justify-between text-[11px] opacity-80">
@@ -1990,198 +1785,127 @@ function SecurePdfViewerModal({ book, onClose }) {
                                         <div className="text-xs opacity-70 p-3 text-center">No remedies found.</div>
                                     ) : (
                                         filteredRemedies.map((r, idx) => {
-                                            const isCurrent = activeRemedy && normalizeRemedyKey(r.title) === normalizeRemedyKey(activeRemedy.title);
+                                            const cleanName = stripRunningNumbers(r.title);
+                                            const isCurrent = viewMode === 'text' && activeRemedy && normalizeRemedyKey(r.title) === normalizeRemedyKey(activeRemedy.title);
                                             return (
                                                 <button
                                                     key={`${r.title}_${idx}`}
                                                     type="button"
-                                                    onClick={() => selectRemedy(r)}
+                                                    onClick={() => openRemediesReader(r)}
                                                     className={`w-full text-left px-3 py-2 rounded text-xs cursor-pointer transition ${isCurrent ? 'bg-[#7a1c3b] text-white font-semibold' : modeStyles.chipBg}`}
                                                 >
-                                                    <div className="truncate">{r.title}</div>
+                                                    <div className="truncate">{cleanName}</div>
                                                 </button>
                                             );
                                         })
                                     )}
                                 </div>
                             </>
-                        ) : (
-                            <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
-                                {bookmarks.length === 0 ? (
-                                    <div className="text-xs opacity-75 text-center py-6 px-2">
-                                        No saved remedies yet. Click <strong>☆ Bookmark</strong> to save this remedy.
-                                    </div>
-                                ) : (
-                                    bookmarks.map(bm => (
-                                        <div
-                                            key={bm.id}
-                                            className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded text-xs ${modeStyles.chipBg}`}
-                                        >
-                                            <button
-                                                type="button"
-                                                onClick={() => selectRemedy({ title: bm.title, systemPage: bm.systemPage })}
-                                                className="flex-1 text-left min-w-0 cursor-pointer font-semibold truncate"
-                                            >
-                                                {bm.title}
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => setBookmarks(prev => prev.filter(x => x.id !== bm.id))}
-                                                className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold cursor-pointer"
-                                            >
-                                                ✕
-                                            </button>
-                                        </div>
-                                    ))
-                                )}
-                            </div>
                         )}
                     </aside>
                 )}
 
-                {viewMode === 'pdf' ? (
-                    <main
-                        ref={pdfContainerRef}
-                        onScroll={handlePdfScroll}
-                        className="flex-1 min-w-0 overflow-auto p-3 space-y-4"
-                    >
-                        {loading && (
-                            <div className="h-full flex items-center justify-center text-sm font-semibold">
-                                Loading PDF...
-                            </div>
-                        )}
+                <main ref={readerScrollRef} className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-5">
+                    {loading && (
+                        <div className="h-full flex items-center justify-center text-sm font-semibold">
+                            Loading book...
+                        </div>
+                    )}
 
-                        {!loading && errorMsg && (
-                            <div className="h-full flex items-center justify-center text-sm font-semibold text-red-600">
-                                {errorMsg}
-                            </div>
-                        )}
+                    {!loading && errorMsg && (
+                        <div className="h-full flex items-center justify-center text-sm font-semibold text-red-600">
+                            {errorMsg}
+                        </div>
+                    )}
 
-                        {!loading && !errorMsg && visiblePages.map(pg => {
-                            const isBookmarked = bookmarks.some(b => Number(b.systemPage) === pg);
-                            return (
-                                <div
-                                    key={pg}
-                                    ref={el => { cardRefs.current[pg] = el; }}
-                                    className={`mx-auto border rounded-lg shadow-sm overflow-hidden transition ${modeStyles.paperBg}`}
-                                    style={{ width: `${Math.max(baseCardWidth, zoomedContentWidth + 16)}px` }}
-                                >
-                                    <div className="px-3 py-1.5 text-[11px] font-semibold flex items-center justify-between border-b border-current/10">
-                                        <span>
-                                            PDF Page {pg} / {numPages} • Book Page {Math.max(1, pg - pageOffset)}
+                    {!loading && !errorMsg && viewMode === 'full-text' && (
+                        <article className={`w-full border rounded-xl shadow-sm px-5 sm:px-9 py-6 sm:py-8 ${modeStyles.paperBg}`}>
+                            <div className={`pb-4 mb-6 border-b flex flex-wrap items-center justify-between gap-2 ${modeStyles.headingColor}`}>
+                                <div>
+                                    <div className="text-xs uppercase tracking-widest opacity-70 font-semibold">
+                                        Complete Book Reader
+                                    </div>
+                                    <h1 className="text-2xl sm:text-3xl font-bold mt-0.5">
+                                        {bookTitle}
+                                    </h1>
+                                </div>
+                                <div className="flex items-center gap-2 text-xs font-bold">
+                                    {loadingFullBook && (
+                                        <span className="px-2.5 py-1 rounded bg-amber-100 text-amber-900">
+                                            Extracting... {fullBookProgress}%
                                         </span>
-                                        <div className="flex items-center gap-2">
-                                            {isBookmarked && <span className="text-amber-500 font-bold">★ Bookmarked</span>}
-                                            {!readyPages[pg] && <span className="opacity-70">Rendering...</span>}
-                                        </div>
-                                    </div>
-                                    <div className="p-2 flex justify-center overflow-x-auto">
-                                        <canvas
-                                            ref={el => { canvasRefs.current[pg] = el; }}
-                                            style={{
-                                                width: `${zoomedContentWidth}px`,
-                                                height: `${cardHeight}px`,
-                                                filter: modeStyles.canvasFilter
-                                            }}
-                                            className="block max-w-none bg-white rounded"
-                                        />
-                                    </div>
+                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setShowSidebar(true);
+                                            openRemediesReader();
+                                        }}
+                                        className="px-3 py-1.5 rounded bg-[#7a1c3b] text-white cursor-pointer"
+                                    >
+                                        Remedies View
+                                    </button>
                                 </div>
-                            );
-                        })}
-                    </main>
-                ) : (
-                    <main ref={readerScrollRef} className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-5">
-                        {loading && (
-                            <div className="h-full flex items-center justify-center text-sm font-semibold">
-                                Loading book index...
                             </div>
-                        )}
 
-                        {!loading && errorMsg && (
-                            <div className="h-full flex items-center justify-center text-sm font-semibold text-red-600">
-                                {errorMsg}
-                            </div>
-                        )}
-
-                        {!loading && !errorMsg && (
-                            <article className={`w-full border rounded-xl shadow-sm px-5 sm:px-9 py-6 sm:py-8 ${modeStyles.paperBg}`}>
-                                <div className={`pb-4 mb-6 border-b flex flex-wrap items-center justify-between gap-2 ${modeStyles.headingColor}`}>
-                                    <div>
-                                        <div className="text-xs uppercase tracking-widest opacity-70 font-semibold">Remedy Reader</div>
-                                        <h1 className="text-2xl sm:text-3xl font-bold mt-0.5">
-                                            {activeRemedy?.title || bookTitle}
-                                        </h1>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <button
-                                            type="button"
-                                            disabled={selectedRemedyIndex <= 0}
-                                            onClick={() => {
-                                                const prev = remedies[selectedRemedyIndex - 1];
-                                                if (prev) selectRemedy(prev);
-                                            }}
-                                            className="px-3 py-1.5 rounded text-xs font-bold bg-slate-200 text-slate-900 disabled:opacity-40 cursor-pointer"
-                                        >
-                                            ← Previous
-                                        </button>
-                                        <button
-                                            type="button"
-                                            disabled={selectedRemedyIndex >= remedies.length - 1}
-                                            onClick={() => {
-                                                const next = remedies[selectedRemedyIndex + 1];
-                                                if (next) selectRemedy(next);
-                                            }}
-                                            className="px-3 py-1.5 rounded text-xs font-bold bg-[#7a1c3b] text-white disabled:opacity-40 cursor-pointer"
-                                        >
-                                            Next →
-                                        </button>
-                                    </div>
+                            {fullBookBlocks.length === 0 && loadingFullBook ? (
+                                <div className="py-12 text-center text-sm opacity-75">
+                                    Extracting complete book ({fullBookProgress}%)...
                                 </div>
+                            ) : (
+                                renderStyledBlocks(fullBookBlocks, true)
+                            )}
+                        </article>
+                    )}
 
-                                {loadingRemedyText ? (
-                                    <div className="py-12 text-center text-sm opacity-75">Extracting complete remedy content...</div>
-                                ) : (
-                                    <div className="space-y-4 leading-relaxed" style={{ fontSize: `${fontSizePx}px` }}>
-                                        {remedyBlocks.map(block => {
-                                            if (block.type === 'remedy-title') {
-                                                return (
-                                                    <h2
-                                                        key={block.id}
-                                                        className={`text-xl sm:text-2xl font-bold pt-2 pb-1 border-b ${modeStyles.headingColor}`}
-                                                    >
-                                                        {highlightQuery(stripRunningNumbers(block.text))}
-                                                    </h2>
-                                                );
-                                            }
-                                            if (block.type === 'heading') {
-                                                return (
-                                                    <h3
-                                                        key={block.id}
-                                                        className={`text-[1.08em] font-bold pt-4 pb-1 border-b ${modeStyles.headingColor}`}
-                                                    >
-                                                        {highlightQuery(block.text)}
-                                                    </h3>
-                                                );
-                                            }
-                                            return (
-                                                <p key={block.id} className="m-0">
-                                                    {highlightQuery(block.text)}
-                                                </p>
-                                            );
-                                        })}
-                                    </div>
-                                )}
-                            </article>
-                        )}
-                    </main>
-                )}
+                    {!loading && !errorMsg && viewMode === 'text' && (
+                        <article className={`w-full border rounded-xl shadow-sm px-5 sm:px-9 py-6 sm:py-8 ${modeStyles.paperBg}`}>
+                            <div className={`pb-4 mb-6 border-b flex flex-wrap items-center justify-between gap-2 ${modeStyles.headingColor}`}>
+                                <div>
+                                    <div className="text-xs uppercase tracking-widest opacity-70 font-semibold">Remedy Reader</div>
+                                    <h1 className="text-2xl sm:text-3xl font-bold mt-0.5">
+                                        {stripRunningNumbers(activeRemedy?.title || bookTitle)}
+                                    </h1>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    <button
+                                        type="button"
+                                        disabled={selectedRemedyIndex <= 0}
+                                        onClick={() => {
+                                            const prev = remedies[selectedRemedyIndex - 1];
+                                            if (prev) openRemediesReader(prev);
+                                        }}
+                                        className="px-3 py-1.5 rounded text-xs font-bold bg-slate-200 text-slate-900 disabled:opacity-40 cursor-pointer"
+                                    >
+                                        ← Previous
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={selectedRemedyIndex >= remedies.length - 1}
+                                        onClick={() => {
+                                            const next = remedies[selectedRemedyIndex + 1];
+                                            if (next) openRemediesReader(next);
+                                        }}
+                                        className="px-3 py-1.5 rounded text-xs font-bold bg-[#7a1c3b] text-white disabled:opacity-40 cursor-pointer"
+                                    >
+                                        Next →
+                                    </button>
+                                </div>
+                            </div>
+
+                            {loadingRemedyText ? (
+                                <div className="py-12 text-center text-sm opacity-75">Extracting complete remedy content...</div>
+                            ) : (
+                                renderStyledBlocks(remedyBlocks, false)
+                            )}
+                        </article>
+                    )}
+                </main>
             </div>
         </div>
     );
 }
 window.SecurePdfViewerModal = SecurePdfViewerModal;
-
 
 const FALLBACK_BOOK_COVER = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='400' viewBox='0 0 300 400'><rect width='300' height='400' fill='%230B1325'/><rect x='18' y='18' width='264' height='364' rx='10' fill='none' stroke='%2300A884' stroke-opacity='0.45' stroke-width='2'/><text x='150' y='185' fill='%23ffffff' font-family='Arial,sans-serif' font-size='22' font-weight='bold' text-anchor='middle'>B.JainRx</text><text x='150' y='215' fill='%2334d399' font-family='Arial,sans-serif' font-size='13' text-anchor='middle'>Digital Homeopathy Library</text></svg>";
 

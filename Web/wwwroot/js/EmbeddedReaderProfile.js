@@ -2663,7 +2663,7 @@
 
         const renderSubscriptionFullScreenView = () => {
             const isAuthenticated = Boolean(user?.isLoggedIn);
-
+            
             const extraOwnedPlans = isAuthenticated
                 ? [
                     ...(Array.isArray(purchasedPlansList) ? purchasedPlansList : []),
